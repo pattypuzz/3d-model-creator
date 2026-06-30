@@ -1,7 +1,7 @@
 {
   "name": "3d-model-creator",
   "productName": "3D Model Creator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Desktop GUI for generating 3D models from images or prompts via fal.ai, with AI concept images and a multi-model design critique.",
   "author": "3D Model Creator",
   "license": "UNLICENSED",
