@@ -21,7 +21,7 @@
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: blob:;
         font-src 'self';
-        connect-src 'self' https://cdn.jsdelivr.net data: blob: glbfile:;
+        connect-src 'self' https://cdn.jsdelivr.net data: blob:;
         worker-src 'self' blob:;
       "
     />
@@ -73,6 +73,14 @@
         <input id="prompt" type="text" placeholder="a red nun channel buoy" />
 
         <button id="gen" class="primary">Generate 3D</button>
+        <label class="check">
+          <input id="keepRaw" type="checkbox" />
+          <span>Also keep the raw (unoptimized) GLB</span>
+        </label>
+        <p class="muted small note">
+          Models are auto-optimized for real-time use (simplify + 256px textures + meshopt) — that's
+          the version previewed and saved.
+        </p>
 
         <div id="log" class="log"></div>
         <div id="saved" class="saved"></div>

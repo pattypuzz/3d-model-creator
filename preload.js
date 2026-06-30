@@ -14,8 +14,9 @@ contextBridge.exposeInMainWorld('gen3d', {
   clearKey: (name) => ipcRenderer.invoke('clearKey', { name }),
 
   // --- pipeline ---
-  generate3d: ({ model, imageDataUrl, prompt }) =>
-    ipcRenderer.invoke('generate3d', { model, imageDataUrl, prompt }),
+  generate3d: ({ model, imageDataUrl, prompt, keepRaw }) =>
+    ipcRenderer.invoke('generate3d', { model, imageDataUrl, prompt, keepRaw }),
+  readGlbBytes: (filePath) => ipcRenderer.invoke('readGlbBytes', { filePath }),
   concept: ({ provider, prompt }) => ipcRenderer.invoke('concept', { provider, prompt }),
   critique: ({ imageDataUrl, intent }) => ipcRenderer.invoke('critique', { imageDataUrl, intent }),
 

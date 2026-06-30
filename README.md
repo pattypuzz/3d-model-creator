@@ -110,6 +110,7 @@ models** shortcut appears so you can drop generated assets straight into the HEL
 │  ├─ keyStore.js          # safeStorage (Keychain) encrypt/decrypt of keys.enc
 │  ├─ falClient.js         # @fal-ai/client: upload image to fal storage → subscribe → result
 │  ├─ falModels.js         # Tripo / Rodin / Hunyuan adapters + tolerant GLB-url extraction
+│  ├─ optimize.mjs         # auto-optimize the GLB (simplify + 256px textures + meshopt) — ES module
 │  ├─ concept.js           # prompt → reference image (picks an available provider)
 │  ├─ critique.js          # image → feedback from every available vision provider
 │  └─ providers/
@@ -121,7 +122,7 @@ models** shortcut appears so you can drop generated assets straight into the HEL
 ├─ renderer/
 │  ├─ index.html           # UI (Generate + Settings tabs); strict CSP
 │  ├─ styles.css
-│  └─ app.js               # UI logic + Three.js live preview (three from jsDelivr CDN)
+│  └─ app.js               # UI logic + Three.js live preview (parses GLB bytes; MeshoptDecoder wired)
 └─ scripts/
    └─ check.mjs            # non-GUI sanity check of the lib modules (npm run check)
 ```
@@ -131,9 +132,22 @@ models** shortcut appears so you can drop generated assets straight into the HEL
 - `contextIsolation: true`, `nodeIntegration: false` — the page has no Node access.
 - The renderer reaches the main process only through the explicit `preload.js` bridge.
 - A strict `Content-Security-Policy` in `index.html` allows only `self` + the jsDelivr CDN (for
-  three.js) and the `data:` / `blob:` / `glbfile:` schemes needed to load images and meshes. The page
-  makes **no** direct calls to fal/OpenAI/Gemini/Anthropic — those happen in the main process.
-- Saved GLBs are served to the preview via a custom `glbfile://` protocol confined to `.glb`/`.gltf`.
+  three.js + the meshopt decoder) and the `data:` / `blob:` schemes needed for images. The page makes
+  **no** direct calls to fal/OpenAI/Gemini/Anthropic — those happen in the main process.
+- The preview never loads a GLB by file path. The main process reads the GLB bytes and sends them to
+  the renderer over IPC, which parses them with `GLTFLoader.parse(...)` — no filesystem exposure.
+
+## Auto-optimize (every generation)
+
+Raw fal/Tripo output is huge (e.g. ~286k triangles / ~8.5 MB) and unusable for a real-time map. After
+each successful generation the app automatically runs an in-process optimize pass with
+`@gltf-transform` — **simplify** (meshopt, error ≈ 0.0015), **textures resized to 256px**, then
+**`EXT_meshopt_compression`** — typically landing around ~2k triangles / ~44 KB with no visible
+quality loss. The **optimized** GLB is the one previewed and saved. A "Also keep the raw GLB" checkbox
+additionally writes the unoptimized file as `<name>.raw.glb` (off by default).
+
+Because the optimized GLB uses `EXT_meshopt_compression` (+ vertex quantization), the renderer wires
+`GLTFLoader.setMeshoptDecoder(MeshoptDecoder)` — without that, the optimized model won't preview.
 
 ## Verify without launching
 

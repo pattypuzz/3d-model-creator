@@ -12,6 +12,9 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/+esm';
 import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js/+esm';
 import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js/+esm';
+// CRITICAL: optimized GLBs use EXT_meshopt_compression (+ KHR_mesh_quantization). GLTFLoader cannot
+// load them unless a MeshoptDecoder is wired in. (If we ever emit Draco, add DRACOLoader the same way.)
+import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/meshopt_decoder.module.js/+esm';
 
 const $ = (id) => document.getElementById(id);
 const api = window.gen3d;
@@ -89,6 +92,9 @@ scene.add(grid);
 
 let current = null;
 const loader = new GLTFLoader();
+// Wire the meshopt decoder so the loader can read EXT_meshopt_compression / quantized geometry. Must
+// be ready before parse; setMeshoptDecoder accepts the (lazily-initialized) decoder object directly.
+loader.setMeshoptDecoder(MeshoptDecoder);
 
 function frameObject(obj) {
   const box = new THREE.Box3().setFromObject(obj);
@@ -103,9 +109,20 @@ function frameObject(obj) {
   controls.update();
 }
 
-function showModel(url) {
-  loader.load(
-    url,
+/**
+ * Show a GLB from raw BYTES (Uint8Array/ArrayBuffer) sent over IPC by the main process. We parse in
+ * the renderer with GLTFLoader.parse — no file-path/CSP issues, and the meshopt decoder is wired.
+ * @param {Uint8Array|ArrayBuffer} bytes
+ */
+function showModelFromBytes(bytes) {
+  // GLTFLoader.parse needs an ArrayBuffer. Slice to a clean ArrayBuffer if we got a Uint8Array view.
+  const arrayBuffer =
+    bytes instanceof ArrayBuffer
+      ? bytes
+      : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  loader.parse(
+    arrayBuffer,
+    '',
     (gltf) => {
       if (current) scene.remove(current);
       current = gltf.scene;
@@ -114,8 +131,7 @@ function showModel(url) {
       $('stageEmpty').style.display = 'none';
       log('Preview loaded.');
     },
-    undefined,
-    (err) => log('Preview load error: ' + (err?.message || err)),
+    (err) => log('Preview parse error: ' + (err?.message || err)),
   );
 }
 
@@ -149,20 +165,39 @@ $('gen').addEventListener('click', async () => {
   $('saved').textContent = '';
   log(`Generating with ${model} … (this can take ~30–90s)`);
   try {
-    const data = await api.generate3d({ model, imageDataUrl: imageDataUri || undefined, prompt: prompt || undefined });
+    const keepRaw = $('keepRaw') ? $('keepRaw').checked : false;
+    const data = await api.generate3d({
+      model,
+      imageDataUrl: imageDataUri || undefined,
+      prompt: prompt || undefined,
+      keepRaw,
+    });
     log('Done.');
     $('saved').innerHTML = '';
     const line = document.createElement('div');
-    line.textContent = `Saved ${data.fileName} (${data.sizeKb} KB) to:`;
+    const tag = data.optimized ? 'optimized' : 'raw';
+    line.textContent = `Saved ${data.fileName} (${data.sizeKb} KB, ${tag}) to:`;
     const pathEl = document.createElement('code');
     pathEl.textContent = data.path;
+    $('saved').append(line, pathEl, document.createElement('br'));
+    if (data.optimized && data.stats) {
+      const s = document.createElement('div');
+      s.style.color = 'var(--muted)';
+      s.style.fontSize = '11px';
+      s.textContent =
+        `Optimized ${data.stats.before.triangles.toLocaleString()} → ` +
+        `${data.stats.after.triangles.toLocaleString()} tris, ` +
+        `${Math.round(data.stats.before.bytes / 1024)} → ${Math.round(data.stats.after.bytes / 1024)} KB.`;
+      $('saved').append(s);
+    }
     const reveal = document.createElement('a');
     reveal.textContent = 'Reveal in Finder';
     reveal.style.display = 'inline-block';
     reveal.style.marginTop = '6px';
     reveal.addEventListener('click', () => api.revealInFinder(data.path));
-    $('saved').append(line, pathEl, document.createElement('br'), reveal);
-    showModel(data.glbUrl);
+    $('saved').append(reveal);
+    // Preview from the returned (optimized) bytes — parsed in-renderer, meshopt-decoded.
+    showModelFromBytes(data.glbBytes);
   } catch (e) {
     log('Error: ' + (e?.message || e));
   } finally {

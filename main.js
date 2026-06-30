@@ -7,7 +7,7 @@
  *
  * Window security: contextIsolation: true, nodeIntegration: false, sandbox-friendly preload.
  */
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -17,6 +17,16 @@ const keyStore = require('./lib/keyStore.js');
 const { generate, downloadToBuffer } = require('./lib/falClient.js');
 const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
+
+// lib/optimize.mjs is an ES module (its @gltf-transform/* deps are ESM-only and cannot be require()'d
+// from this CommonJS main process). Load it lazily via dynamic import, cached after first use.
+let _optimizeMod;
+async function getOptimize() {
+  if (!_optimizeMod) {
+    _optimizeMod = await import(pathToFileURL(path.join(__dirname, 'lib', 'optimize.mjs')).href);
+  }
+  return _optimizeMod;
+}
 
 /** Default output directory: ~/Documents/3D Model Creator/output */
 function defaultOutputDir() {
@@ -86,27 +96,6 @@ function createWindow() {
   });
 }
 
-// --- custom protocol so the renderer can load saved GLB files without exposing the filesystem ---
-// We register `glbfile://<absolute-path>` and resolve it ourselves, confined to readable .glb/.gltf.
-function registerGlbProtocol() {
-  protocol.handle('glbfile', async (request) => {
-    try {
-      const u = new URL(request.url);
-      // The encoded absolute path is the host+pathname; decode it back to a real path.
-      const encoded = request.url.slice('glbfile://'.length);
-      const filePath = decodeURIComponent(encoded);
-      const ext = path.extname(filePath).toLowerCase();
-      if (ext !== '.glb' && ext !== '.gltf') {
-        return new Response('forbidden', { status: 403 });
-      }
-      void u;
-      return net.fetch(pathToFileURL(filePath).toString());
-    } catch (err) {
-      return new Response(String(err), { status: 404 });
-    }
-  });
-}
-
 // ------------------------------- IPC handlers -------------------------------
 
 /** Which keys are set + masked hints (never the raw value) + whether OS encryption is available. */
@@ -124,8 +113,14 @@ ipcMain.handle('clearKey', (_e, { name }) => {
   return keyStore.status();
 });
 
-/** Generate a 3D model. Returns a glbfile:// URL the renderer can load + the saved path. */
-ipcMain.handle('generate3d', async (e, { model, imageDataUrl, prompt }) => {
+/**
+ * Generate a 3D model, AUTO-OPTIMIZE it, save the optimized GLB, and return the optimized GLB BYTES
+ * to the renderer over IPC (so the renderer parses them with GLTFLoader.parse — no file-path/CSP
+ * problems). Raw fal output is huge + unusable for a map; the optimized GLB is what we preview + save.
+ *
+ * `keepRaw` (default false) optionally also writes the raw GLB alongside (`<name>.raw.glb`).
+ */
+ipcMain.handle('generate3d', async (e, { model, imageDataUrl, prompt, keepRaw }) => {
   const falKey = keyStore.getKey('FAL');
   if (!falKey) throw new Error('No FAL key set. Open Settings and save your fal.ai key first.');
 
@@ -143,23 +138,59 @@ ipcMain.handle('generate3d', async (e, { model, imageDataUrl, prompt }) => {
     onProgress: send,
   });
 
+  const rawBuf = await downloadToBuffer(glbUrl);
+  send(`Downloaded raw mesh (${(rawBuf.length / 1024).toFixed(0)} KB). Optimizing ...`);
+
+  // Auto-optimize (simplify + texture 256 + meshopt). If optimization fails for any reason, fall back
+  // to the raw GLB so the user still gets a result (and a clear note).
+  let outBuf = rawBuf;
+  let optimized = false;
+  let stats = null;
+  try {
+    const { optimizeGlb } = await getOptimize();
+    const res = await optimizeGlb(rawBuf, { onProgress: send });
+    outBuf = res.bytes;
+    optimized = true;
+    stats = { before: res.before, after: res.after };
+  } catch (err) {
+    send(`Optimize failed (${err instanceof Error ? err.message : err}). Saving raw GLB instead.`);
+  }
+
   const outDir = getOutputDir();
   const stem = slug(text ?? `${model || 'tripo'}`);
   const fileName = `${stem}-${Date.now()}.glb`;
   const outPath = path.join(outDir, fileName);
 
-  const buf = await downloadToBuffer(glbUrl);
   await fsp.mkdir(outDir, { recursive: true });
-  await fsp.writeFile(outPath, buf);
-  send(`Saved ${(buf.length / 1024).toFixed(1)} KB.`);
+  await fsp.writeFile(outPath, outBuf);
 
+  let rawPath = null;
+  if (keepRaw && optimized) {
+    rawPath = outPath.replace(/\.glb$/i, '.raw.glb');
+    await fsp.writeFile(rawPath, rawBuf);
+  }
+  send(`Saved ${(outBuf.length / 1024).toFixed(0)} KB${optimized ? ' (optimized)' : ' (raw)'}.`);
+
+  // Return the GLB BYTES as a Uint8Array (structured-clone over IPC) for the renderer to parse.
   return {
     path: outPath,
+    rawPath,
     fileName,
     dir: outDir,
-    glbUrl: `glbfile://${encodeURIComponent(outPath)}`,
-    sizeKb: Math.round(buf.length / 1024),
+    optimized,
+    stats,
+    sizeKb: Math.round(outBuf.length / 1024),
+    glbBytes: new Uint8Array(outBuf), // transferred to the renderer; parsed via GLTFLoader.parse
   };
+});
+
+/** Read a saved GLB's bytes back to the renderer (for re-loading a previously saved model). */
+ipcMain.handle('readGlbBytes', async (_e, { filePath }) => {
+  if (typeof filePath !== 'string' || !filePath) throw new Error('No file path.');
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext !== '.glb' && ext !== '.gltf') throw new Error('Not a GLB/GLTF file.');
+  const buf = await fsp.readFile(filePath);
+  return { glbBytes: new Uint8Array(buf), sizeKb: Math.round(buf.length / 1024) };
 });
 
 /** Generate a concept reference image. Returns a data URI the renderer shows + reuses as fal input. */
@@ -237,7 +268,6 @@ ipcMain.handle('revealInFinder', (_e, { filePath }) => {
 // ------------------------------- lifecycle -------------------------------
 
 app.whenReady().then(() => {
-  registerGlbProtocol();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -114,6 +114,22 @@ label {
 label:first-of-type {
   margin-top: 0;
 }
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  font-size: 13px;
+  margin: 10px 0 0;
+  cursor: pointer;
+}
+label.check input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+}
+.note {
+  margin: 4px 0 0;
+}
 
 select,
 input[type='text'],

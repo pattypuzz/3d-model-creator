@@ -198,5 +198,56 @@ try {
   fail('orchestration modules', e);
 }
 
+// 6) optimize: builds a dense GLB, optimizes it, and confirms simplification + meshopt output.
+try {
+  const { Document, NodeIO } = require('@gltf-transform/core');
+  const { ALL_EXTENSIONS } = require('@gltf-transform/extensions');
+  const { MeshoptDecoder } = require('meshoptimizer');
+  // optimize.mjs is ES-only; import it dynamically (matches how main.js loads it).
+  const { pathToFileURL } = await import('node:url');
+  const { optimizeGlb, DEFAULTS } = await import(pathToFileURL(path.join(root, 'lib', 'optimize.mjs')).href);
+
+  expect(typeof optimizeGlb === 'function', 'optimize: optimizeGlb exported');
+  expect(
+    DEFAULTS.simplify === true && DEFAULTS.simplifyError === 0.0015 && DEFAULTS.textureSize === 256 && DEFAULTS.compress === 'meshopt',
+    'optimize: defaults = simplify/0.0015/256/meshopt',
+  );
+
+  // Build a dense UV sphere (~18k tris).
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const seg = 96, rings = 96;
+  const positions = [], indices = [];
+  for (let y = 0; y <= rings; y++)
+    for (let x = 0; x <= seg; x++) {
+      const u = x / seg, v = y / rings, th = u * Math.PI * 2, ph = v * Math.PI;
+      positions.push(Math.sin(ph) * Math.cos(th), Math.cos(ph), Math.sin(ph) * Math.sin(th));
+    }
+  for (let y = 0; y < rings; y++)
+    for (let x = 0; x < seg; x++) {
+      const a = y * (seg + 1) + x, b = a + seg + 1;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  const pos = doc.createAccessor().setType('VEC3').setArray(new Float32Array(positions)).setBuffer(buffer);
+  const idx = doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(indices)).setBuffer(buffer);
+  const prim = doc.createPrimitive().setAttribute('POSITION', pos).setIndices(idx);
+  doc.createScene().addChild(doc.createNode().setMesh(doc.createMesh().addPrimitive(prim)));
+  const rawBytes = Buffer.from(await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(doc));
+
+  const res = await optimizeGlb(rawBytes);
+  expect(res.after.triangles < res.before.triangles * 0.5, 'optimize: simplified to <50% of triangles');
+  expect(res.after.bytes < res.before.bytes, 'optimize: output is smaller than input');
+
+  // Confirm the optimized output is meshopt-compressed and re-readable.
+  const io = new NodeIO()
+    .registerExtensions(ALL_EXTENSIONS)
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const out = await io.readBinary(new Uint8Array(res.bytes));
+  const exts = out.getRoot().listExtensionsUsed().map((x) => x.extensionName);
+  expect(exts.includes('EXT_meshopt_compression'), 'optimize: output uses EXT_meshopt_compression');
+} catch (e) {
+  fail('optimize module', e);
+}
+
 console.log(failures === 0 ? '\nAll lib checks passed.' : `\n${failures} check(s) FAILED.`);
 process.exit(failures === 0 ? 0 : 1);
