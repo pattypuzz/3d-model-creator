@@ -423,6 +423,19 @@ async function refreshLibrary() {
 }
 $('libRefresh').addEventListener('click', refreshLibrary);
 
+// Live updates: the main process watches the output folder and emits 'models-changed' whenever it
+// changes on disk (including from OUTSIDE the app, e.g. a CLI generation). Debounce ~300ms so a burst
+// of file writes coalesces into one refresh. This is ADDITIVE — the existing triggers (tab-open,
+// post-generation, folder-change, manual Refresh) still run.
+let _libWatchTimer = null;
+api.onModelsChanged(() => {
+  if (_libWatchTimer) clearTimeout(_libWatchTimer);
+  _libWatchTimer = setTimeout(() => {
+    _libWatchTimer = null;
+    refreshLibrary();
+  }, 300);
+});
+
 // ---------------------------------------------------------------- settings / keys
 const KEY_META = [
   { name: 'FAL', label: 'FAL (fal.ai)', desc: 'Required — generates the 3D model.' },

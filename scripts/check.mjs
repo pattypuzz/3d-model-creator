@@ -303,6 +303,19 @@ try {
   const after = await lib.listModels(out);
   expect(after.length === 2 && !after.some((m) => m.name === 'alpha.glb'), 'library: deleteModel removes an in-dir GLB');
 
+  // debounce: a burst of calls coalesces into ONE trailing call; cancel() prevents firing.
+  let calls = 0;
+  const d = lib.debounce(() => { calls += 1; }, 40);
+  d(); d(); d(); // burst
+  expect(calls === 0, 'library: debounce does not fire synchronously');
+  await new Promise((r) => setTimeout(r, 90));
+  expect(calls === 1, 'library: debounce coalesces a burst into one call');
+  const d2 = lib.debounce(() => { calls += 1; }, 40);
+  d2();
+  d2.cancel();
+  await new Promise((r) => setTimeout(r, 90));
+  expect(calls === 1, 'library: debounce.cancel() prevents a pending call');
+
   fs.rmSync(tmp, { recursive: true, force: true });
 } catch (e) {
   fail('library module', e);

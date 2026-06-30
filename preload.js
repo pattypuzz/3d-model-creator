@@ -30,6 +30,13 @@ contextBridge.exposeInMainWorld('gen3d', {
   listModels: () => ipcRenderer.invoke('listModels'),
   revealModel: (filePath) => ipcRenderer.invoke('revealModel', { filePath }),
   deleteModel: (filePath) => ipcRenderer.invoke('deleteModel', { filePath }),
+  // Live folder-watch notification (main -> renderer). Fires when the output folder changes on disk
+  // (including from outside the app). Returns an unsubscribe fn.
+  onModelsChanged: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('models-changed', handler);
+    return () => ipcRenderer.removeListener('models-changed', handler);
+  },
 
   // --- progress stream (main -> renderer) ---
   // Returns an unsubscribe fn. Listener gets { channel, msg }.

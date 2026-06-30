@@ -55,6 +55,55 @@ function setOutputDir(dir) {
   fs.writeFileSync(outputPrefPath(), JSON.stringify({ dir }, null, 2));
 }
 
+// ------------------------------- output-folder watcher -------------------------------
+// Keep the Library live: watch the ACTIVE output dir and notify the renderer ('models-changed') on
+// any change, so models added from OUTSIDE the app (e.g. a CLI run) appear without a manual Refresh.
+let _watcher = null;
+// Debounce a burst of fs.watch events into a single notification (~300 ms after the last event).
+const notifyModelsChanged = library.debounce(() => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('models-changed');
+  }
+}, 300);
+
+/** Stop the current watcher (if any). Safe to call repeatedly. */
+function stopWatchingOutput() {
+  if (_watcher) {
+    try {
+      _watcher.close();
+    } catch {
+      /* ignore */
+    }
+    _watcher = null;
+  }
+  notifyModelsChanged.cancel();
+}
+
+/**
+ * (Re)point the watcher at the active output dir. Ensures the dir exists first (so the very first
+ * generation still triggers), closes any previous watcher to avoid leaks, and wraps fs.watch in
+ * try/catch (it can throw or be flaky) — log-and-continue on failure.
+ */
+function startWatchingOutput() {
+  stopWatchingOutput();
+  const dir = getOutputDir();
+  try {
+    fs.mkdirSync(dir, { recursive: true }); // create it so the first write is inside a watched dir
+  } catch (err) {
+    console.warn('[watch] could not create output dir:', err && err.message ? err.message : err);
+  }
+  try {
+    _watcher = fs.watch(dir, { persistent: false }, () => notifyModelsChanged());
+    _watcher.on('error', (err) => {
+      console.warn('[watch] watcher error:', err && err.message ? err.message : err);
+      stopWatchingOutput();
+    });
+  } catch (err) {
+    console.warn('[watch] fs.watch failed (continuing without live updates):', err && err.message ? err.message : err);
+    _watcher = null;
+  }
+}
+
 /** Slugify for output filename. @param {string} s */
 function slug(s) {
   return (
@@ -92,7 +141,11 @@ function createWindow() {
     return { action: 'deny' };
   });
 
+  // Start the live folder-watcher once the page is loaded (so the first 'models-changed' lands).
+  mainWindow.webContents.once('did-finish-load', () => startWatchingOutput());
+
   mainWindow.on('closed', () => {
+    stopWatchingOutput();
     mainWindow = null;
   });
 }
@@ -250,6 +303,7 @@ ipcMain.handle('pickOutputDir', async () => {
   });
   if (res.canceled || res.filePaths.length === 0) return { dir: getOutputDir(), changed: false };
   setOutputDir(res.filePaths[0]);
+  startWatchingOutput(); // re-point the live watcher at the new folder
   return { dir: res.filePaths[0], changed: true };
 });
 
@@ -257,6 +311,7 @@ ipcMain.handle('pickOutputDir', async () => {
 ipcMain.handle('setOutputDir', (_e, { dir }) => {
   if (typeof dir !== 'string' || !dir.trim()) throw new Error('Invalid directory.');
   setOutputDir(dir);
+  startWatchingOutput(); // re-point the live watcher at the new folder
   return { dir };
 });
 
@@ -303,4 +358,8 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => {
+  stopWatchingOutput();
 });
