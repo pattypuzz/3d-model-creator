@@ -316,6 +316,12 @@ try {
   await new Promise((r) => setTimeout(r, 90));
   expect(calls === 1, 'library: debounce.cancel() prevents a pending call');
 
+  // USDZ sibling-path derivation + guard (mirrors the saveUsdz handler in main.js).
+  const glbInDir = path.join(out, 'beta.glb');
+  expect(glbInDir.replace(/\.glb$/i, '.usdz') === path.join(out, 'beta.usdz'), 'usdz: .glb→.usdz sibling path');
+  expect(lib.isInsideDir(out, glbInDir) === true, 'usdz: saveUsdz guard accepts in-dir .glb');
+  expect(lib.isInsideDir(out, path.join(other, 'x.glb')) === false, 'usdz: saveUsdz guard rejects out-of-dir');
+
   fs.rmSync(tmp, { recursive: true, force: true });
 } catch (e) {
   fail('library module', e);

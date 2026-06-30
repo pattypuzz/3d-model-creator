@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('gen3d', {
   listModels: () => ipcRenderer.invoke('listModels'),
   revealModel: (filePath) => ipcRenderer.invoke('revealModel', { filePath }),
   deleteModel: (filePath) => ipcRenderer.invoke('deleteModel', { filePath }),
+  // Write USDZ bytes (made in the renderer via three's USDZExporter) next to the GLB. Returns the path.
+  saveUsdz: (bytes, glbPath) => ipcRenderer.invoke('saveUsdz', { bytes, glbPath }),
   // Live folder-watch notification (main -> renderer). Fires when the output folder changes on disk
   // (including from outside the app). Returns an unsubscribe fn.
   onModelsChanged: (cb) => {

@@ -102,12 +102,21 @@ models** shortcut appears so you can drop generated assets straight into the HEL
 The **Library** tab browses every `.glb` in the active output folder, newest-first (each shows name,
 relative date, and size; `*.raw.glb` files are tagged **RAW**). Click an item to load it into the same
 3D preview (the bytes are read in the main process and parsed in the renderer with the meshopt decoder
-— no filesystem exposure). Each item has **Reveal in Finder** and **Delete** (with a confirm; deletes
-are guarded to the active output folder). The list stays **live**: the main process watches the active
+— no filesystem exposure). Each item has **Reveal in Finder**, **Export USDZ**, and **Delete** (with a
+confirm; deletes are guarded to the active output folder). The list stays **live**: the main process watches the active
 output folder (`fs.watch`, debounced) and the Library updates automatically whenever it changes on
 disk — including models added from **outside** the app (e.g. a CLI generation) — with no manual
 refresh. It also refreshes after a new generation, when you change the output folder, and via the
 **Refresh** button. Empty folder → a "No models yet" state.
+
+### USDZ export (Quick Look / iOS AR)
+
+Every generation also writes a **`.usdz`** next to the `.glb` (same dir + stem), and any Library item
+can be exported on demand with **Export USDZ**. Conversion runs in-app via three.js `USDZExporter`
+(no Python, no extra deps). In Finder, press **Space** to preview the `.usdz` in Quick Look, or AirDrop
+it to an iPhone/iPad to view it in AR. The `.usdz` lands in the watched output folder, so it shows up
+in the Library automatically. (USDZExporter supports `MeshStandardMaterial` — our Tripo/Rodin GLBs are
+standard PBR with plain PNG textures, which is exactly what it handles.)
 
 ---
 

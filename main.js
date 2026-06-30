@@ -347,6 +347,25 @@ ipcMain.handle('deleteModel', async (_e, { filePath }) => {
   return { deleted };
 });
 
+/**
+ * Save USDZ bytes (produced in the renderer via three's USDZExporter) next to the GLB — same dir +
+ * stem, `.usdz` extension. Guarded to the active output dir (no traversal). Keeps ALL file writes in
+ * the main process, per convention. Returns the written path.
+ */
+ipcMain.handle('saveUsdz', async (_e, { bytes, glbPath }) => {
+  const dir = getOutputDir();
+  if (typeof glbPath !== 'string' || !/\.glb$/i.test(glbPath)) {
+    throw new Error('saveUsdz: expected a .glb source path.');
+  }
+  if (!library.isInsideDir(dir, glbPath)) {
+    throw new Error('Refusing to write outside the output folder.');
+  }
+  if (!bytes || typeof bytes.length !== 'number') throw new Error('saveUsdz: no bytes.');
+  const usdzPath = glbPath.replace(/\.glb$/i, '.usdz');
+  await fsp.writeFile(usdzPath, Buffer.from(bytes));
+  return { usdzPath };
+});
+
 // ------------------------------- lifecycle -------------------------------
 
 app.whenReady().then(() => {

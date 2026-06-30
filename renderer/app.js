@@ -15,6 +15,11 @@ import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/exampl
 // CRITICAL: optimized GLBs use EXT_meshopt_compression (+ KHR_mesh_quantization). GLTFLoader cannot
 // load them unless a MeshoptDecoder is wired in. (If we ever emit Draco, add DRACOLoader the same way.)
 import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/meshopt_decoder.module.js/+esm';
+// USDZ export (for Quick Look / iOS AR). Same jsDelivr +esm origin as the three imports above, so the
+// CSP already allows it. NOTE: in three r0.160 USDZExporter exposes the CALLBACK-style parse(scene,
+// onDone, onError, options) — there is no parseAsync on it (that arrived in a later three), so we
+// promisify parse() ourselves below.
+import { USDZExporter } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/exporters/USDZExporter.js/+esm';
 
 const $ = (id) => document.getElementById(id);
 const api = window.gen3d;
@@ -166,6 +171,39 @@ function showModelFromBytes(bytes) {
   );
 }
 
+/**
+ * Convert GLB bytes → USDZ bytes via three's USDZExporter. Parses a FRESH scene (NOT the on-screen
+ * `current`, which has been re-grounded/scaled/framed for the viewport) so the exported asset keeps
+ * the model's original transform. USDZExporter supports MeshStandardMaterial — our Tripo/Rodin GLBs
+ * are standard PBR with plain PNG textures, so no setTextureUtils is needed.
+ * @param {Uint8Array|ArrayBuffer} bytes
+ * @returns {Promise<Uint8Array>}
+ */
+async function glbBytesToUsdz(bytes) {
+  const ab =
+    bytes instanceof ArrayBuffer
+      ? bytes
+      : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const gltf = await loader.parseAsync(ab, ''); // meshopt decoded here
+  // three r0.160 USDZExporter is callback-style parse(scene, onDone, onError, options) — promisify it.
+  const exporter = new USDZExporter();
+  const arraybuffer = await new Promise((resolve, reject) => {
+    try {
+      const ret = exporter.parse(
+        gltf.scene,
+        (result) => resolve(result),
+        (err) => reject(err instanceof Error ? err : new Error(String(err))),
+        { maxTextureSize: 2048, quickLookCompatible: true },
+      );
+      // Some builds return a promise instead of using the callback — support both.
+      if (ret && typeof ret.then === 'function') ret.then(resolve, reject);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+  return new Uint8Array(arraybuffer);
+}
+
 function resize() {
   const r = canvas.parentElement.getBoundingClientRect();
   if (r.width === 0 || r.height === 0) return;
@@ -231,6 +269,21 @@ $('gen').addEventListener('click', async () => {
     showModelFromBytes(data.glbBytes);
     selectedModelPath = data.path; // so the Library highlights the just-made model
     refreshLibrary(); // the new model appears at the top of the Library list
+
+    // PATH 1 — auto-export USDZ next to the just-saved GLB (fail gracefully; never crash a success).
+    try {
+      log('Exporting USDZ …');
+      const usdzBytes = await glbBytesToUsdz(data.glbBytes);
+      const { usdzPath } = await api.saveUsdz(usdzBytes, data.path);
+      log('USDZ saved. In Finder, press Space to Quick Look it, or AirDrop to iPhone for AR.');
+      const u = document.createElement('div');
+      u.style.fontSize = '11px';
+      u.style.marginTop = '4px';
+      u.textContent = 'Also saved ' + usdzPath.split('/').pop() + ' (USDZ).';
+      $('saved').append(u);
+    } catch (usdzErr) {
+      log('USDZ export skipped: ' + (usdzErr?.message || usdzErr));
+    }
   } catch (e) {
     log('Error: ' + (e?.message || e));
   } finally {
@@ -400,6 +453,34 @@ async function refreshLibrary() {
       ev.stopPropagation();
       api.revealModel(m.path).catch((e) => log('Reveal failed: ' + (e?.message || e)));
     });
+
+    // PATH 2 — per-item USDZ export. Reads the GLB bytes, converts, saves next to the .glb.
+    const usdzBtn = document.createElement('button');
+    usdzBtn.className = 'ghost small';
+    usdzBtn.textContent = 'Export USDZ';
+    usdzBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const label = usdzBtn.textContent;
+      usdzBtn.disabled = true;
+      usdzBtn.textContent = 'Exporting…';
+      try {
+        const { glbBytes } = await api.readGlbBytes(m.path);
+        const usdzBytes = await glbBytesToUsdz(glbBytes);
+        const { usdzPath } = await api.saveUsdz(usdzBytes, m.path);
+        log(
+          'USDZ saved: ' +
+            usdzPath.split('/').pop() +
+            ' — in Finder press Space to Quick Look, or AirDrop to iPhone for AR.',
+        );
+        api.revealModel(usdzPath).catch(() => {}); // offer Reveal in Finder
+      } catch (e) {
+        log('USDZ export failed: ' + (e?.message || e));
+      } finally {
+        usdzBtn.disabled = false;
+        usdzBtn.textContent = label;
+      }
+    });
+
     const delBtn = document.createElement('button');
     delBtn.className = 'ghost small del';
     delBtn.textContent = 'Delete';
@@ -414,7 +495,7 @@ async function refreshLibrary() {
         log('Delete failed: ' + (e?.message || e));
       }
     });
-    actions.append(revealBtn, delBtn);
+    actions.append(revealBtn, usdzBtn, delBtn);
 
     el.append(name, meta, actions);
     el.addEventListener('click', () => openModel(m, el));
