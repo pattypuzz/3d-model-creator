@@ -130,17 +130,56 @@ try {
   fail('provider registry', e);
 }
 
+// 4b) @fal-ai/client is installed and exposes the API we use (upload-then-subscribe)
+try {
+  const { createFalClient } = require('@fal-ai/client');
+  expect(typeof createFalClient === 'function', 'fal-client: createFalClient present');
+  const c = createFalClient({ credentials: 'test-only-not-real' });
+  expect(typeof c.subscribe === 'function', 'fal-client: client.subscribe present');
+  expect(typeof (c.storage && c.storage.upload) === 'function', 'fal-client: client.storage.upload present');
+  expect(typeof Blob === 'function', 'fal-client: Blob available in this runtime (for uploads)');
+} catch (e) {
+  fail('@fal-ai/client', e);
+}
+
 // 5) falClient + concept + critique modules load and reject missing keys cleanly
 try {
   const falClient = require(path.join(root, 'lib', 'falClient.js'));
-  expect(typeof falClient.generate === 'function' && typeof falClient.downloadToBuffer === 'function', 'falClient: exports');
+  expect(
+    typeof falClient.generate === 'function' &&
+      typeof falClient.downloadToBuffer === 'function' &&
+      typeof falClient.decodeDataUri === 'function',
+    'falClient: exports',
+  );
+
+  // decodeDataUri: round-trips a base64 data URI and rejects a non-data URI.
+  const dec = falClient.decodeDataUri('data:image/png;base64,' + Buffer.from('hi').toString('base64'));
+  expect(dec.mime === 'image/png' && dec.buffer.toString() === 'hi', 'falClient: decodeDataUri decodes mime + bytes');
+  let badUri = false;
+  try {
+    falClient.decodeDataUri('https://example.com/x.png');
+  } catch {
+    badUri = true;
+  }
+  expect(badUri, 'falClient: decodeDataUri rejects a non-data URI (no silent passthrough to fal)');
+
+  // Missing key must reject BEFORE creating a client / uploading / any network call.
   let noKey = false;
   await falClient
-    .generate({ modelKey: 'tripo', source: { kind: 'image', value: 'data:,x' }, falKey: '' })
+    .generate({ modelKey: 'tripo', source: { kind: 'image', value: 'data:image/png;base64,AAAA' }, falKey: '' })
     .catch(() => {
       noKey = true;
     });
-  expect(noKey, 'falClient: rejects missing falKey before any network call');
+  expect(noKey, 'falClient: rejects missing falKey before any upload/network call');
+
+  // Unknown model must reject before any network call too.
+  let badModel = false;
+  await falClient
+    .generate({ modelKey: 'nope', source: { kind: 'prompt', value: 'x' }, falKey: 'k' })
+    .catch(() => {
+      badModel = true;
+    });
+  expect(badModel, 'falClient: rejects unknown model key');
 
   const { generateConcept } = require(path.join(root, 'lib', 'concept.js'));
   let conceptNoProv = false;

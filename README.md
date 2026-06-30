@@ -108,7 +108,7 @@ models** shortcut appears so you can drop generated assets straight into the HEL
 ├─ preload.js              # contextBridge: exposes window.gen3d.* (the only renderer surface)
 ├─ lib/
 │  ├─ keyStore.js          # safeStorage (Keychain) encrypt/decrypt of keys.enc
-│  ├─ falClient.js         # fal.ai queue API (submit → poll → fetch result)
+│  ├─ falClient.js         # @fal-ai/client: upload image to fal storage → subscribe → result
 │  ├─ falModels.js         # Tripo / Rodin / Hunyuan adapters + tolerant GLB-url extraction
 │  ├─ concept.js           # prompt → reference image (picks an available provider)
 │  ├─ critique.js          # image → feedback from every available vision provider
