@@ -1,0 +1,142 @@
+# 3D Model Creator
+
+A double-click macOS desktop app for generating **3D models (.glb)** from an image or a text prompt
+via [fal.ai](https://fal.ai). It can also draw a **concept reference image** (Gemini/OpenAI), run a
+**multi-model design critique** (Gemini/OpenAI/Anthropic), **preview the GLB live** in a lit 3D
+scene, and **save it** wherever you choose. No terminal, no localhost — just open the app.
+
+This is a standalone tool. It is its own project and does not touch any other repo.
+
+---
+
+## Quick start
+
+```bash
+# Node 20 is required to build.
+eval "$(fnm env --shell bash)"; fnm use 20
+
+cd "/Users/patrickpozzuto-m1/Developer/3D Model Creator"
+npm install          # one-time; Electron is a large download
+
+npm start            # launch the app window
+```
+
+Then in the app:
+
+1. Go to **Settings** and paste at least your **FAL** key (from the fal.ai dashboard). Optionally add
+   **GEMINI**, **OPENAI**, and/or **ANTHROPIC** keys for concept images and critique. Click **Save** on
+   each — they are stored encrypted in your macOS Keychain.
+2. Go to **Generate**. Pick a model, then either drop/choose an image or type a prompt (prompt works
+   with the Rodin model). Click **Generate 3D**. The result previews live and is saved to your output
+   folder.
+3. Optional: type a concept prompt and click **Generate reference image** to draw an input image
+   first; or type what it *should* look like and click **Critique** to get feedback from every
+   available vision model.
+
+---
+
+## Build a distributable `.app` / `.dmg`
+
+```bash
+npm run dist
+```
+
+`electron-builder` produces a `.dmg` (and the `.app` inside it) in `dist/`. The build is **unsigned**,
+so the first time you open it macOS Gatekeeper will block it. To open an unsigned app:
+
+> **Right-click the app → Open → Open** (in the warning dialog). You only need to do this once; after
+> that it opens normally. (Alternatively: System Settings → Privacy & Security → "Open Anyway".)
+
+To ship it signed/notarized you'd add an Apple Developer ID to the `electron-builder` config — not
+required for personal use.
+
+---
+
+## How keys work (local-only, encrypted)
+
+- You enter each key **once** in the in-app **Settings** screen (password fields).
+- Each key is encrypted with Electron `safeStorage` (which uses the **macOS Keychain**) and the
+  ciphertext is written to `keys.enc` inside the app's private `userData` directory
+  (`~/Library/Application Support/3D Model Creator/keys.enc`) — **not** in this project folder.
+- A key is **decrypted into memory only at the moment an API call is made**, then discarded. A
+  plaintext key is **never** written to disk and **never** logged.
+- Settings shows each key as **set ✓ / not set** with a **masked** hint (e.g. `fal••••1234`) — never
+  the full value.
+- If macOS encryption is somehow unavailable, the app **refuses to store keys** and shows a warning
+  rather than silently saving plaintext.
+- **The renderer (the web page) never sees a key.** All networking and all key handling happen in the
+  Electron main process; the page talks to it only through a narrow, explicit `preload` bridge.
+
+To remove a key, click **Clear** next to it in Settings (this deletes it from `keys.enc`).
+
+---
+
+## Models & providers
+
+| Provider  | Used for                                | Key name    |
+| --------- | --------------------------------------- | ----------- |
+| fal.ai    | 3D generation (Tripo / Rodin / Hunyuan) | `FAL`       |
+| Gemini    | concept images (Imagen) + critique      | `GEMINI`    |
+| OpenAI    | concept images (gpt-image-1) + critique | `OPENAI`    |
+| Anthropic | critique only (no image generation)     | `ANTHROPIC` |
+
+fal 3D models:
+
+- **Tripo v2.5** (`tripo3d/tripo/v2.5/image-to-3d`) — image only; cheap + fast, the iterate model.
+- **Rodin / Hyper3D** (`fal-ai/hyper3d/rodin`) — image **or** prompt; the clean final.
+- **Hunyuan3D v2** (`fal-ai/hunyuan3d/v2`) — image only.
+
+> **Cost note:** fal bills your account per generation (~$0.05–0.50). Concept and critique providers
+> bill per call. All provider keys except FAL are optional.
+
+---
+
+## Output folder
+
+By default models are saved to `~/Documents/3D Model Creator/output`. Use **Change folder…** to pick
+any directory. If HELM's `apps/helm/public/models` directory exists on this machine, a **Use HELM
+models** shortcut appears so you can drop generated assets straight into the HELM app.
+
+---
+
+## Project layout
+
+```
+3D Model Creator/
+├─ package.json            # electron + electron-builder; scripts: start, dist, check
+├─ main.js                 # Electron main process — windows, IPC handlers, ALL networking + keys
+├─ preload.js              # contextBridge: exposes window.gen3d.* (the only renderer surface)
+├─ lib/
+│  ├─ keyStore.js          # safeStorage (Keychain) encrypt/decrypt of keys.enc
+│  ├─ falClient.js         # fal.ai queue API (submit → poll → fetch result)
+│  ├─ falModels.js         # Tripo / Rodin / Hunyuan adapters + tolerant GLB-url extraction
+│  ├─ concept.js           # prompt → reference image (picks an available provider)
+│  ├─ critique.js          # image → feedback from every available vision provider
+│  └─ providers/
+│     ├─ shared.js         # critique prompt, fetch-with-timeout, mime detect
+│     ├─ gemini.js         # Imagen + Gemini vision
+│     ├─ openai.js         # gpt-image-1 + gpt-4o vision
+│     ├─ anthropic.js      # Claude vision (critique only)
+│     └─ index.js          # registry: availability driven by which keys are present
+├─ renderer/
+│  ├─ index.html           # UI (Generate + Settings tabs); strict CSP
+│  ├─ styles.css
+│  └─ app.js               # UI logic + Three.js live preview (three from jsDelivr CDN)
+└─ scripts/
+   └─ check.mjs            # non-GUI sanity check of the lib modules (npm run check)
+```
+
+## Security notes (Electron)
+
+- `contextIsolation: true`, `nodeIntegration: false` — the page has no Node access.
+- The renderer reaches the main process only through the explicit `preload.js` bridge.
+- A strict `Content-Security-Policy` in `index.html` allows only `self` + the jsDelivr CDN (for
+  three.js) and the `data:` / `blob:` / `glbfile:` schemes needed to load images and meshes. The page
+  makes **no** direct calls to fal/OpenAI/Gemini/Anthropic — those happen in the main process.
+- Saved GLBs are served to the preview via a custom `glbfile://` protocol confined to `.glb`/`.gltf`.
+
+## Verify without launching
+
+```bash
+npm run check     # requires + exercises the pure lib logic (no Electron, no network, no keys)
+```

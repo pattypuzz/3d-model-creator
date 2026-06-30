@@ -1,0 +1,46 @@
+{
+  "name": "3d-model-creator",
+  "productName": "3D Model Creator",
+  "version": "1.0.0",
+  "description": "Desktop GUI for generating 3D models from images or prompts via fal.ai, with AI concept images and a multi-model design critique.",
+  "author": "3D Model Creator",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac",
+    "check": "node scripts/check.mjs"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.local.threed-model-creator",
+    "productName": "3D Model Creator",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**/*",
+      "renderer/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
+    }
+  }
+}

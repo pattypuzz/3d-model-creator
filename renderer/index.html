@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>3D Model Creator</title>
+    <!--
+      Content-Security-Policy. The renderer makes NO direct API calls (the main process holds the keys
+      and does all networking), so we do NOT need to allow fal/openai/etc. in connect-src. We DO need:
+        - script-src: self + the jsDelivr ESM CDN that serves three.js / GLTFLoader / OrbitControls
+        - connect-src: the CDN (the ESM `import` is an HTTPS fetch) + blob:/data:/glbfile: for meshes
+        - img-src: self + data: + blob: (concept images, preview screenshots)
+        - style-src: self + 'unsafe-inline' (our small inline <style> + three.js has none)
+      'wasm-unsafe-eval' is included because some three.js loaders use WASM-friendly code paths.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="
+        default-src 'none';
+        script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net;
+        style-src 'self' 'unsafe-inline';
+        img-src 'self' data: blob:;
+        font-src 'self';
+        connect-src 'self' https://cdn.jsdelivr.net data: blob: glbfile:;
+        worker-src 'self' blob:;
+      "
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">◆</span>
+        <div>
+          <h1>3D Model Creator</h1>
+          <p class="tag">Image / prompt &rarr; .glb via fal.ai &middot; concept &amp; multi-model critique</p>
+        </div>
+      </div>
+      <nav class="tabs">
+        <button class="tab active" data-tab="generate">Generate</button>
+        <button class="tab" data-tab="settings">Settings</button>
+      </nav>
+    </header>
+
+    <!-- ============================ GENERATE VIEW ============================ -->
+    <main id="view-generate" class="view active">
+      <section class="panel">
+        <label for="model">Model</label>
+        <select id="model">
+          <option value="tripo">Tripo v2.5 — image, cheap, iterate</option>
+          <option value="rodin">Rodin / Hyper3D — image or prompt, clean final</option>
+          <option value="hunyuan">Hunyuan3D v2 — image</option>
+        </select>
+
+        <label for="concept">Concept image (optional AI reference)</label>
+        <div class="row">
+          <input id="concept" type="text" placeholder="a red nun channel buoy, studio render" />
+          <select id="conceptProvider" class="narrow" title="image provider">
+            <option value="">auto</option>
+            <option value="gemini">gemini</option>
+            <option value="openai">openai</option>
+          </select>
+        </div>
+        <button id="conceptBtn" class="ghost">Generate reference image &rarr; use as input</button>
+
+        <label>Image (drag &amp; drop or click)</label>
+        <div id="drop">Drop an image here, or click to pick</div>
+        <input id="file" type="file" accept="image/*" hidden />
+        <img id="thumb" alt="selected image preview" />
+
+        <p class="or">— or —</p>
+        <label for="prompt">Text prompt (Rodin only)</label>
+        <input id="prompt" type="text" placeholder="a red nun channel buoy" />
+
+        <button id="gen" class="primary">Generate 3D</button>
+
+        <div id="log" class="log"></div>
+        <div id="saved" class="saved"></div>
+
+        <hr />
+        <label for="intent">Critique — what should it look like?</label>
+        <input id="intent" type="text" placeholder="a red nun channel buoy, clean low-poly" />
+        <button id="critiqueBtn" class="ghost">Critique current preview (all providers)</button>
+        <div id="critique" class="critique"></div>
+
+        <div class="output-bar">
+          <div class="output-line">
+            Output: <code id="outDir">…</code>
+          </div>
+          <div class="row">
+            <button id="pickDir" class="ghost small">Change folder…</button>
+            <button id="useHelm" class="ghost small" hidden>Use HELM models</button>
+          </div>
+        </div>
+
+        <p class="bill">
+          fal bills per generation (~$0.05–0.50). Concept &amp; critique providers bill per call. All
+          provider keys are optional and stored locally in your macOS Keychain.
+        </p>
+      </section>
+
+      <section class="stage">
+        <canvas id="view"></canvas>
+        <div class="hint">drag to orbit &middot; scroll to zoom</div>
+        <div id="stageEmpty" class="stage-empty">
+          <p>Your 3D preview appears here.</p>
+          <p class="muted">Pick an image or type a prompt, then Generate 3D.</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============================ SETTINGS VIEW ============================ -->
+    <section id="view-settings" class="view settings">
+      <div class="settings-inner">
+        <h2>API Keys</h2>
+        <p class="muted">
+          Keys are entered here once and stored <strong>encrypted in your macOS Keychain</strong> via
+          Electron <code>safeStorage</code>. They live only on this Mac — never in env vars, never in
+          a file in the project, never sent anywhere except directly to each provider's API when you
+          run a generation. The app shows only a masked hint, never the full value.
+        </p>
+
+        <div id="encWarning" class="enc-warning" hidden>
+          ⚠️ OS encryption (Keychain) is <strong>not available</strong> on this machine. Keys cannot
+          be stored securely, so saving is disabled. (This is rare on a normal macOS user account.)
+        </div>
+
+        <div id="keyList" class="key-list"><!-- rows injected by app.js --></div>
+
+        <p class="muted small">
+          Where to get keys: fal.ai (FAL) → fal.ai dashboard · GEMINI → Google AI Studio · OPENAI →
+          platform.openai.com · ANTHROPIC → console.anthropic.com. Anthropic is critique-only (it does
+          not generate images).
+        </p>
+      </div>
+    </section>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

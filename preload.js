@@ -1,0 +1,35 @@
+/**
+ * preload — the ONLY bridge between the isolated renderer and the main process.
+ *
+ * Exposes a small, explicit `window.gen3d` API via contextBridge. No node globals, no ipcRenderer,
+ * and no key material ever leak into the page. Every method is a thin wrapper over an IPC call whose
+ * handler lives in main.js.
+ */
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('gen3d', {
+  // --- keys (Settings screen) ---
+  getKeyStatus: () => ipcRenderer.invoke('getKeyStatus'),
+  setKey: (name, value) => ipcRenderer.invoke('setKey', { name, value }),
+  clearKey: (name) => ipcRenderer.invoke('clearKey', { name }),
+
+  // --- pipeline ---
+  generate3d: ({ model, imageDataUrl, prompt }) =>
+    ipcRenderer.invoke('generate3d', { model, imageDataUrl, prompt }),
+  concept: ({ provider, prompt }) => ipcRenderer.invoke('concept', { provider, prompt }),
+  critique: ({ imageDataUrl, intent }) => ipcRenderer.invoke('critique', { imageDataUrl, intent }),
+
+  // --- output folder ---
+  getOutputInfo: () => ipcRenderer.invoke('getOutputInfo'),
+  pickOutputDir: () => ipcRenderer.invoke('pickOutputDir'),
+  setOutputDir: (dir) => ipcRenderer.invoke('setOutputDir', { dir }),
+  revealInFinder: (filePath) => ipcRenderer.invoke('revealInFinder', { filePath }),
+
+  // --- progress stream (main -> renderer) ---
+  // Returns an unsubscribe fn. Listener gets { channel, msg }.
+  onProgress: (listener) => {
+    const handler = (_e, payload) => listener(payload);
+    ipcRenderer.on('progress', handler);
+    return () => ipcRenderer.removeListener('progress', handler);
+  },
+});
