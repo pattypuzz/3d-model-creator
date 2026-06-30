@@ -327,5 +327,22 @@ try {
   fail('library module', e);
 }
 
+// 8) version: the update-banner semver-gt compare.
+try {
+  const { isNewer, parseVersion } = require(path.join(root, 'lib', 'version.js'));
+  expect(JSON.stringify(parseVersion('v1.2.3')) === JSON.stringify([1, 2, 3]), 'version: parse strips leading v');
+  expect(JSON.stringify(parseVersion('1.4')) === JSON.stringify([1, 4, 0]), 'version: missing patch → 0');
+  expect(JSON.stringify(parseVersion('2.0.0-beta.1')) === JSON.stringify([2, 0, 0]), 'version: strips pre-release suffix');
+  expect(isNewer('1.0.1', '1.0.0') === true, 'version: 1.0.1 > 1.0.0');
+  expect(isNewer('1.1.0', '1.0.9') === true, 'version: 1.1.0 > 1.0.9 (not lexical)');
+  expect(isNewer('2.0.0', '1.9.9') === true, 'version: 2.0.0 > 1.9.9');
+  expect(isNewer('1.0.0', '1.0.0') === false, 'version: equal is not newer');
+  expect(isNewer('1.0.0', '1.0.1') === false, 'version: older is not newer');
+  expect(isNewer('v1.2.0', '1.1.5') === true, 'version: tolerates a leading v on either side');
+  expect(isNewer('', '1.0.0') === false, 'version: junk input does not falsely report newer');
+} catch (e) {
+  fail('version module', e);
+}
+
 console.log(failures === 0 ? '\nAll lib checks passed.' : `\n${failures} check(s) FAILED.`);
 process.exit(failures === 0 ? 0 : 1);

@@ -50,6 +50,14 @@ so the first time you open it macOS Gatekeeper will block it. To open an unsigne
 To ship it signed/notarized you'd add an Apple Developer ID to the `electron-builder` config — not
 required for personal use.
 
+### Update check
+
+On launch the app quietly checks GitHub
+([`pattypuzz/3d-model-creator`](https://github.com/pattypuzz/3d-model-creator)) for a newer release. If
+one exists, a banner appears with a **Download** link (and a Dismiss). Because the app is unsigned it
+does **not** self-install — you download the new `.dmg` and replace the app yourself. The check fails
+silently when offline, when there are no releases yet, or when rate-limited — it never blocks launch.
+
 ---
 
 ## How keys work (local-only, encrypted)
@@ -133,6 +141,7 @@ standard PBR with plain PNG textures, which is exactly what it handles.)
 │  ├─ falModels.js         # Tripo / Rodin / Hunyuan adapters + tolerant GLB-url extraction
 │  ├─ optimize.mjs         # auto-optimize the GLB (simplify + 256px textures + meshopt) — ES module
 │  ├─ library.js           # list/guard saved models in the output dir (pure; unit-tested)
+│  ├─ version.js           # tiny semver-gt compare for the update-check banner (pure; unit-tested)
 │  ├─ concept.js           # prompt → reference image (picks an available provider)
 │  ├─ critique.js          # image → feedback from every available vision provider
 │  └─ providers/

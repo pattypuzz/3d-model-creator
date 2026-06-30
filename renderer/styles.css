@@ -434,6 +434,32 @@ hr {
   padding: 12px 14px;
   margin: 14px 0;
 }
+
+/* update-available banner — styled like enc-warning but in the accent color (info, not error). */
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--accent);
+  background: rgba(43, 179, 255, 0.1);
+  color: var(--ink);
+  padding: 10px 18px;
+  font-size: 13px;
+}
+.update-banner[hidden] {
+  display: none;
+}
+.update-banner .update-actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.update-banner button {
+  width: auto;
+  margin: 0;
+}
 .key-list {
   margin-top: 18px;
   display: flex;

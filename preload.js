@@ -26,6 +26,14 @@ contextBridge.exposeInMainWorld('gen3d', {
   setOutputDir: (dir) => ipcRenderer.invoke('setOutputDir', { dir }),
   revealInFinder: (filePath) => ipcRenderer.invoke('revealInFinder', { filePath }),
 
+  // --- update check (main -> renderer; download link only, app is unsigned) ---
+  openExternal: (url) => ipcRenderer.invoke('openExternal', url),
+  onUpdateAvailable: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('update-available', handler);
+    return () => ipcRenderer.removeListener('update-available', handler);
+  },
+
   // --- library ---
   listModels: () => ipcRenderer.invoke('listModels'),
   revealModel: (filePath) => ipcRenderer.invoke('revealModel', { filePath }),

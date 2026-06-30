@@ -604,5 +604,21 @@ async function refreshKeyStatus() {
   }
 }
 
+// ---------------------------------------------------------------- update banner
+// The main process checks GitHub for a newer release on launch (fail-silent) and sends
+// 'update-available' if one exists. We only show a notice + a Download link (the app is unsigned, so
+// no silent self-install).
+api.onUpdateAvailable(({ version, url }) => {
+  $('updateText').textContent = `Version ${version} is available.`;
+  const dl = $('updateDownload');
+  dl.onclick = () => {
+    if (url) api.openExternal(url).catch((e) => log('Could not open link: ' + (e?.message || e)));
+  };
+  $('updateDismiss').onclick = () => {
+    $('updateBanner').hidden = true;
+  };
+  $('updateBanner').hidden = false;
+});
+
 // ---------------------------------------------------------------- init
 refreshOutputInfo();

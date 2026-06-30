@@ -43,6 +43,16 @@
       </nav>
     </header>
 
+    <!-- update-available banner (hidden until main sends 'update-available'). The app is unsigned, so
+         this is a version notice + a Download link — no silent self-install. -->
+    <div id="updateBanner" class="update-banner" hidden>
+      <span id="updateText">A new version is available.</span>
+      <span class="update-actions">
+        <button id="updateDownload" class="ghost small">Download</button>
+        <button id="updateDismiss" class="ghost small">Dismiss</button>
+      </span>
+    </div>
+
     <!-- workspace = swappable left panel (Generate / Library) + a SHARED 3D stage on the right.
          Settings is a separate full-width view below. -->
     <div id="workspace" class="workspace">

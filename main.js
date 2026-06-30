@@ -7,7 +7,7 @@
  *
  * Window security: contextIsolation: true, nodeIntegration: false, sandbox-friendly preload.
  */
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, net } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -18,6 +18,7 @@ const { generate, downloadToBuffer } = require('./lib/falClient.js');
 const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
 const library = require('./lib/library.js');
+const { isNewer } = require('./lib/version.js');
 
 // lib/optimize.mjs is an ES module (its @gltf-transform/* deps are ESM-only and cannot be require()'d
 // from this CommonJS main process). Load it lazily via dynamic import, cached after first use.
@@ -321,6 +322,14 @@ ipcMain.handle('revealInFinder', (_e, { filePath }) => {
   return true;
 });
 
+/** Open an external https URL in the OS browser (e.g. the update download link). https-only. */
+ipcMain.handle('openExternal', (_e, url) => {
+  if (typeof url !== 'string' || !/^https:\/\//i.test(url)) {
+    throw new Error('Refusing to open a non-https URL.');
+  }
+  return shell.openExternal(url);
+});
+
 // ------------------------------- library -------------------------------
 // All listing + path-guard logic lives in lib/library.js (pure + unit-tested); these handlers just
 // supply the ACTIVE output dir and adapt the return shape for the renderer.
@@ -366,10 +375,52 @@ ipcMain.handle('saveUsdz', async (_e, { bytes, glbPath }) => {
   return { usdzPath };
 });
 
+// ------------------------------- update check -------------------------------
+// The app is unsigned, so it CANNOT silently self-install on macOS — this is a version check + a
+// download link only (no electron-updater). Best-effort: fails SILENTLY on any error (offline, no
+// releases yet (404), rate limit) so it never blocks or log-spams launch.
+const GH_RELEASES_LATEST = 'https://api.github.com/repos/pattypuzz/3d-model-creator/releases/latest';
+
+async function checkForUpdate() {
+  try {
+    const res = await net.fetch(GH_RELEASES_LATEST, {
+      headers: { 'User-Agent': 'helm-3d-model-creator', Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) return; // 404 (no releases yet), 403 (rate limit), etc. — silent
+    const data = await res.json();
+    const tag = typeof data.tag_name === 'string' ? data.tag_name : '';
+    if (!tag) return;
+    const latest = tag.replace(/^v/i, '');
+    if (!isNewer(latest, app.getVersion())) return; // up to date (or older) — nothing to show
+
+    // Prefer the first .dmg asset's download URL; else the release page.
+    let url = typeof data.html_url === 'string' ? data.html_url : '';
+    if (Array.isArray(data.assets)) {
+      const dmg = data.assets.find(
+        (a) => a && typeof a.browser_download_url === 'string' && /\.dmg$/i.test(a.name || ''),
+      );
+      if (dmg) url = dmg.browser_download_url;
+    }
+    if (!url) return;
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('update-available', { version: latest, url });
+    }
+  } catch {
+    // offline / DNS / parse error — silently ignore, never block launch
+  }
+}
+
 // ------------------------------- lifecycle -------------------------------
 
 app.whenReady().then(() => {
   createWindow();
+  // Kick the update check once the page has loaded (so 'update-available' has a live renderer).
+  if (mainWindow) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      checkForUpdate();
+    });
+  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
