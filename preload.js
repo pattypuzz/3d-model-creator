@@ -26,6 +26,11 @@ contextBridge.exposeInMainWorld('gen3d', {
   setOutputDir: (dir) => ipcRenderer.invoke('setOutputDir', { dir }),
   revealInFinder: (filePath) => ipcRenderer.invoke('revealInFinder', { filePath }),
 
+  // --- library ---
+  listModels: () => ipcRenderer.invoke('listModels'),
+  revealModel: (filePath) => ipcRenderer.invoke('revealModel', { filePath }),
+  deleteModel: (filePath) => ipcRenderer.invoke('deleteModel', { filePath }),
+
   // --- progress stream (main -> renderer) ---
   // Returns an unsubscribe fn. Listener gets { channel, msg }.
   onProgress: (listener) => {

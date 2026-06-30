@@ -17,6 +17,7 @@ const keyStore = require('./lib/keyStore.js');
 const { generate, downloadToBuffer } = require('./lib/falClient.js');
 const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
+const library = require('./lib/library.js');
 
 // lib/optimize.mjs is an ES module (its @gltf-transform/* deps are ESM-only and cannot be require()'d
 // from this CommonJS main process). Load it lazily via dynamic import, cached after first use.
@@ -263,6 +264,32 @@ ipcMain.handle('setOutputDir', (_e, { dir }) => {
 ipcMain.handle('revealInFinder', (_e, { filePath }) => {
   if (typeof filePath === 'string' && filePath) shell.showItemInFolder(filePath);
   return true;
+});
+
+// ------------------------------- library -------------------------------
+// All listing + path-guard logic lives in lib/library.js (pure + unit-tested); these handlers just
+// supply the ACTIVE output dir and adapt the return shape for the renderer.
+
+/** List the .glb models in the active output folder, newest-first (optimized + raw, raw flagged). */
+ipcMain.handle('listModels', async () => {
+  const dir = getOutputDir();
+  const models = await library.listModels(dir);
+  return { dir, models };
+});
+
+/** Reveal a library model in Finder (guarded to the active output dir). */
+ipcMain.handle('revealModel', (_e, { filePath }) => {
+  const dir = getOutputDir();
+  const resolved = library.assertModelPath(dir, filePath, { requireGlb: false });
+  shell.showItemInFolder(resolved);
+  return true;
+});
+
+/** Delete a library model. Guarded: must be a .glb inside the active output dir. */
+ipcMain.handle('deleteModel', async (_e, { filePath }) => {
+  const dir = getOutputDir();
+  const deleted = await library.deleteModel(dir, filePath);
+  return { deleted };
 });
 
 // ------------------------------- lifecycle -------------------------------

@@ -20,12 +20,18 @@ const $ = (id) => document.getElementById(id);
 const api = window.gen3d;
 
 // ---------------------------------------------------------------- tabs
+// Generate + Library live in the shared workspace (each is a side-panel; the 3D stage is shared).
+// Settings is a separate full-width view.
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
-  $('view-generate').classList.toggle('active', name === 'generate');
+  const inWorkspace = name === 'generate' || name === 'library';
+  $('workspace').classList.toggle('hidden', !inWorkspace);
+  $('panel-generate').classList.toggle('active', name === 'generate');
+  $('panel-library').classList.toggle('active', name === 'library');
   $('view-settings').classList.toggle('active', name === 'settings');
-  if (name === 'generate') resize();
+  if (inWorkspace) resize();
   if (name === 'settings') refreshKeyStatus();
+  if (name === 'library') refreshLibrary();
 }
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
@@ -96,16 +102,41 @@ const loader = new GLTFLoader();
 // be ready before parse; setMeshoptDecoder accepts the (lazily-initialized) decoder object directly.
 loader.setMeshoptDecoder(MeshoptDecoder);
 
+/**
+ * Normalize, re-ground, and frame a freshly loaded model. Called on EVERY load (generation + Library
+ * re-open) since each GLB has a different center/scale. We:
+ *   1. scale to a consistent ~2-unit size,
+ *   2. re-ground so the model's BASE rests on the y=0 plane and it's centered in x/z (was sitting
+ *      half-buried because the origin was at the bounding-box center),
+ *   3. frame the camera from the bounding sphere so the whole model is in view, with the orbit target
+ *      at the model's vertical mid so orbit pivots around the model (not the origin).
+ */
 function frameObject(obj) {
+  // Step 1: scale to a normalized size first (measure raw, then apply scale).
+  const rawBox = new THREE.Box3().setFromObject(obj);
+  const rawSize = rawBox.getSize(new THREE.Vector3());
+  const maxDim = Math.max(rawSize.x, rawSize.y, rawSize.z) || 1;
+  obj.scale.setScalar(2 / maxDim);
+
+  // Step 2: re-measure after scaling, then re-ground (base on the plane, centered in x/z).
+  obj.position.set(0, 0, 0);
+  obj.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(obj);
-  const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const maxDim = Math.max(size.x, size.y, size.z) || 1;
-  obj.position.sub(center);
-  const s = 2 / maxDim;
-  obj.scale.setScalar(s);
-  controls.target.set(0, 0, 0);
-  camera.position.set(2.4, 1.8, 3.2);
+  const size = box.getSize(new THREE.Vector3());
+  obj.position.x -= center.x; // centre horizontally
+  obj.position.z -= center.z;
+  obj.position.y -= box.min.y; // sit the BASE on the ground plane (y=0)
+
+  // Step 3: frame the camera from the bounding sphere; pivot around the model's vertical mid.
+  const radius = Math.max(size.x, size.y, size.z) * 0.5 || 1;
+  const fov = (camera.fov * Math.PI) / 180;
+  const dist = (radius / Math.sin(fov / 2)) * 1.3; // 1.3 = a little breathing room
+  controls.target.set(0, size.y / 2, 0);
+  camera.position.set(dist * 0.7, size.y / 2 + dist * 0.55, dist * 0.95);
+  camera.near = Math.max(0.01, dist / 100);
+  camera.far = dist * 100;
+  camera.updateProjectionMatrix();
   controls.update();
 }
 
@@ -198,6 +229,8 @@ $('gen').addEventListener('click', async () => {
     $('saved').append(reveal);
     // Preview from the returned (optimized) bytes — parsed in-renderer, meshopt-decoded.
     showModelFromBytes(data.glbBytes);
+    selectedModelPath = data.path; // so the Library highlights the just-made model
+    refreshLibrary(); // the new model appears at the top of the Library list
   } catch (e) {
     log('Error: ' + (e?.message || e));
   } finally {
@@ -289,12 +322,106 @@ async function refreshOutputInfo() {
 $('pickDir').addEventListener('click', async () => {
   const res = await api.pickOutputDir();
   $('outDir').textContent = res.dir;
+  refreshLibrary(); // the active folder changed → reload the Library list
 });
 $('useHelm').addEventListener('click', async () => {
   if (!helmModelsDir) return;
   const res = await api.setOutputDir(helmModelsDir);
   $('outDir').textContent = res.dir;
+  refreshLibrary(); // the active folder changed → reload the Library list
 });
+
+// ---------------------------------------------------------------- library
+let selectedModelPath = null;
+
+/** Human "relative date" for a mtime (e.g. "just now", "3h ago", "Jun 28"). */
+function relativeDate(ms) {
+  const diff = Date.now() - ms;
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const day = Math.floor(hr / 24);
+  if (day < 7) return `${day}d ago`;
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+async function openModel(item, itemEl) {
+  try {
+    document.querySelectorAll('.lib-item.selected').forEach((el) => el.classList.remove('selected'));
+    if (itemEl) itemEl.classList.add('selected');
+    selectedModelPath = item.path;
+    const { glbBytes } = await api.readGlbBytes(item.path);
+    showModelFromBytes(glbBytes); // reuse the shared preview (GLTFLoader.parse + MeshoptDecoder)
+  } catch (e) {
+    log('Could not open ' + item.name + ': ' + (e?.message || e));
+  }
+}
+
+async function refreshLibrary() {
+  let data;
+  try {
+    data = await api.listModels();
+  } catch (e) {
+    $('libList').textContent = 'Could not read library: ' + (e?.message || e);
+    return;
+  }
+  $('libDir').textContent = data.dir;
+  const list = $('libList');
+  list.innerHTML = '';
+  const models = data.models || [];
+  $('libEmpty').hidden = models.length > 0;
+
+  for (const m of models) {
+    const el = document.createElement('div');
+    el.className = 'lib-item' + (m.path === selectedModelPath ? ' selected' : '');
+
+    const name = document.createElement('div');
+    name.className = 'lib-name';
+    name.append(document.createTextNode(m.name));
+    if (m.raw) {
+      const badge = document.createElement('span');
+      badge.className = 'raw-badge';
+      badge.textContent = 'RAW';
+      name.append(badge);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'lib-meta';
+    meta.textContent = `${relativeDate(m.mtimeMs)} · ${m.sizeKB} KB`;
+
+    const actions = document.createElement('div');
+    actions.className = 'lib-actions';
+    const revealBtn = document.createElement('button');
+    revealBtn.className = 'ghost small';
+    revealBtn.textContent = 'Reveal in Finder';
+    revealBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      api.revealModel(m.path).catch((e) => log('Reveal failed: ' + (e?.message || e)));
+    });
+    const delBtn = document.createElement('button');
+    delBtn.className = 'ghost small del';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      if (!confirm(`Delete "${m.name}"? This cannot be undone.`)) return;
+      try {
+        await api.deleteModel(m.path);
+        if (selectedModelPath === m.path) selectedModelPath = null;
+        refreshLibrary();
+      } catch (e) {
+        log('Delete failed: ' + (e?.message || e));
+      }
+    });
+    actions.append(revealBtn, delBtn);
+
+    el.append(name, meta, actions);
+    el.addEventListener('click', () => openModel(m, el));
+    list.append(el);
+  }
+}
+$('libRefresh').addEventListener('click', refreshLibrary);
 
 // ---------------------------------------------------------------- settings / keys
 const KEY_META = [

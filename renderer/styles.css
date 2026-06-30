@@ -80,7 +80,29 @@ body {
   color: var(--ink);
 }
 
-/* ---------- views ---------- */
+/* ---------- workspace (shared 3D stage) ---------- */
+/* The workspace is a 2-col grid: the active left panel (Generate or Library) + the SHARED stage. */
+.workspace {
+  display: grid;
+  grid-template-columns: 380px 1fr;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.workspace.hidden {
+  display: none;
+}
+
+/* Only one side-panel is visible at a time; both share the same grid column 1. */
+.side-panel {
+  display: none;
+  grid-column: 1;
+  grid-row: 1;
+}
+.side-panel.active {
+  display: block;
+}
+
+/* ---------- views (Settings is a separate full-width view) ---------- */
 .view {
   display: none;
   flex: 1 1 auto;
@@ -88,15 +110,6 @@ body {
 }
 .view.active {
   display: flex;
-}
-
-/* generate = two columns */
-#view-generate {
-  display: none;
-  grid-template-columns: 380px 1fr;
-}
-#view-generate.active {
-  display: grid;
 }
 
 .panel {
@@ -287,6 +300,8 @@ hr {
 .stage {
   position: relative;
   min-width: 0;
+  grid-column: 2;
+  grid-row: 1;
 }
 #view {
   width: 100%;
@@ -313,6 +328,86 @@ hr {
   text-align: center;
 }
 .stage-empty .muted {
+  font-size: 12px;
+}
+
+/* ---------- library ---------- */
+.lib-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.lib-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.lib-head .ghost {
+  width: auto;
+  margin: 0;
+}
+.lib-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lib-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.lib-item:hover {
+  border-color: var(--accent);
+}
+.lib-item.selected {
+  border-color: var(--accent);
+  background: #10212e;
+}
+.lib-item .lib-name {
+  font-weight: 600;
+  word-break: break-all;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lib-item .raw-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.lib-item .lib-meta {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.lib-item .lib-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.lib-item .lib-actions button {
+  width: auto;
+  flex: 0 0 auto;
+  font-size: 12px;
+  padding: 5px 9px;
+  margin: 0;
+}
+.lib-item .lib-actions .del {
+  color: var(--bad);
+}
+.lib-empty {
+  margin-top: 24px;
+  text-align: center;
+  color: var(--ink);
+}
+.lib-empty .muted {
   font-size: 12px;
 }
 

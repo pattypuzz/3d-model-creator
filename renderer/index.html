@@ -38,13 +38,16 @@
       </div>
       <nav class="tabs">
         <button class="tab active" data-tab="generate">Generate</button>
+        <button class="tab" data-tab="library">Library</button>
         <button class="tab" data-tab="settings">Settings</button>
       </nav>
     </header>
 
-    <!-- ============================ GENERATE VIEW ============================ -->
-    <main id="view-generate" class="view active">
-      <section class="panel">
+    <!-- workspace = swappable left panel (Generate / Library) + a SHARED 3D stage on the right.
+         Settings is a separate full-width view below. -->
+    <div id="workspace" class="workspace">
+    <!-- ============================ GENERATE PANEL ============================ -->
+    <section id="panel-generate" class="panel side-panel active">
         <label for="model">Model</label>
         <select id="model">
           <option value="tripo">Tripo v2.5 — image, cheap, iterate</option>
@@ -107,15 +110,30 @@
         </p>
       </section>
 
+      <!-- ============================ LIBRARY PANEL ============================ -->
+      <section id="panel-library" class="panel side-panel">
+        <div class="lib-head">
+          <h2>Library</h2>
+          <button id="libRefresh" class="ghost small">Refresh</button>
+        </div>
+        <p class="output-line">From: <code id="libDir">…</code></p>
+        <div id="libList" class="lib-list"><!-- items injected by app.js --></div>
+        <div id="libEmpty" class="lib-empty" hidden>
+          <p>No models yet.</p>
+          <p class="muted">Generate one on the Generate tab — it'll appear here.</p>
+        </div>
+      </section>
+
+      <!-- ============================ SHARED 3D STAGE ============================ -->
       <section class="stage">
         <canvas id="view"></canvas>
         <div class="hint">drag to orbit &middot; scroll to zoom</div>
         <div id="stageEmpty" class="stage-empty">
           <p>Your 3D preview appears here.</p>
-          <p class="muted">Pick an image or type a prompt, then Generate 3D.</p>
+          <p class="muted">Pick an image or type a prompt, then Generate 3D — or open one from the Library.</p>
         </div>
       </section>
-    </main>
+    </div>
 
     <!-- ============================ SETTINGS VIEW ============================ -->
     <section id="view-settings" class="view settings">

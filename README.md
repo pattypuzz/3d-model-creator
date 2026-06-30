@@ -97,6 +97,15 @@ By default models are saved to `~/Documents/3D Model Creator/output`. Use **Chan
 any directory. If HELM's `apps/helm/public/models` directory exists on this machine, a **Use HELM
 models** shortcut appears so you can drop generated assets straight into the HELM app.
 
+## Library
+
+The **Library** tab browses every `.glb` in the active output folder, newest-first (each shows name,
+relative date, and size; `*.raw.glb` files are tagged **RAW**). Click an item to load it into the same
+3D preview (the bytes are read in the main process and parsed in the renderer with the meshopt decoder
+— no filesystem exposure). Each item has **Reveal in Finder** and **Delete** (with a confirm; deletes
+are guarded to the active output folder). The list auto-refreshes after a new generation, when you
+change the output folder, and via the **Refresh** button. Empty folder → a "No models yet" state.
+
 ---
 
 ## Project layout
@@ -111,6 +120,7 @@ models** shortcut appears so you can drop generated assets straight into the HEL
 │  ├─ falClient.js         # @fal-ai/client: upload image to fal storage → subscribe → result
 │  ├─ falModels.js         # Tripo / Rodin / Hunyuan adapters + tolerant GLB-url extraction
 │  ├─ optimize.mjs         # auto-optimize the GLB (simplify + 256px textures + meshopt) — ES module
+│  ├─ library.js           # list/guard saved models in the output dir (pure; unit-tested)
 │  ├─ concept.js           # prompt → reference image (picks an available provider)
 │  ├─ critique.js          # image → feedback from every available vision provider
 │  └─ providers/
@@ -120,7 +130,7 @@ models** shortcut appears so you can drop generated assets straight into the HEL
 │     ├─ anthropic.js      # Claude vision (critique only)
 │     └─ index.js          # registry: availability driven by which keys are present
 ├─ renderer/
-│  ├─ index.html           # UI (Generate + Settings tabs); strict CSP
+│  ├─ index.html           # UI (Generate + Library + Settings tabs); strict CSP
 │  ├─ styles.css
 │  └─ app.js               # UI logic + Three.js live preview (parses GLB bytes; MeshoptDecoder wired)
 └─ scripts/

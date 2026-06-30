@@ -7,6 +7,8 @@
  */
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
@@ -247,6 +249,63 @@ try {
   expect(exts.includes('EXT_meshopt_compression'), 'optimize: output uses EXT_meshopt_compression');
 } catch (e) {
   fail('optimize module', e);
+}
+
+// 7) library: listing (sort + raw flag + skip non-glb) and path-traversal guards.
+try {
+  const lib = require(path.join(root, 'lib', 'library.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lib-check-'));
+  const out = path.join(tmp, 'out');
+  const other = path.join(tmp, 'other');
+  fs.mkdirSync(out);
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(out, 'alpha.glb'), 'glTF');
+  fs.writeFileSync(path.join(out, 'beta.glb'), 'glTFglTF');
+  fs.writeFileSync(path.join(out, 'gamma.raw.glb'), 'glTF');
+  fs.writeFileSync(path.join(out, 'notes.txt'), 'x');
+  fs.writeFileSync(path.join(other, 'outside.glb'), 'x');
+  const now = Date.now() / 1000;
+  fs.utimesSync(path.join(out, 'alpha.glb'), now - 30, now - 30);
+  fs.utimesSync(path.join(out, 'gamma.raw.glb'), now - 20, now - 20);
+  fs.utimesSync(path.join(out, 'beta.glb'), now - 5, now - 5);
+
+  const models = await lib.listModels(out);
+  expect(models.length === 3, 'library: lists 3 GLBs (txt skipped)');
+  expect(models[0].name === 'beta.glb', 'library: newest-first sort');
+  expect(models.find((m) => m.name === 'gamma.raw.glb')?.raw === true, 'library: *.raw.glb flagged raw');
+  expect(models.find((m) => m.name === 'alpha.glb')?.raw === false, 'library: normal glb not flagged raw');
+  expect(typeof models[0].sizeKB === 'number' && models[0].sizeKB >= 1, 'library: sizeKB numeric');
+
+  expect(await lib.listModels(path.join(tmp, 'missing')).then((m) => m.length === 0), 'library: missing dir => empty list');
+
+  // guards
+  expect(lib.isInsideDir(out, path.join(out, 'x.glb')) === true, 'library: isInsideDir accepts in-dir');
+  expect(lib.isInsideDir(out, path.join(other, 'x.glb')) === false, 'library: isInsideDir rejects out-of-dir');
+  expect(lib.isInsideDir(out, path.join(out, '..', 'other', 'x.glb')) === false, 'library: isInsideDir rejects ../ traversal');
+
+  let outsideThrew = false;
+  try {
+    await lib.deleteModel(out, path.join(other, 'outside.glb'));
+  } catch {
+    outsideThrew = true;
+  }
+  expect(outsideThrew, 'library: deleteModel rejects path outside output dir');
+
+  let nonGlbThrew = false;
+  try {
+    await lib.deleteModel(out, path.join(out, 'notes.txt'));
+  } catch {
+    nonGlbThrew = true;
+  }
+  expect(nonGlbThrew, 'library: deleteModel rejects non-GLB');
+
+  await lib.deleteModel(out, path.join(out, 'alpha.glb'));
+  const after = await lib.listModels(out);
+  expect(after.length === 2 && !after.some((m) => m.name === 'alpha.glb'), 'library: deleteModel removes an in-dir GLB');
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+} catch (e) {
+  fail('library module', e);
 }
 
 console.log(failures === 0 ? '\nAll lib checks passed.' : `\n${failures} check(s) FAILED.`);
