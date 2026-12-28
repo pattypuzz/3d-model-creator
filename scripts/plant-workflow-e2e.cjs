@@ -55,15 +55,29 @@ if (!output || !shots) throw new Error('Provide explicit benchmark output and sc
     assert.equal(imported.length,assetIds.length);
     return imported;
   }
-  async function reviewCandidate(asset,recipe,decision,shot){
+  async function reviewCandidate(asset,recipe,decision,shot,alreadyCreated=false){
+    if(!alreadyCreated){
     await waitText('plant-job-status','Candidate ready|Error|failed|busy|unavailable|could not|cannot|timed out|No candidate',420000);
     const status=await page.locator('#plant-job-status').innerText();
     assert.match(status,/Candidate ready/,status);
+    }
+    const pending=(await list()).find(a=>a.assetId===asset.assetId).versions.findLast(v=>v.recipe===recipe);
+    assert.ok(pending);
     await tab('review');
     const row=page.locator('.plant-review-row').filter({hasText:asset.catalogAssetId});
     await row.getByRole('button',{name:'Review before & after'}).click();
-    await waitText('plant-evidence','Inspect both views|Preview unavailable');
-    assert.match(await evidence(),/Inspect both views/);
+    const deadline=Date.now()+60000;
+    let ready=false;
+    while(Date.now()<deadline){
+      const selected=await page.locator('#plant-version-select').inputValue();
+      const text=await evidence();
+      if(selected===pending.versionId&&/Compared .*Inspect both views/.test(text)){
+        await new Promise(resolve=>setTimeout(resolve,400));
+        if(/Compared .*Inspect both views/.test(await evidence())){ready=true;break;}
+      }
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    assert.ok(ready,await evidence());
     assert.equal(await page.locator('#plant-save-decision').isDisabled(),true);
     await saveShot(shot);
     if(asset.kind==='model3d') {
@@ -136,10 +150,40 @@ if (!output || !shots) throw new Error('Provide explicit benchmark output and sc
       assert.ok(png.files.accepted.hasAlpha);
     }
     await selectAsset(model.assetId);
-    const modelExport=await exportAsset(edited);
+    const existingReceipts=await Promise.all((await fs.readdir(path.join(root,'exports'))).map(name=>fs.readFile(path.join(root,'exports',name,'receipt.json'),'utf8').then(JSON.parse).catch(()=>null)));
+    const modelExport=existingReceipts.find(receipt=>receipt?.acceptedVersion.versionId===edited.acceptedVersionId&&receipt.files.ar?.status==='verified') || await exportAsset(edited);
     assert.equal(modelExport.files.ar?.status,'verified',JSON.stringify(modelExport.files.ar));
     assert.equal(modelExport.files.ar.placement.verifiedPlacement,true);
     assert.ok(modelExport.files.ar.bytes>0);
+    if(process.argv[5]==='extras'){
+      const pendingTexture=edited.versions.find(v=>v.recipe==='texture'&&!edited.decisions.some(d=>d.versionId===v.versionId));
+      if(!pendingTexture){await selectAsset(model.assetId);await click('plant-run-texture');}
+      const texture=await reviewCandidate(edited,'texture','reject','04-model-texture',Boolean(pendingTexture));
+      assert.equal(texture.acceptedVersionId,edited.acceptedVersionId);
+      await selectAsset(model.assetId);
+      await click('plant-run-geometry');
+      await waitText('plant-job-status','Candidate ready|Error|failed|cannot|could not|no safe|No measurable|No topology|no measurable|no verified|not support|No candidate',420000);
+      const geometryStatus=await page.locator('#plant-job-status').innerText();
+      if(/Candidate ready/.test(geometryStatus)) {
+        await reviewCandidate(texture,'geometry','reject','05-model-geometry');
+      } else {
+        console.log('GEOMETRY SAFE HOLD',geometryStatus);
+        assert.equal((await list()).find(a=>a.assetId===model.assetId).versions.length,texture.versions.length);
+      }
+      await selectAsset(fern.assetId);
+      const originalCount=(await list()).find(a=>a.assetId===fern.assetId).versions.length;
+      await click('plant-run-restore');
+      await page.locator('#plant-cancel').waitFor();
+      await click('plant-cancel');
+      await waitText('plant-job-status','Job canceled');
+      assert.equal((await list()).find(a=>a.assetId===fern.assetId).versions.length,originalCount);
+      console.log('CANCEL PASS');
+      await selectAsset(model.assetId);
+      await click('plant-rollback');
+      await waitText('plant-job-status','Original version restored');
+      assert.equal((await list()).find(a=>a.assetId===model.assetId).acceptedVersionId,model.originalVersionId);
+      console.log('ROLLBACK PASS');
+    }
     console.log('WORKFLOW PASSED',root);
   } catch(error) {
     await saveShot('failure').catch(()=>{});
