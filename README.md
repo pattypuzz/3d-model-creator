@@ -200,7 +200,7 @@ The tool also has a texture-only AI operation and conservative Blender geometry
 repair. A geometry repair that cannot prove a safe improvement is rejected.
 
 Open **Review queue** to compare each candidate with its exact parent under
-matched lighting. Select **Keep current** or **Use candidate**, then save the
+matched lighting. For a 2D cutout, inspect edges and the natural stem crown. Approve only plant-only assets with no visible soil, ground patch, or soil disc under the plant. Select **Keep current** or **Use candidate**, then save the
 decision. Export an accepted version to a separate folder. PNG and GLB exports
 include source/version evidence. A matching original catalog AR package enables
 local USDZ conversion and placement validation; any AR conversion failure is

@@ -104,6 +104,8 @@ export function createPlantController(api, navigate){
     clearPreview();
     choice=null;setChoices();
     const current=epoch;
+    status('plant-review-guidance','Compare the exact parent and candidate before saving the local decision.');
+    $('plant-accept').dataset.help='Select this candidate as the new local version.';
     $('plant-cutout-controls').hidden=true;
     $('plant-material-controls').hidden=true;
     $('plant-zoom-label').hidden=true;
@@ -118,6 +120,10 @@ export function createPlantController(api, navigate){
       status('plant-evidence','Import an asset to begin.');return;
     }
     const asset=selected;
+    if(asset.kind==='cutout'){
+      status('plant-review-guidance','Check the edges and base. Approve only plants with no visible soil or ground.');
+      $('plant-accept').dataset.help='Use this cutout only if the full plant has a clean natural base, with no soil patch, disc, ground or cast shadow.';
+    }
     $('plant-operation-title').hidden=fromQueue;
     const candidate=asset.versions.find(v=>v.versionId===versionId);
     if(!candidate){status('plant-evidence','The selected version is unavailable.');return;}
