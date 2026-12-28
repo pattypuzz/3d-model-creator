@@ -11,7 +11,10 @@ contextBridge.exposeInMainWorld('gen3d', {
   // Local versioned plant workflow: sources selected via dialog, managed IDs for all later operations.
   plantImport: (metadata) => ipcRenderer.invoke('plant:import', metadata),
   plantList: () => ipcRenderer.invoke('plant:list'),
+  catalogList: (options) => ipcRenderer.invoke('catalog:list', options),
+  catalogImport: (slug, assetIds) => ipcRenderer.invoke('catalog:import', { slug, assetIds }),
   plantReadVersion: (assetId, versionId) => ipcRenderer.invoke('plant:read-version', { assetId, versionId }),
+  plantAiCandidate: (assetId, parentVersionId, recipe) => ipcRenderer.invoke('plant:ai-candidate', { assetId, parentVersionId, recipe }),
   plantMaterialCandidate: (assetId, parentVersionId, recipe) =>
     ipcRenderer.invoke('plant:material-candidate', { assetId, parentVersionId, recipe }),
   plantDecision: (assetId, versionId, action) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action }),

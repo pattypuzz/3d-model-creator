@@ -39,6 +39,9 @@
       <nav class="tabs">
         <button class="tab active" data-tab="generate">Generate</button>
         <button class="tab" data-tab="library">Library</button>
+        <button class="tab" data-tab="catalog" title="Browse the clean iScape playground catalog">Catalog</button>
+        <button class="tab" data-tab="enhance" title="Compare and repair a saved plant asset">Enhance</button>
+        <button class="tab" data-tab="review" title="Open before-and-after reviews for pending candidates">Review queue</button>
         <button class="tab" data-tab="settings">Settings</button>
       </nav>
     </header>
@@ -148,6 +151,20 @@
         </div>
       </section>
     </div>
+
+    <section id="plant-workspace" class="view plant-workspace" aria-label="Plant Enhancement">
+      <div id="plant-catalog" class="plant-page" hidden>
+        <div class="plant-heading"><div><h2>Catalog</h2><p>iScape catalog platform · playground · read-only</p></div><button id="catalog-refresh" class="ghost" data-help="Reload plant records from the clean Firebase hub.">Refresh catalog</button></div>
+        <form id="catalog-search-form" class="plant-toolbar"><input id="catalog-search" aria-label="Exact catalog plant slug" placeholder="Exact plant slug (e.g. birds-nest-fern)" /><button class="primary" data-help="Fetch this exact record ID from the clean hub.">Find plant</button><button id="catalog-browse" type="button" class="ghost">Browse</button></form>
+        <div class="plant-columns"><div class="plant-card plant-scroll"><p id="catalog-status" role="status">Connect to browse owned catalog assets.</p><div id="catalog-results"></div><button id="catalog-next" class="ghost" hidden>Next page</button></div><aside id="catalog-detail" class="plant-card plant-scroll"><p class="muted">Select a plant to inspect exact cutout and model variants.</p></aside></div>
+      </div>
+      <div id="plant-enhance" class="plant-page" hidden>
+        <div class="plant-heading"><div><h2>Enhance</h2><p id="plant-identity">Choose a local or catalog asset.</p></div><button id="plant-import" class="ghost" data-help="Copy local assets into immutable workspace versions.">Import local assets</button></div>
+        <div class="plant-toolbar"><select id="plant-select" aria-label="Select workspace asset"></select><select id="plant-version-select" aria-label="Choose candidate version"></select><button id="plant-back-review" class="ghost" hidden>Back to review queue</button><button id="plant-background" class="ghost" data-help="Switch between graphite and light to inspect edge opacity.">Light background</button></div>
+        <div class="plant-comparison-layout"><div class="plant-card plant-comparison-main"><div class="plant-compare"><div><h3 id="plant-before-label">Before · original</h3><div id="plant-before" class="plant-media" aria-label="Original version"></div></div><div><h3 id="plant-after-label">After · candidate</h3><div id="plant-after" class="plant-media" aria-label="Candidate version"></div></div></div><p id="plant-evidence" class="muted" role="status">Select an asset and create a candidate to begin review.</p></div><aside class="plant-card plant-inspector"><h3>Enhancement</h3><div id="plant-material-controls" hidden><label for="plant-material-index">Material</label><select id="plant-material-index"></select><label for="plant-alpha">Alpha mode</label><select id="plant-alpha"><option value="">Keep existing</option><option value="MASK">Mask</option><option value="OPAQUE">Opaque</option><option value="BLEND">Blend</option></select><label for="plant-rough">Roughness (0–1)</label><input id="plant-rough" type="number" min="0" max="1" step="0.05" placeholder="Keep existing"/><label for="plant-metal">Metallic (0–1)</label><input id="plant-metal" type="number" min="0" max="1" step="0.05" placeholder="Keep existing"/><button id="plant-run-material" class="primary" data-help="Create a local candidate; only material JSON changes. Geometry is preserved.">Preview material edit</button></div><div id="plant-cutout-controls" hidden><p class="muted">AI restore uses the configured local 4B engine. Originals remain intact.</p><button id="plant-run-restore" class="primary" data-help="Create a reference-guided candidate constrained to the original alpha and edges.">Restore cutout</button><button id="plant-run-regenerate" class="ghost" data-help="Create a reference-guided replacement candidate. Botanical morphology must be reviewed.">Regenerate candidate</button></div><p id="plant-job-status" role="status" class="muted"></p><hr/><h3>Review before deciding</h3><p class="muted">Compare the exact parent and candidate before saving the local decision.</p><div class="row"><button id="plant-keep" class="ghost" data-help="Reject this candidate while keeping the current accepted version.">Keep current</button><button id="plant-accept" class="ghost" data-help="Select this candidate as the new local version.">Use candidate</button></div><button id="plant-save-decision" class="primary" disabled data-help="Save the decision to local history. No catalog write occurs.">Save decision</button><button id="plant-rollback" class="ghost" data-help="Return the accepted version to the immutable original.">Roll back to original</button></aside></div>
+      </div>
+      <div id="plant-review" class="plant-page" hidden><div class="plant-heading"><div><h2>Review queue</h2><p>Open the before-and-after comparison before saving a keep or accept decision.</p></div><button id="review-refresh" class="ghost">Refresh</button></div><div id="plant-review-list" class="plant-card plant-scroll"></div></div>
+    </section>
 
     <!-- ============================ SETTINGS VIEW ============================ -->
     <section id="view-settings" class="view settings">

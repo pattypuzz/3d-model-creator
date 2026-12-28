@@ -19,6 +19,8 @@ const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
 const library = require('./lib/library.js');
 const { PlantWorkspace } = require('./lib/plantEnhancement.js');
+const catalogHub = require('./lib/catalogHub.js');
+const { runAi } = require('./lib/plantAi.js');
 
 let plantWorkspace;
 function getPlantWorkspace() {
@@ -165,7 +167,7 @@ ipcMain.handle('plant:import', async (_event, metadata = {}) => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Import plant assets',
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Plant cutouts and models', extensions: ['png', 'jpg', 'jpeg', 'glb', 'usdz'] }],
+    filters: [{ name: 'Plant cutouts and models', extensions: ['png', 'jpg', 'jpeg', 'webp', 'glb', 'usdz'] }],
   });
   if (result.canceled) return [];
   const imported = [];
@@ -180,12 +182,31 @@ ipcMain.handle('plant:import', async (_event, metadata = {}) => {
   return imported;
 });
 ipcMain.handle('plant:list', () => getPlantWorkspace().list());
+// The internal catalog client uses only the clean playground hub and authorized copied asset buckets.
+ipcMain.handle('catalog:list', (_event, options) => catalogHub.listPlants(options));
+ipcMain.handle('catalog:import', async (_event, { slug, assetIds }) => {
+  if (!Array.isArray(assetIds) || !assetIds.length || assetIds.length > 10 || new Set(assetIds).size !== assetIds.length) throw new Error('Choose up to ten exact catalog asset variants.');
+  const results = [];
+  for (const assetId of assetIds) {
+    try {
+      const source = await catalogHub.readCatalogAsset(slug, assetId);
+      const asset = await getPlantWorkspace().importBytes(source, source.metadata);
+      results.push({ asset });
+    } catch (error) {
+      results.push({ assetId, error: error instanceof Error ? error.message : 'Import failed.' });
+    }
+  }
+  return results;
+});
+
 ipcMain.handle('plant:read-version', async (_event, { assetId, versionId }) => {
   const { bytes, version } = await getPlantWorkspace().readVersion(assetId, versionId);
   return { bytes, version };
 });
 ipcMain.handle('plant:material-candidate', (_event, { assetId, parentVersionId, recipe }) =>
   getPlantWorkspace().createMaterialCandidate(assetId, parentVersionId, recipe));
+ipcMain.handle('plant:ai-candidate', (_event, { assetId, parentVersionId, recipe }) =>
+  runAi(getPlantWorkspace(), assetId, parentVersionId, recipe));
 ipcMain.handle('plant:decision', (_event, { assetId, versionId, action }) =>
   getPlantWorkspace().decide(assetId, versionId, action));
 

@@ -19,6 +19,7 @@ import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examp
 // CSP already allows it. NOTE: in three r0.160 USDZExporter exposes the CALLBACK-style parse(scene,
 // onDone, onError, options) — there is no parseAsync on it (that arrived in a later three), so we
 // promisify parse() ourselves below.
+import { createPlantController } from './plant.js';
 import { USDZExporter } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/exporters/USDZExporter.js/+esm';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +28,7 @@ const api = window.gen3d;
 // ---------------------------------------------------------------- tabs
 // Generate + Library live in the shared workspace (each is a side-panel; the 3D stage is shared).
 // Settings is a separate full-width view.
+let plantController;
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   const inWorkspace = name === 'generate' || name === 'library';
@@ -34,11 +36,16 @@ function showTab(name) {
   $('panel-generate').classList.toggle('active', name === 'generate');
   $('panel-library').classList.toggle('active', name === 'library');
   $('view-settings').classList.toggle('active', name === 'settings');
+  const isPlant = ['catalog', 'enhance', 'review'].includes(name);
+  $('plant-workspace').classList.toggle('active', isPlant);
+  if (isPlant) plantController?.show(name);
+  else plantController?.hide();
   if (inWorkspace) resize();
   if (name === 'settings') refreshKeyStatus();
   if (name === 'library') refreshLibrary();
 }
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+plantController = createPlantController(api, showTab);
 
 // ---------------------------------------------------------------- progress stream
 api.onProgress(({ msg }) => log(msg));
