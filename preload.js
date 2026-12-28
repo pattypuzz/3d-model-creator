@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('gen3d', {
     ipcRenderer.invoke('plant:material-candidate', { assetId, parentVersionId, recipe }),
   plantDecision: (assetId, versionId, action) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action }),
 
+  growthList: () => ipcRenderer.invoke('growth:list'),
+  growthGenerate: assetId => ipcRenderer.invoke('growth:generate', {assetId}),
+  growthRead: (jobId,key) => ipcRenderer.invoke('growth:read', {jobId,key}),
+  growthReview: (jobId,key,decision) => ipcRenderer.invoke('growth:review', {jobId,key,decision}),
+  growthExport: (jobId,key) => ipcRenderer.invoke('growth:export', {jobId,key}),
+
   // --- keys (Settings screen) ---
   getKeyStatus: () => ipcRenderer.invoke('getKeyStatus'),
   setKey: (name, value) => ipcRenderer.invoke('setKey', { name, value }),

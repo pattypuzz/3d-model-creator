@@ -22,6 +22,13 @@ const { PlantWorkspace } = require('./lib/plantEnhancement.js');
 const catalogHub = require('./lib/catalogHub.js');
 const { runAi, getJobStatus, cancelJob, runExclusive, shutdownJobs, capabilities } = require('./lib/plantAi.js');
 const { exportAccepted } = require('./lib/plantExport.js');
+const { GrowthWorkspace } = require('./lib/growthWorkspace.js');
+let growthWorkspace;
+let growthController;
+function getGrowthWorkspace() {
+  growthWorkspace ||= new GrowthWorkspace(path.join(app.getPath('userData'), 'plant-growth'));
+  return growthWorkspace;
+}
 
 let plantWorkspace;
 function getPlantWorkspace() {
@@ -219,6 +226,21 @@ ipcMain.handle('plant:export', async (_event, { assetId }) => {
   const referenceUsdzPath = await workspace.readArReference(assetId);
   const accepted = manifest.versions.find(version => version.versionId === manifest.acceptedVersionId);
   return runExclusive(() => exportAccepted(workspace, assetId, selection.filePaths[0], { includeUsdz: Boolean((referenceUsdzPath || manifest.provenance?.arSourceUri || manifest.provenance?.arReferenceError) && accepted?.fileName.endsWith('.glb')), referenceUsdzPath }));
+});
+ipcMain.handle('growth:list', () => getGrowthWorkspace().list());
+ipcMain.handle('growth:generate', async (_event, {assetId}) => {
+  if (growthController) throw new Error('A growth generation job is already active.');
+  const controller=new AbortController();
+  growthController=controller;
+  try {return await runExclusive(() => getGrowthWorkspace().generate(getPlantWorkspace(),assetId,{signal:controller.signal}));}
+  finally {growthController=null;}
+});
+ipcMain.handle('growth:read', (_event, {jobId,key}) => getGrowthWorkspace().read(jobId,key));
+ipcMain.handle('growth:review', (_event, {jobId,key,decision}) => getGrowthWorkspace().review(jobId,key,decision));
+ipcMain.handle('growth:export', async (_event, {jobId,key}) => {
+  const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose growth stage export folder',properties:['openDirectory','createDirectory']});
+  if(selection.canceled)return {canceled:true};
+  return getGrowthWorkspace().export(jobId,key,selection.filePaths[0]);
 });
 ipcMain.handle('plant:decision', (_event, { assetId, versionId, action }) =>
   getPlantWorkspace().decide(assetId, versionId, action));
@@ -526,5 +548,6 @@ app.on('before-quit', event => {
   stopWatchingOutput();
   if (quitReady) return;
   event.preventDefault();
+  growthController?.abort();
   shutdownJobs().finally(() => { quitReady = true; app.quit(); });
 });

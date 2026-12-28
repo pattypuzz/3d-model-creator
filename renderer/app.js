@@ -8,6 +8,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createPlantController } from './plant.js';
+import { createGrowthController } from './growth.js';
 import { USDZExporter } from 'three/addons/exporters/USDZExporter.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,7 @@ const api = window.gen3d;
 // Generate + Library live in the shared workspace (each is a side-panel; the 3D stage is shared).
 // Settings is a separate full-width view.
 let plantController;
+let growthController;
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   const inWorkspace = name === 'generate' || name === 'library';
@@ -25,15 +27,21 @@ function showTab(name) {
   $('panel-library').classList.toggle('active', name === 'library');
   $('view-settings').classList.toggle('active', name === 'settings');
   const isPlant = ['catalog', 'enhance', 'review'].includes(name);
-  $('plant-workspace').classList.toggle('active', isPlant);
+  $('plant-workspace').classList.toggle('active', isPlant || name === 'growth');
+  $('plant-growth').hidden = name !== 'growth';
   if (isPlant) plantController?.show(name);
   else plantController?.hide();
+  if (name === 'growth') {
+    for (const part of ['catalog', 'enhance', 'review']) $(`plant-${part}`).hidden = true;
+    growthController?.show();
+  } else growthController?.hide();
   if (inWorkspace) resize();
   if (name === 'settings') { refreshKeyStatus(); refreshPlantEngines(); }
   if (name === 'library') refreshLibrary();
 }
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 plantController = createPlantController(api, showTab);
+growthController = createGrowthController(api);
 async function refreshPlantEngines() {
   const target = $('plant-engine-status');
   try {

@@ -12,10 +12,10 @@ function buffer(bytes) { const v=bytes instanceof Uint8Array?bytes:new Uint8Arra
 function glbJson(bytes) {const view=new DataView(buffer(bytes));const len=view.getUint32(12,true);return JSON.parse(new TextDecoder().decode(new Uint8Array(view.buffer,20,len)));}
 const loader=new GLTFLoader();loader.setMeshoptDecoder(MeshoptDecoder);
 const draco=new DRACOLoader();draco.setDecoderPath(new URL('../node_modules/three/examples/jsm/libs/draco/gltf/', import.meta.url).href);loader.setDRACOLoader(draco);
-const parse=bytes=>new Promise((resolve,reject)=>loader.parse(buffer(bytes),'',resolve,reject));
+export const parse=bytes=>new Promise((resolve,reject)=>loader.parse(buffer(bytes),'',resolve,reject));
 
-function disposeObject(root){root?.traverse(n=>{if(!n.isMesh)return;n.geometry?.dispose();for(const m of Array.isArray(n.material)?n.material:[n.material]){if(!m)continue;for(const v of Object.values(m))if(v?.isTexture)v.dispose();m.dispose();}});}
-function pairedModelPane(host,model,center,span,light){
+export function disposeObject(root){root?.traverse(n=>{if(!n.isMesh)return;n.geometry?.dispose();for(const m of Array.isArray(n.material)?n.material:[n.material]){if(!m)continue;for(const v of Object.values(m))if(v?.isTexture)v.dispose();m.dispose();}});}
+export function pairedModelPane(host,model,center,span,light){
   const scene=new THREE.Scene();scene.background=new THREE.Color(light?0xe8ebee:0x15191e);model.position.sub(center);scene.add(model);
   const hemi=new THREE.HemisphereLight(0xffffff,0x68717a,1.7);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.0);sun.position.set(span*2,span*4,span*3);scene.add(sun);
   const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));renderer.outputColorSpace=THREE.SRGBColorSpace;host.appendChild(renderer.domElement);

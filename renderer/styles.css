@@ -586,3 +586,28 @@ hr {
 .plant-page button:disabled { cursor:default; opacity:.50; }
 
 .plant-inspector input[type="number"] { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: #222a34; color: var(--ink); font: inherit; }
+
+/* Growth Studio uses the same review workspace and shared camera scale. */
+.growth-layout { display:grid; grid-template-columns:minmax(0,2.4fr) minmax(270px,1fr); gap:14px; }
+.growth-preview-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; }
+.growth-preview-header h3 {margin:0;}
+.growth-preview-header button {width:auto; margin:0;}
+.growth-media {height:clamp(300px,45vh,480px);}
+.growth-camera-note {font-size:12px; margin:9px 0 18px;}
+.growth-timeline {display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px;}
+.growth-timeline button {width:100%; min-height:58px; margin:0; padding:8px 3px; display:flex; flex-direction:column; align-items:center; gap:2px; justify-content:center;}
+.growth-timeline button[aria-pressed="true"] {border-color:var(--accent); color:var(--accent);}
+.growth-timeline small {font-size:11px; color:var(--muted);}
+.growth-evidence {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 10px; margin:14px 0;}
+.growth-evidence dt {color:var(--muted);}
+.growth-evidence dd {margin:0;text-align:right;overflow-wrap:anywhere;}
+.growth-inspector p {overflow-wrap:anywhere;}
+@media(max-width:1020px) {.growth-layout{grid-template-columns:1fr;}}
+@media(max-width:760px) {.growth-timeline{grid-template-columns:repeat(4,minmax(0,1fr));}}
+
+.growth-view-controls {display:flex; gap:6px; align-items:center;}
+.growth-inspector {max-height:68vh; overflow:auto; align-self:start;}
+.growth-tech {color:var(--muted); font-size:12px; margin-bottom:10px;}
+.growth-tech summary {cursor:pointer; padding:8px 0;}
+.growth-evidence {font-size:13px; gap:6px 8px; margin:10px 0;}
+.growth-media {height:clamp(250px,38vh,410px);}

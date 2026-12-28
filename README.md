@@ -225,3 +225,11 @@ For desktop workflow QA, run
 `node scripts/plant-workflow-e2e.cjs OUTPUT_DIRECTORY SCREENSHOT_DIRECTORY`
 with authorized playground credentials and configured local engines. The script
 uses a fresh Electron profile and writes only into the supplied QA directories.
+
+### Growth Studio (local estimates)
+
+Import an owned GLB from Catalog, then open Growth Studio and choose the asset. The seven age milestones are read from the clean catalog's existing growth projection (planting, years 1/3/5/10/20 and mature). Imports made before growth metadata was included can be reimported from Catalog. All stages are adjustable source-based geometry estimates: the local Blender worker independently matches height and spread, adjusts crown form, and thins only identifiable foliage cards. Juvenile branching and flowering are not inferred from size alone.
+
+Compare fitted plant detail or true relative scale using linked orbit controls. Review each stage separately and approve before export. The local export includes its GLB, ground-free transparent rendered PNG, generated USDZ when structure/bounds validation succeeded, and a provenance receipt. Catalog records and the accepted source version remain intact.
+
+The triangle count is capped at the source mesh's count; the tool displays measured output size and AR validation status. Real device frame time and botanically accurate age-specific forms still require separate evaluation. The tool does not claim an AI-generated seedling or a seasonal bloom prediction.
