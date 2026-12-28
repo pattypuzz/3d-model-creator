@@ -18,6 +18,13 @@ const { generate, downloadToBuffer } = require('./lib/falClient.js');
 const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
 const library = require('./lib/library.js');
+const { PlantWorkspace } = require('./lib/plantEnhancement.js');
+
+let plantWorkspace;
+function getPlantWorkspace() {
+  plantWorkspace ||= new PlantWorkspace(path.join(app.getPath('userData'), 'plant-enhancement'));
+  return plantWorkspace;
+}
 const { isNewer } = require('./lib/version.js');
 
 // lib/optimize.mjs is an ES module (its @gltf-transform/* deps are ESM-only and cannot be require()'d
@@ -152,6 +159,36 @@ function createWindow() {
 }
 
 // ------------------------------- IPC handlers -------------------------------
+
+// Plant enhancement sources are chosen through a system dialog; subsequent calls use managed IDs.
+ipcMain.handle('plant:import', async (_event, metadata = {}) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Import plant assets',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Plant cutouts and models', extensions: ['png', 'jpg', 'jpeg', 'glb', 'usdz'] }],
+  });
+  if (result.canceled) return [];
+  const imported = [];
+  for (const filePath of result.filePaths) {
+    try {
+      const asset = await getPlantWorkspace().importAsset(filePath, result.filePaths.length === 1 ? metadata : {});
+      imported.push({ asset });
+    } catch (error) {
+      imported.push({ name: path.basename(filePath), error: error instanceof Error ? error.message : 'Import failed.' });
+    }
+  }
+  return imported;
+});
+ipcMain.handle('plant:list', () => getPlantWorkspace().list());
+ipcMain.handle('plant:read-version', async (_event, { assetId, versionId }) => {
+  const { bytes, version } = await getPlantWorkspace().readVersion(assetId, versionId);
+  return { bytes, version };
+});
+ipcMain.handle('plant:material-candidate', (_event, { assetId, parentVersionId, recipe }) =>
+  getPlantWorkspace().createMaterialCandidate(assetId, parentVersionId, recipe));
+ipcMain.handle('plant:decision', (_event, { assetId, versionId, action }) =>
+  getPlantWorkspace().decide(assetId, versionId, action));
+
 
 /** Which keys are set + masked hints (never the raw value) + whether OS encryption is available. */
 ipcMain.handle('getKeyStatus', () => keyStore.status());
@@ -413,7 +450,16 @@ async function checkForUpdate() {
 
 // ------------------------------- lifecycle -------------------------------
 
+const isPrimaryInstance = app.requestSingleInstanceLock();
+if (!isPrimaryInstance) app.quit();
+app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+});
+
 app.whenReady().then(() => {
+  if (!isPrimaryInstance) return;
   createWindow();
   // Kick the update check once the page has loaded (so 'update-available' has a live renderer).
   if (mainWindow) {

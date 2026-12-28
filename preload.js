@@ -8,6 +8,14 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('gen3d', {
+  // Local versioned plant workflow: sources selected via dialog, managed IDs for all later operations.
+  plantImport: (metadata) => ipcRenderer.invoke('plant:import', metadata),
+  plantList: () => ipcRenderer.invoke('plant:list'),
+  plantReadVersion: (assetId, versionId) => ipcRenderer.invoke('plant:read-version', { assetId, versionId }),
+  plantMaterialCandidate: (assetId, parentVersionId, recipe) =>
+    ipcRenderer.invoke('plant:material-candidate', { assetId, parentVersionId, recipe }),
+  plantDecision: (assetId, versionId, action) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action }),
+
   // --- keys (Settings screen) ---
   getKeyStatus: () => ipcRenderer.invoke('getKeyStatus'),
   setKey: (name, value) => ipcRenderer.invoke('setKey', { name, value }),
