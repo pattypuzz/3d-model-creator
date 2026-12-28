@@ -7,8 +7,8 @@
     <!--
       Content-Security-Policy. The renderer makes NO direct API calls (the main process holds the keys
       and does all networking), so we do NOT need to allow fal/openai/etc. in connect-src. We DO need:
-        - script-src: self + the jsDelivr ESM CDN that serves three.js / GLTFLoader / OrbitControls
-        - connect-src: the CDN (the ESM `import` is an HTTPS fetch) + blob:/data:/glbfile: for meshes
+        - script-src: local packaged modules and the hashed import map
+        - connect-src: local packaged decoders + blob:/data: for meshes
         - img-src: self + data: + blob: (concept images, preview screenshots)
         - style-src: self + 'unsafe-inline' (our small inline <style> + three.js has none)
       'wasm-unsafe-eval' is included because some three.js loaders use WASM-friendly code paths.
@@ -17,11 +17,11 @@
       http-equiv="Content-Security-Policy"
       content="
         default-src 'none';
-        script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net;
+        script-src 'self' 'wasm-unsafe-eval' 'sha256-QHspYcLLOKSarKa9WCONpLgp80qJjPebMyusqjGSeoo=';
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: blob:;
         font-src 'self';
-        connect-src 'self' https://cdn.jsdelivr.net data: blob:;
+        connect-src 'self' data: blob:;
         worker-src 'self' blob:;
       "
     />
@@ -160,8 +160,8 @@
       </div>
       <div id="plant-enhance" class="plant-page" hidden>
         <div class="plant-heading"><div><h2>Enhance</h2><p id="plant-identity">Choose a local or catalog asset.</p></div><button id="plant-import" class="ghost" data-help="Copy local assets into immutable workspace versions.">Import local assets</button></div>
-        <div class="plant-toolbar"><select id="plant-select" aria-label="Select workspace asset"></select><select id="plant-version-select" aria-label="Choose candidate version"></select><button id="plant-back-review" class="ghost" hidden>Back to review queue</button><button id="plant-background" class="ghost" data-help="Switch between graphite and light to inspect edge opacity.">Light background</button></div>
-        <div class="plant-comparison-layout"><div class="plant-card plant-comparison-main"><div class="plant-compare"><div><h3 id="plant-before-label">Before · original</h3><div id="plant-before" class="plant-media" aria-label="Original version"></div></div><div><h3 id="plant-after-label">After · candidate</h3><div id="plant-after" class="plant-media" aria-label="Candidate version"></div></div></div><p id="plant-evidence" class="muted" role="status">Select an asset and create a candidate to begin review.</p></div><aside class="plant-card plant-inspector"><h3>Enhancement</h3><div id="plant-material-controls" hidden><label for="plant-material-index">Material</label><select id="plant-material-index"></select><label for="plant-alpha">Alpha mode</label><select id="plant-alpha"><option value="">Keep existing</option><option value="MASK">Mask</option><option value="OPAQUE">Opaque</option><option value="BLEND">Blend</option></select><label for="plant-rough">Roughness (0–1)</label><input id="plant-rough" type="number" min="0" max="1" step="0.05" placeholder="Keep existing"/><label for="plant-metal">Metallic (0–1)</label><input id="plant-metal" type="number" min="0" max="1" step="0.05" placeholder="Keep existing"/><button id="plant-run-material" class="primary" data-help="Create a local candidate; only material JSON changes. Geometry is preserved.">Preview material edit</button></div><div id="plant-cutout-controls" hidden><p class="muted">AI restore uses the configured local 4B engine. Originals remain intact.</p><button id="plant-run-restore" class="primary" data-help="Create a reference-guided candidate constrained to the original alpha and edges.">Restore cutout</button><button id="plant-run-regenerate" class="ghost" data-help="Create a reference-guided replacement candidate. Botanical morphology must be reviewed.">Regenerate candidate</button></div><p id="plant-job-status" role="status" class="muted"></p><hr/><h3>Review before deciding</h3><p class="muted">Compare the exact parent and candidate before saving the local decision.</p><div class="row"><button id="plant-keep" class="ghost" data-help="Reject this candidate while keeping the current accepted version.">Keep current</button><button id="plant-accept" class="ghost" data-help="Select this candidate as the new local version.">Use candidate</button></div><button id="plant-save-decision" class="primary" disabled data-help="Save the decision to local history. No catalog write occurs.">Save decision</button><button id="plant-rollback" class="ghost" data-help="Return the accepted version to the immutable original.">Roll back to original</button></aside></div>
+        <div class="plant-toolbar"><select id="plant-select" aria-label="Select workspace asset"></select><select id="plant-version-select" aria-label="Choose candidate version"></select><button id="plant-back-review" class="ghost" hidden>Back to review queue</button><button id="plant-background" class="ghost" data-help="Switch between graphite and light to inspect edge opacity.">Light background</button><label id="plant-zoom-label" class="plant-zoom" hidden>Zoom <input id="plant-zoom" type="range" min="100" max="250" value="100" step="5" aria-label="Zoom both cutouts"/></label><button id="plant-reset-view" class="ghost" hidden>Reset views</button></div>
+        <div class="plant-comparison-layout"><div class="plant-card plant-comparison-main"><div class="plant-compare"><div><h3 id="plant-before-label">Before · original</h3><div id="plant-before" class="plant-media" aria-label="Original version"></div></div><div><h3 id="plant-after-label">After · candidate</h3><div id="plant-after" class="plant-media" aria-label="Candidate version"></div></div></div><p id="plant-evidence" class="muted" role="status">Select an asset and create a candidate to begin review.</p></div><aside class="plant-card plant-inspector"><h3 id="plant-operation-title">Enhancement</h3><div id="plant-material-controls" hidden><label for="plant-material-index">Material</label><select id="plant-material-index"></select><label for="plant-alpha">Alpha mode</label><select id="plant-alpha"><option value="">Keep existing</option><option value="MASK">Mask</option><option value="OPAQUE">Opaque</option><option value="BLEND">Blend</option></select><label for="plant-alpha-cutoff">Alpha cutoff (0–1)</label><input id="plant-alpha-cutoff" type="number" min="0" max="1" step="0.05" placeholder="Keep existing" data-help="Controls how much translucent foliage remains visible in Mask mode. Lower values retain more fine leaf edges."/><label for="plant-rough">Roughness (0–1)</label><input id="plant-rough" type="number" min="0" max="1" step="0.05" placeholder="Keep existing"/><label for="plant-metal">Metallic (0–1)</label><input id="plant-metal" type="number" min="0" max="1" step="0.05" placeholder="Keep existing"/><label for="plant-normal">Normal strength (0–4)</label><input id="plant-normal" type="number" min="0" max="4" step="0.1" placeholder="Keep existing"/><button id="plant-run-material" class="primary" data-help="Create a local candidate; only material JSON changes. Geometry is preserved.">Preview material edit</button><button id="plant-run-texture" class="ghost" data-help="Improve the selected UV texture using bounded AI detail while preserving exact alpha and geometry.">Improve texture</button><button id="plant-run-geometry" class="ghost" data-help="Repair verifiable mesh defects while preserving foliage, UVs, scale and materials.">Repair geometry</button></div><div id="plant-cutout-controls" hidden><p class="muted">AI restore uses the configured local 4B engine. Originals remain intact.</p><button id="plant-run-restore" class="primary" data-help="Create a reference-guided candidate constrained to the original alpha and edges.">Restore cutout</button><button id="plant-run-regenerate" class="ghost" data-help="Create a reference-guided replacement candidate. Botanical morphology must be reviewed.">Regenerate candidate</button></div><div class="plant-job"><p id="plant-job-status" role="status" class="muted"></p><button id="plant-cancel" class="ghost" hidden>Cancel job</button></div><hr/><h3>Review before deciding</h3><p class="muted">Compare the exact parent and candidate before saving the local decision.</p><div class="row"><button id="plant-keep" class="ghost" aria-pressed="false" disabled data-help="Reject this candidate while keeping the current accepted version.">Keep current</button><button id="plant-accept" class="ghost" aria-pressed="false" disabled data-help="Select this candidate as the new local version.">Use candidate</button></div><button id="plant-save-decision" class="primary" disabled data-help="Save the decision to local history. No catalog write occurs.">Save decision</button><button id="plant-rollback" class="ghost" disabled data-help="Return the accepted version to the immutable original.">Roll back to original</button><hr/><h3>Accepted version</h3><p id="plant-accepted-label" class="muted" role="status">No accepted candidate.</p><button id="plant-export" class="ghost" disabled>Export accepted version</button><p id="plant-export-status" class="muted" role="status"></p></aside></div>
       </div>
       <div id="plant-review" class="plant-page" hidden><div class="plant-heading"><div><h2>Review queue</h2><p>Open the before-and-after comparison before saving a keep or accept decision.</p></div><button id="review-refresh" class="ghost">Refresh</button></div><div id="plant-review-list" class="plant-card plant-scroll"></div></div>
     </section>
@@ -169,6 +169,13 @@
     <!-- ============================ SETTINGS VIEW ============================ -->
     <section id="view-settings" class="view settings">
       <div class="settings-inner">
+        <h2>Plant enhancement</h2>
+        <div class="plant-card">
+          <p id="plant-engine-status" role="status">Checking local engine availability…</p>
+          <p class="muted">FLUX restores and regenerates cutouts, BiRefNet isolates new plants, and Blender repairs geometry and converts reviewed GLB assets to USDZ.</p>
+          <p class="muted">Catalog: iScape playground hub · read-only. Browse Catalog to check your connection and import owned assets.</p>
+          <button id="plant-engine-refresh" class="ghost" data-help="Check installed local engine paths. Model weights stay on this Mac.">Refresh local engines</button>
+        </div>
         <h2>API Keys</h2>
         <p class="muted">
           Keys are entered here once and stored <strong>encrypted in your macOS Keychain</strong> via
@@ -192,6 +199,7 @@
       </div>
     </section>
 
+    <script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
     <script type="module" src="app.js"></script>
   </body>
 </html>

@@ -185,3 +185,43 @@ Because the optimized GLB uses `EXT_meshopt_compression` (+ vertex quantization)
 ```bash
 npm run check     # requires + exercises the pure lib logic (no Electron, no network, no keys)
 ```
+
+## iScape plant enhancement
+
+Open **Catalog** for read-only access to the clean iScape playground hub
+(`iscape-ai-suite-dev/pilot_catalogPlants`). Google Application Default Credentials
+must already be authorized for the copied catalog asset buckets. Choose an exact
+plant slug and select its owned cutout and GLB variants. The app copies them
+into an immutable local workspace with their record IDs, hashes and provenance.
+
+In **Enhance**, restore a cutout with the local commercial FLUX.2 Klein 4B
+engine, regenerate a separate candidate, or change a GLB's material settings.
+The tool also has a texture-only AI operation and conservative Blender geometry
+repair. A geometry repair that cannot prove a safe improvement is rejected.
+
+Open **Review queue** to compare each candidate with its exact parent under
+matched lighting. Select **Keep current** or **Use candidate**, then save the
+decision. Export an accepted version to a separate folder. PNG and GLB exports
+include source/version evidence. A matching original catalog AR package enables
+local USDZ conversion and placement validation; any AR conversion failure is
+explicit in the export receipt. No action in this workflow publishes a catalog
+asset.
+
+### Local engines
+
+- Set `ISCAPE_PLANT_MFLUX_HOME` to the isolated MFLUX project with
+  `.venv/bin/mflux-generate-flux2-edit`, its Python, offline Hugging Face
+  cache and `weights/flux2-klein-4b-q4`. FLUX.2 Klein 4B weights are Apache 2.0.
+- Set `ISCAPE_PLANT_MATTING_HOME` to the isolated BiRefNet-matting folder
+  with `.venv/bin/python` (ONNX Runtime, NumPy, Pillow) and
+  `birefnet-matting.onnx`. The worker verifies the pinned MIT weight hash.
+  The regeneration receipt identifies whether semantic matting was available.
+- Install Blender locally or set `ISCAPE_PLANT_BLENDER` to its executable.
+  AR conversion uses the bundled iScape catalog converter and `usdchecker`.
+- Optional source overrides are documented in the worker code. The app does not
+  upload plant references or call paid APIs for these enhancement operations.
+
+For desktop workflow QA, run
+`node scripts/plant-workflow-e2e.cjs OUTPUT_DIRECTORY SCREENSHOT_DIRECTORY`
+with authorized playground credentials and configured local engines. The script
+uses a fresh Electron profile and writes only into the supplied QA directories.

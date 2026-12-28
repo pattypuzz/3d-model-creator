@@ -11,10 +11,14 @@ contextBridge.exposeInMainWorld('gen3d', {
   // Local versioned plant workflow: sources selected via dialog, managed IDs for all later operations.
   plantImport: (metadata) => ipcRenderer.invoke('plant:import', metadata),
   plantList: () => ipcRenderer.invoke('plant:list'),
+  plantCapabilities: () => ipcRenderer.invoke('plant:capabilities'),
   catalogList: (options) => ipcRenderer.invoke('catalog:list', options),
   catalogImport: (slug, assetIds) => ipcRenderer.invoke('catalog:import', { slug, assetIds }),
   plantReadVersion: (assetId, versionId) => ipcRenderer.invoke('plant:read-version', { assetId, versionId }),
-  plantAiCandidate: (assetId, parentVersionId, recipe) => ipcRenderer.invoke('plant:ai-candidate', { assetId, parentVersionId, recipe }),
+  plantAiCandidate: (assetId, parentVersionId, recipe, jobId, materialIndex) => ipcRenderer.invoke('plant:ai-candidate', { assetId, parentVersionId, recipe, jobId, materialIndex }),
+  plantJobStatus: (jobId) => ipcRenderer.invoke('plant:job-status', { jobId }),
+  plantCancel: (jobId) => ipcRenderer.invoke('plant:cancel', { jobId }),
+  plantExport: (assetId) => ipcRenderer.invoke('plant:export', { assetId }),
   plantMaterialCandidate: (assetId, parentVersionId, recipe) =>
     ipcRenderer.invoke('plant:material-candidate', { assetId, parentVersionId, recipe }),
   plantDecision: (assetId, versionId, action) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action }),

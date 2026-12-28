@@ -1,26 +1,14 @@
 /**
- * Renderer logic for 3D Model Creator.
- *
- * The renderer makes NO API calls and never touches a key — it calls window.gen3d.* (the preload
- * bridge), which forwards to the main process. three.js + loaders come from the jsDelivr ESM CDN
- * (allowed by the CSP). The main process holds all keys and does all networking.
+ * Renderer logic for 3D Model Creator. All networking and credentials live in the main process.
+ * Three.js and its loaders are pinned npm dependencies resolved by the local import map.
  */
-// jsDelivr `+esm` bundles: GLTFLoader/OrbitControls import `three` via a BARE specifier, which the
-// browser cannot resolve without an import map. The `+esm` variants rewrite that to a relative,
-// jsDelivr-hosted `three` chunk shared by all three imports — so no import map is needed (keeping the
-// CSP strict, no inline scripts) and every module references the SAME three instance.
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/+esm';
-import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js/+esm';
-import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js/+esm';
-// CRITICAL: optimized GLBs use EXT_meshopt_compression (+ KHR_mesh_quantization). GLTFLoader cannot
-// load them unless a MeshoptDecoder is wired in. (If we ever emit Draco, add DRACOLoader the same way.)
-import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/meshopt_decoder.module.js/+esm';
-// USDZ export (for Quick Look / iOS AR). Same jsDelivr +esm origin as the three imports above, so the
-// CSP already allows it. NOTE: in three r0.160 USDZExporter exposes the CALLBACK-style parse(scene,
-// onDone, onError, options) — there is no parseAsync on it (that arrived in a later three), so we
-// promisify parse() ourselves below.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createPlantController } from './plant.js';
-import { USDZExporter } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/exporters/USDZExporter.js/+esm';
+import { USDZExporter } from 'three/addons/exporters/USDZExporter.js';
 
 const $ = (id) => document.getElementById(id);
 const api = window.gen3d;
@@ -41,11 +29,19 @@ function showTab(name) {
   if (isPlant) plantController?.show(name);
   else plantController?.hide();
   if (inWorkspace) resize();
-  if (name === 'settings') refreshKeyStatus();
+  if (name === 'settings') { refreshKeyStatus(); refreshPlantEngines(); }
   if (name === 'library') refreshLibrary();
 }
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 plantController = createPlantController(api, showTab);
+async function refreshPlantEngines() {
+  const target = $('plant-engine-status');
+  try {
+    const status = await api.plantCapabilities();
+    target.textContent = [`FLUX.2 Klein 4B: ${status.image ? 'installed' : 'setup needed'}`, `BiRefNet: ${status.matte ? 'installed' : 'setup needed'}`, `Blender: ${status.blender ? 'installed' : 'setup needed'}`].join(' · ');
+  } catch (error) { target.textContent = error.message; }
+}
+$('plant-engine-refresh').onclick = refreshPlantEngines;
 
 // ---------------------------------------------------------------- progress stream
 api.onProgress(({ msg }) => log(msg));
@@ -113,6 +109,9 @@ const loader = new GLTFLoader();
 // Wire the meshopt decoder so the loader can read EXT_meshopt_compression / quantized geometry. Must
 // be ready before parse; setMeshoptDecoder accepts the (lazily-initialized) decoder object directly.
 loader.setMeshoptDecoder(MeshoptDecoder);
+const draco = new DRACOLoader();
+draco.setDecoderPath(new URL('../node_modules/three/examples/jsm/libs/draco/gltf/', import.meta.url).href);
+loader.setDRACOLoader(draco);
 
 /**
  * Normalize, re-ground, and frame a freshly loaded model. Called on EVERY load (generation + Library
@@ -192,22 +191,9 @@ async function glbBytesToUsdz(bytes) {
       ? bytes
       : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const gltf = await loader.parseAsync(ab, ''); // meshopt decoded here
-  // three r0.160 USDZExporter is callback-style parse(scene, onDone, onError, options) — promisify it.
+  // Pinned three r160 exposes an async parse(scene, options).
   const exporter = new USDZExporter();
-  const arraybuffer = await new Promise((resolve, reject) => {
-    try {
-      const ret = exporter.parse(
-        gltf.scene,
-        (result) => resolve(result),
-        (err) => reject(err instanceof Error ? err : new Error(String(err))),
-        { maxTextureSize: 2048, quickLookCompatible: true },
-      );
-      // Some builds return a promise instead of using the callback — support both.
-      if (ret && typeof ret.then === 'function') ret.then(resolve, reject);
-    } catch (err) {
-      reject(err instanceof Error ? err : new Error(String(err)));
-    }
-  });
+  const arraybuffer = await exporter.parse(gltf.scene, { quickLookCompatible: true });
   return new Uint8Array(arraybuffer);
 }
 

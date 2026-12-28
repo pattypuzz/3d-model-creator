@@ -15,7 +15,8 @@
   },
   "devDependencies": {
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "playwright-core": "1.51.1"
   },
   "build": {
     "appId": "com.local.threed-model-creator",
@@ -29,6 +30,10 @@
       "preload.js",
       "lib/**/*",
       "renderer/**/*"
+    ],
+    "asarUnpack": [
+      "lib/plant-worker/**",
+      "node_modules/three/examples/jsm/libs/draco/**"
     ],
     "mac": {
       "category": "public.app-category.graphics-design",
@@ -48,6 +53,7 @@
     "@gltf-transform/core": "^4.4.0",
     "@gltf-transform/extensions": "^4.4.0",
     "@gltf-transform/functions": "^4.4.0",
-    "meshoptimizer": "^1.2.0"
+    "meshoptimizer": "^1.2.0",
+    "three": "0.160.0"
   }
 }

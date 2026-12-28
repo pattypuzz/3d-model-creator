@@ -573,3 +573,16 @@ hr {
 .plant-review-row { cursor:default; }
 .plant-help-popover { position:fixed; z-index:9999; pointer-events:none; background:#232b35; border:1px solid var(--line); padding:10px 12px; border-radius:9px; color:var(--ink); max-width:290px; box-shadow:0 6px 18px #0006; font-size:13px; }
 @media(max-width:1020px) { .plant-columns,.plant-comparison-layout { grid-template-columns:1fr; } }
+.plant-page [hidden] { display:none !important; }
+.plant-toolbar .plant-zoom { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:13px; }
+.plant-toolbar .plant-zoom input { min-width:70px; width:100px; padding:0; accent-color:var(--accent); }
+.plant-job { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.plant-job p { flex:1; margin:6px 0; overflow-wrap:anywhere; }
+.plant-job button { width:auto; }
+.plant-media.light p { color:#414c58; }
+.plant-inspector .selected { background:#27384c; }
+.plant-inspector #plant-export-status { overflow-wrap:anywhere; }
+.plant-page button:focus-visible,.plant-page input:focus-visible,.plant-page select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.plant-page button:disabled { cursor:default; opacity:.50; }
+
+.plant-inspector input[type="number"] { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: #222a34; color: var(--ink); font: inherit; }

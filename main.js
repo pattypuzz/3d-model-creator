@@ -20,7 +20,8 @@ const { critiqueAll } = require('./lib/critique.js');
 const library = require('./lib/library.js');
 const { PlantWorkspace } = require('./lib/plantEnhancement.js');
 const catalogHub = require('./lib/catalogHub.js');
-const { runAi } = require('./lib/plantAi.js');
+const { runAi, getJobStatus, cancelJob, runExclusive, shutdownJobs, capabilities } = require('./lib/plantAi.js');
+const { exportAccepted } = require('./lib/plantExport.js');
 
 let plantWorkspace;
 function getPlantWorkspace() {
@@ -182,6 +183,7 @@ ipcMain.handle('plant:import', async (_event, metadata = {}) => {
   return imported;
 });
 ipcMain.handle('plant:list', () => getPlantWorkspace().list());
+ipcMain.handle('plant:capabilities', () => capabilities());
 // The internal catalog client uses only the clean playground hub and authorized copied asset buckets.
 ipcMain.handle('catalog:list', (_event, options) => catalogHub.listPlants(options));
 ipcMain.handle('catalog:import', async (_event, { slug, assetIds }) => {
@@ -205,8 +207,19 @@ ipcMain.handle('plant:read-version', async (_event, { assetId, versionId }) => {
 });
 ipcMain.handle('plant:material-candidate', (_event, { assetId, parentVersionId, recipe }) =>
   getPlantWorkspace().createMaterialCandidate(assetId, parentVersionId, recipe));
-ipcMain.handle('plant:ai-candidate', (_event, { assetId, parentVersionId, recipe }) =>
-  runAi(getPlantWorkspace(), assetId, parentVersionId, recipe));
+ipcMain.handle('plant:ai-candidate', (_event, { assetId, parentVersionId, recipe, jobId, materialIndex }) =>
+  runAi(getPlantWorkspace(), assetId, parentVersionId, recipe, jobId, materialIndex));
+ipcMain.handle('plant:job-status', (_event, { jobId }) => getJobStatus(getPlantWorkspace(), jobId));
+ipcMain.handle('plant:cancel', (_event, { jobId }) => cancelJob(jobId));
+ipcMain.handle('plant:export', async (_event, { assetId }) => {
+  const workspace = getPlantWorkspace();
+  const { manifest } = await workspace.load(assetId);
+  const selection = await dialog.showOpenDialog(mainWindow, { title: 'Choose export folder', properties: ['openDirectory', 'createDirectory'] });
+  if (selection.canceled) return { canceled: true };
+  const referenceUsdzPath = await workspace.readArReference(assetId);
+  const accepted = manifest.versions.find(version => version.versionId === manifest.acceptedVersionId);
+  return runExclusive(() => exportAccepted(workspace, assetId, selection.filePaths[0], { includeUsdz: Boolean((referenceUsdzPath || manifest.provenance?.arSourceUri || manifest.provenance?.arReferenceError) && accepted?.fileName.endsWith('.glb')), referenceUsdzPath }));
+});
 ipcMain.handle('plant:decision', (_event, { assetId, versionId, action }) =>
   getPlantWorkspace().decide(assetId, versionId, action));
 
@@ -471,6 +484,17 @@ async function checkForUpdate() {
 
 // ------------------------------- lifecycle -------------------------------
 
+// Use a fresh isolated profile for automated desktop workflow QA.
+if (process.env.NODE_ENV === 'test' && process.env.ISCAPE_PLANT_E2E_ROOT) {
+  const root = fs.realpathSync(process.env.ISCAPE_PLANT_E2E_ROOT);
+  if (!path.basename(root).startsWith('ui-workflow-')) throw new Error('Invalid isolated QA profile.');
+  for (const name of ['userData', 'documents']) {
+    const directory = path.join(root, name);
+    if (!fs.statSync(directory).isDirectory() || fs.realpathSync(directory) !== directory) throw new Error('Invalid QA profile directory.');
+    app.setPath(name, directory);
+  }
+}
+
 const isPrimaryInstance = app.requestSingleInstanceLock();
 if (!isPrimaryInstance) app.quit();
 app.on('second-instance', () => {
@@ -497,6 +521,10 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
+let quitReady = false;
+app.on('before-quit', event => {
   stopWatchingOutput();
+  if (quitReady) return;
+  event.preventDefault();
+  shutdownJobs().finally(() => { quitReady = true; app.quit(); });
 });
