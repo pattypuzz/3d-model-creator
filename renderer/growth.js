@@ -66,6 +66,9 @@ export function createGrowthController(api) {
     $('growth-young-source').disabled = busy || $('growth-young-source').options.length<2 || $('growth-component').checked;
     $('growth-component-label').hidden = !asset()?.growthComponentProfile;
     $('growth-component').disabled = busy || Boolean($('growth-young-source').value);
+    $('growth-component-description').textContent = asset()?.growthComponentProfile === 'japanese-laceleaf-maple'
+      ? 'Reshapes the crown, preserves source branches, and adjusts foliage density. Plant age remains an estimate.'
+      : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
     const seedAvailable = asset()?.growthComponentProfile === 'douglas-iris' && $('growth-component').checked;
     $('growth-seed-label').hidden = !seedAvailable;
     $('growth-seed').disabled = busy || !seedAvailable;
@@ -246,6 +249,9 @@ export function createGrowthController(api) {
     append('Scale review', evidence.scaleReview);
     append('Source stem parts retained', evidence.componentMorphology?.retainedStemSegments);
     append('Inferred flowering groups', evidence.componentMorphology?.retainedInferredFlowerGroups);
+    append('Source foliage cards retained', evidence.componentMorphology?.retainedCardComponents);
+    append('Inferred source foliage attachments', evidence.componentMorphology?.cardAttachmentCount, true);
+    append('Uncertain source foliage attachments', evidence.componentMorphology?.ambiguousAttachmentCount, true);
     append('Source scale: height', evidence.transformation?.heightScale, true);
     append('Source scale: spread', evidence.transformation?.spreadScale, true);
     const target = evidence.target || evidence.catalogStage || evidence.stage || evidence;

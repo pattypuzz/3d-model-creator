@@ -18,7 +18,8 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     const first=[['wild-hydrangea','wild-hydrangea:model:1'],['flowerkisser-after-midnight-english-lavender','flowerkisser-after-midnight-english-lavender:model:2']];
     const extra=[['silver-bush-lupine','silver-bush-lupine:model:1'],['douglas-iris','douglas-iris:model:1'],['pineapple-guava','pineapple-guava:model:0']];
-    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra]:cohort==='iris'?[extra[1]]:first;
+    const maple=['japanese-laceleaf-maple','japanese-laceleaf-maple:model:1'];
+    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:cohort==='maple'?[maple]:first;
     for(const [slug,id] of specimens){
       const imported=await page.evaluate(([slug,id])=>window.gen3d.catalogImport(slug,[id]),[slug,id]);
       assert.ok(imported[0].asset?.growth,JSON.stringify(imported));
@@ -27,6 +28,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.locator('#growth-refresh').click();
       await page.locator('#growth-asset').selectOption(asset.assetId);
       await page.locator('#growth-component').check();
+      if(slug===maple[0]) assert.match(await page.locator('#growth-component-description').innerText(),/preserves source branches.*foliage density/);
       await page.locator('#growth-generate').click();
       const deadline=Date.now()+600000;
       let job;
@@ -46,7 +48,21 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.ok(stage.evidence.actual.triangles<=stage.evidence.source.triangles);
       }
       const early=job.stages[0].evidence;
-      assert.ok(early.actual.triangles<early.source.triangles,'Profile did not remove components');
+      if (slug===maple[0]) {
+        assert.ok(early.actual.triangles<early.source.triangles,'Sparse maple canopy did not reduce leaf geometry');
+        for(const {evidence} of job.stages){
+          const detail=evidence.componentMorphology;
+          assert.equal(detail.sourceCardComponents,2784);
+          assert.equal(detail.sourceStructuralComponents,detail.retainedStemSegments);
+          assert.equal(detail.retainedCardComponents+detail.removedCardComponents,2784);
+          assert.equal(evidence.actual.triangles,evidence.source.triangles-2*detail.removedCardComponents);
+          assert.ok(detail.cardAttachmentCount>0);
+        }
+        assert.equal(job.stages.at(-1).evidence.componentMorphology.retainedCardComponents,2784);
+        assert.ok(early.componentMorphology.morphologyStrength>job.stages.at(-1).evidence.componentMorphology.morphologyStrength);
+      } else {
+        assert.ok(early.actual.triangles<early.source.triangles,'Profile did not remove components');
+      }
       if(['wild-hydrangea','douglas-iris','pineapple-guava'].includes(slug))assert.equal(early.componentMorphology.retainedInferredFlowerGroups,0);
       await page.screenshot({path:path.join(shots,slug+'-component-planting.png')});
       await page.locator('#growth-approve').click();
