@@ -242,7 +242,7 @@ ipcMain.handle('growth:generate', async (_event, {assetId,youngAssetId,component
   try {return await runExclusive(() => getGrowthWorkspace().generate(getPlantWorkspace(),assetId,{signal:controller.signal,youngAssetId,componentProfile,photoManifest,seedGrownIris}));}
   finally {growthController=null;}
 });
-ipcMain.handle('growth:read', (_event, {jobId,key}) => getGrowthWorkspace().read(jobId,key,getPlantWorkspace()));
+ipcMain.handle('growth:read', (_event, {jobId,key,includePreview}) => getGrowthWorkspace().read(jobId,key,getPlantWorkspace(),includePreview===true));
 ipcMain.handle('growth:analyze-metal', (_event, {baselineJobId,candidateJobId,key}) =>
   runExclusive(() => require('./lib/growthAnalysis').analyzeGrowthStages(getGrowthWorkspace(),getPlantWorkspace(),path.join(app.getPath('userData'),'plant-analysis'),baselineJobId,candidateJobId,key)));
 let growthPhotoFit;
@@ -263,7 +263,16 @@ ipcMain.handle('growth:review', (_event, {jobId,key,decision}) => getGrowthWorks
 ipcMain.handle('growth:export', async (_event, {jobId,key}) => {
   const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose growth stage export folder',properties:['openDirectory','createDirectory']});
   if(selection.canceled)return {canceled:true};
-  return getGrowthWorkspace().export(jobId,key,selection.filePaths[0],getPlantWorkspace());
+  return getGrowthWorkspace().export(jobId,key,selection.filePaths[0],getPlantWorkspace(),{masterOnly:true});
+});
+ipcMain.handle('growth:ar-list', (_event, {jobId,key}) => getGrowthWorkspace().listArDerivatives(jobId,key,getPlantWorkspace()));
+ipcMain.handle('growth:ar-create', (_event, {jobId,key}) => runExclusive(() => getGrowthWorkspace().generateArDerivative(jobId,key,getPlantWorkspace())));
+ipcMain.handle('growth:ar-read', (_event, {jobId,key,derivativeId}) => getGrowthWorkspace().readArDerivative(jobId,key,derivativeId,getPlantWorkspace()));
+ipcMain.handle('growth:ar-review', (_event, {jobId,key,derivativeId,decision}) => getGrowthWorkspace().reviewArDerivative(jobId,key,derivativeId,decision,getPlantWorkspace()));
+ipcMain.handle('growth:ar-export', async (_event, {jobId,key,derivativeId}) => {
+  const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose AR version export folder',properties:['openDirectory','createDirectory']});
+  if(selection.canceled)return {canceled:true};
+  return getGrowthWorkspace().exportArDerivative(jobId,key,derivativeId,selection.filePaths[0],getPlantWorkspace());
 });
 ipcMain.handle('plant:decision', (_event, { assetId, versionId, action }) =>
   getPlantWorkspace().decide(assetId, versionId, action));

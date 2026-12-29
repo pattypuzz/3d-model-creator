@@ -60,7 +60,7 @@ if(!output||!shots)throw new Error('Provide isolated output and screenshot direc
     await page.getByText(/Exported to/).waitFor({timeout:30000});
     const [folder]=await fs.readdir(path.join(root,'exports'));
     const files=await fs.readdir(path.join(root,'exports',folder));
-    assert.ok(files.includes('year10.glb')&&files.includes('year10.usdz')&&files.includes('year10.png')&&files.includes('receipt.json'));
+    assert.ok(files.includes('year10.glb')&&!files.includes('year10.usdz')&&files.includes('year10.png')&&files.includes('receipt.json'));
     const receipt=JSON.parse(await fs.readFile(path.join(root,'exports',folder,'receipt.json'),'utf8'));
     assert.equal(receipt.stage.evidence.ageSource.catalogAssetId,late.catalogAssetId);
     const current=await page.evaluate(()=>window.gen3d.plantList());

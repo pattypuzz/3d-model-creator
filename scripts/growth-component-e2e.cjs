@@ -19,7 +19,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
     const first=[['wild-hydrangea','wild-hydrangea:model:1'],['flowerkisser-after-midnight-english-lavender','flowerkisser-after-midnight-english-lavender:model:2']];
     const extra=[['silver-bush-lupine','silver-bush-lupine:model:1'],['douglas-iris','douglas-iris:model:1'],['pineapple-guava','pineapple-guava:model:0']];
     const maple=['japanese-laceleaf-maple','japanese-laceleaf-maple:model:1'];
-    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:cohort==='maple'?[maple]:first;
+    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:['maple','maple-ar'].includes(cohort)?[maple]:first;
     for(const [slug,id] of specimens){
       const imported=await page.evaluate(([slug,id])=>window.gen3d.catalogImport(slug,[id]),[slug,id]);
       assert.ok(imported[0].asset?.growth,JSON.stringify(imported));
@@ -70,6 +70,51 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await app.evaluate(({dialog},root)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root+'/exports']});},root);
       await page.locator('#growth-export').click();
       await page.getByText(/Exported to/).waitFor({timeout:30000});
+      if(cohort==='maple-ar'){
+        const list=()=>page.evaluate(({jobId,key})=>window.gen3d.growthArList(jobId,key),{jobId:job.jobId,key:'atPlanting'});
+        const primary=page.locator('#growth-ar-primary');
+        await primary.waitFor({state:'visible'});
+        await primary.click();
+        await page.getByRole('heading',{name:'AR version ready for review'}).waitFor({timeout:180000});
+        const firstDerivative=(await list())[0];
+        assert.equal(firstDerivative.masterSha256,early.candidateSha256);
+        assert.equal(firstDerivative.decision,null);
+        assert.equal(firstDerivative.evidence.actual.triangles,early.actual.triangles);
+        assert.equal(firstDerivative.evidence.alphaTextureChannelsVerified,true);
+        await page.locator('#growth-ar-compare').click();
+        await page.locator('#growth-ar-render-image').waitFor({state:'visible',timeout:60000});
+        assert.equal(await page.locator('#growth-ar-master-image').evaluate(img=>img.decode().then(()=>img.naturalWidth>0)),true);
+        assert.equal(await page.locator('#growth-ar-render-image').evaluate(img=>img.decode().then(()=>img.naturalWidth>0)),true);
+        await page.screenshot({path:path.join(shots,slug+'-ar-comparison.png')});
+        await page.locator('#growth-ar-keep').click();
+        await page.getByRole('heading',{name:'High-detail master approved'}).waitFor({timeout:60000});
+        assert.equal((await list()).find(item=>item.derivativeId===firstDerivative.derivativeId).decision,'reject');
+        await primary.click();
+        await page.getByRole('heading',{name:'AR version ready for review'}).waitFor({timeout:180000});
+        assert.equal(await primary.isDisabled(),true);
+        await page.locator('#growth-ar-compare').click();
+        await page.locator('#growth-ar-render-image').waitFor({state:'visible',timeout:60000});
+        assert.equal(await page.locator('#growth-ar-master-image').evaluate(img=>img.decode().then(()=>img.naturalWidth>0)),true);
+        await primary.click();
+        await page.getByRole('heading',{name:'AR version approved'}).waitFor({timeout:60000});
+        const approvedDerivative=(await list()).find(item=>item.decision==='approve');
+        assert.ok(approvedDerivative);
+        assert.equal(approvedDerivative.masterSha256,early.candidateSha256);
+        assert.notEqual(approvedDerivative.derivativeId,firstDerivative.derivativeId);
+        await primary.click();
+        await page.locator('#growth-ar-status').getByText(/Exported to/).waitFor({timeout:60000});
+        const files=await fs.readdir(path.join(root,'exports'));
+        const masterFolder=files.find(name=>!name.includes('ar-'));
+        assert.ok(masterFolder);
+        assert.equal((await fs.readdir(path.join(root,'exports',masterFolder))).some(name=>name.endsWith('.usdz')),false);
+        const exported=files.find(name=>name.includes(approvedDerivative.derivativeId));
+        assert.ok(exported);
+        const receipt=JSON.parse(await fs.readFile(path.join(root,'exports',exported,'receipt.json'),'utf8'));
+        assert.equal(receipt.derivative.decision,'approve');
+        assert.equal(receipt.derivative.masterSha256,early.candidateSha256);
+        await page.screenshot({path:path.join(shots,slug+'-ar-approved.png')});
+        console.log('AR DERIVATIVE PASS',approvedDerivative.derivativeId);
+      }
       console.log('PROFILE PASS',slug,early.actual.triangles,early.componentMorphology.retainedInferredFlowerGroups);
     }
     assert.deepEqual(errors,[]);

@@ -282,12 +282,17 @@ def matches(actual, milestone):
                abs(actual['minimumM'][2])) <= tolerance
 
 
-def run_converter(glb, usd, preview):
+def run_converter(glb, usd, preview, preserve_textures=False):
     import runpy
-    converter = Path(__file__).with_name('catalog_blender_glb2usdz.py')
+    converter_name = 'growth_ar_converter.py' if preserve_textures else 'catalog_blender_glb2usdz.py'
+    converter = Path(__file__).with_name(converter_name)
     saved = sys.argv
     try:
         sys.argv = [str(converter), '--', str(glb), str(usd) if usd else '-', '0'] + ([str(preview)] if preview else [])
+        if preserve_textures:
+            if not preview:
+                sys.argv.append('')
+            sys.argv.append('preserve-textures')
         runpy.run_path(str(converter),run_name='__main__')
     finally:
         sys.argv = saved

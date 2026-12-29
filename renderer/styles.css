@@ -636,3 +636,5 @@ hr {
 .growth-fit-card {grid-column:1/-1;}
 .growth-fit-preview img {width:100%;height:220px;object-fit:contain;background:var(--panel);border-radius:8px;}
 @media(max-width:760px) {.growth-advanced-grid {grid-template-columns:1fr;}}
+
+.growth-ar-render-image {display:block; width:100%; height:100%; object-fit:contain; padding:8px;}

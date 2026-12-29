@@ -215,7 +215,7 @@
             <div class="growth-preview-header"><h3 id="growth-name">Plant comparison</h3><div class="growth-view-controls"><button id="growth-scale" class="ghost" aria-pressed="false" data-help="Toggle between fitted details and true relative growth size." disabled>Same scale</button><button id="growth-reset-view" class="ghost" disabled>Reset views</button></div></div>
             <div class="plant-compare">
               <div><h3 id="growth-stage-label">Selected stage</h3><div id="growth-stage-view" class="plant-media growth-media" aria-label="Selected growth stage"></div></div>
-              <div><h3>Mature reference</h3><div id="growth-mature-view" class="plant-media growth-media" aria-label="Mature growth stage reference"></div></div>
+              <div><h3 id="growth-reference-label">Mature reference</h3><div id="growth-mature-view" class="plant-media growth-media" aria-label="Mature growth stage reference"></div></div>
             </div>
             <p id="growth-camera-note" class="muted growth-camera-note">Both stages are fitted for detail. Drag to rotate, scroll to zoom.</p>
             <div class="growth-timeline" id="growth-timeline" role="group" aria-label="Choose growth stage"></div>
@@ -237,8 +237,19 @@
               <button id="growth-reject" class="ghost" disabled>Reject stage</button>
               <button id="growth-approve" class="ghost" disabled>Approve stage</button>
             </div>
-            <button id="growth-export" class="primary" disabled>Export approved stage</button>
+            <button id="growth-export" class="ghost" disabled data-help="Export the approved master with its review and provenance receipt.">Export master</button>
             <p id="growth-export-status" class="muted" role="status"></p>
+            <section id="growth-ar-version" hidden aria-labelledby="growth-ar-heading">
+              <hr/><h3 id="growth-ar-heading">High-detail master approved</h3>
+              <p id="growth-ar-metrics" class="muted"></p>
+              <p id="growth-ar-help" class="muted">Create a separate copy for AR. Your master stays unchanged.</p>
+              <div class="row" id="growth-ar-review-actions" hidden>
+                <button id="growth-ar-compare" class="ghost" aria-pressed="false" data-help="Compare the AR geometry in the right-hand view with the selected master.">Compare</button>
+                <button id="growth-ar-keep" class="ghost" data-help="Keep the approved high-detail master and reject this AR version.">Keep master</button>
+              </div>
+              <button id="growth-ar-primary" class="primary" data-help="Create a separate AR-compatible version from this approved master.">Create AR version</button>
+              <p id="growth-ar-status" class="muted" role="status"></p>
+            </section>
           </aside>
         </div>
       </div>
