@@ -2,8 +2,9 @@
 const {_electron}=require('playwright-core');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
+const {createHash}=require('node:crypto');
 const path=require('node:path');
-const [output,shots,cohort]=process.argv.slice(2);
+const [output,shots,cohort,photoManifest]=process.argv.slice(2);
 if(!output||!shots)throw new Error('Provide isolated scratch and screenshot paths.');
 (async()=>{
   await fs.mkdir(output,{recursive:true});await fs.mkdir(shots,{recursive:true});
@@ -20,7 +21,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
     const extra=[['silver-bush-lupine','silver-bush-lupine:model:1'],['douglas-iris','douglas-iris:model:1'],['pineapple-guava','pineapple-guava:model:0']];
     const maple=['japanese-laceleaf-maple','japanese-laceleaf-maple:model:1'];
     const siberian=['siberian-iris','siberian-iris:model:0'];
-    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:cohort==='siberian'?[siberian]:['maple','maple-ar','maple-visual','maple-lod'].includes(cohort)?[maple]:first;
+    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:['siberian','siberian-photo'].includes(cohort)?[siberian]:['maple','maple-ar','maple-visual','maple-lod'].includes(cohort)?[maple]:first;
     for(const [slug,id] of specimens){
       const imported=await page.evaluate(([slug,id])=>window.gen3d.catalogImport(slug,[id]),[slug,id]);
       assert.ok(imported[0].asset?.growth,JSON.stringify(imported));
@@ -31,6 +32,12 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.locator('#growth-component').check();
       if(slug===maple[0]) assert.match(await page.locator('#growth-component-description').innerText(),/preserves source branches.*foliage density/);
       if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Clusters early leaf fans/);
+      if(cohort==='siberian-photo'){
+        if(!photoManifest)throw new Error('Provide actual local photo manifest for appearance review.');
+        await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},path.resolve(photoManifest));
+        await page.locator('#growth-photos-import').click();
+        await page.getByText(/photos attached for the next growth set/).waitFor({timeout:30000});
+      }
       await page.locator('#growth-generate').click();
       const deadline=Date.now()+600000;
       let job;
@@ -72,6 +79,45 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       }
       if(['wild-hydrangea','douglas-iris','pineapple-guava'].includes(slug))assert.equal(early.componentMorphology.retainedInferredFlowerGroups,0);
       await page.screenshot({path:path.join(shots,slug+'-component-planting.png')});
+      if(cohort==='siberian-photo'){
+        assert.ok(job.photoReferences.references.length>=2);
+        await page.locator('#growth-timeline').getByRole('button',{name:/Mature/}).click();
+        await page.locator('#growth-scale:enabled').waitFor({timeout:60000});
+        await page.locator('#growth-photo-compare').click();
+        for(const id of ['#growth-photo-model','#growth-photo-real']){await page.locator(id).waitFor({state:'visible',timeout:60000});assert.ok(await page.locator(id).evaluate(img=>img.decode().then(()=>img.naturalWidth>0)));}
+        const imageHash=async id=>createHash('sha256').update(Buffer.from(await page.locator(id).evaluate(async img=>Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer()))))).digest('hex');
+        const renderedSha=await imageHash('#growth-photo-model');
+        const photoSha=await imageHash('#growth-photo-real');
+        assert.equal(renderedSha,job.stages.at(-1).evidence.previewSha256);
+        assert.equal(photoSha,await page.locator('#growth-photo-choice').inputValue());
+        assert.ok(await page.locator('#growth-approve').isDisabled());
+        await assert.rejects(page.evaluate(id=>window.gen3d.growthReview(id,'mature','approve'),job.jobId),/appearance/i);
+        await page.locator('#growth-stage-view').scrollIntoViewIfNeeded();
+        await page.screenshot({path:path.join(shots,slug+'-real-photo-comparison.png')});
+        await page.locator('#growth-scale').click();
+        await page.locator('#growth-appearance-work').click();
+        await page.locator('#growth-appearance-notes').fill('Owner rejected visual quality. Real clump has arched layered foliage and irregular flower stalks; this model remains too uniform with unnatural basal gaps. Species context only; cultivar and age unverified.');
+        await page.locator('#growth-appearance-save').click();
+        await page.locator('#growth-appearance-status').getByText(/Appearance verdict saved/).waitFor({timeout:60000});
+        const updated=(await page.evaluate(()=>window.gen3d.growthList())).find(item=>item.jobId===job.jobId);
+        const reviewed=updated.stages.find(item=>item.key==='mature');
+        assert.equal(reviewed.appearanceReview.decision,'needs-work');
+        assert.equal(reviewed.appearanceReview.binding.ageVerifiedByVerdict,false);
+        assert.equal(reviewed.appearanceReview.binding.taxonScope,'species-context-only');
+        assert.equal(reviewed.appearanceReview.binding.candidateSha256,reviewed.evidence.candidateSha256);
+        assert.equal(reviewed.appearanceReview.binding.previewSha256,renderedSha);
+        assert.equal(reviewed.appearanceReview.binding.photoSha256,photoSha);
+        assert.ok(await page.locator('#growth-approve').isDisabled());
+        assert.ok(await page.locator('#growth-export').isDisabled());
+        await assert.rejects(page.evaluate(id=>window.gen3d.growthReview(id,'mature','approve'),job.jobId),/appearance/i);
+        assert.equal(reviewed.decision,null);
+        await page.screenshot({path:path.join(shots,slug+'-real-photo-needs-work.png')});
+        await page.locator('#growth-reject').click();
+        await page.getByText('Rejected. Decision saved.').waitFor({timeout:60000});
+        assert.ok(await page.locator('#growth-export').isDisabled());
+        console.log('REAL PHOTO APPEARANCE REVIEW PASS: recorded owner-rejected appearance as needs-work',updated.jobId);
+        continue;
+      }
       await page.locator('#growth-approve').click();
       await page.locator('#growth-export:enabled').waitFor({timeout:30000});
       await app.evaluate(({dialog},root)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root+'/exports']});},root);

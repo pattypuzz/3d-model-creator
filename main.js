@@ -241,6 +241,7 @@ ipcMain.handle('growth:import-photos', async (_event, {assetId}) => {
   return getGrowthWorkspace().importPhotos(getPlantWorkspace(),assetId,selection.filePaths[0]);
 });
 ipcMain.handle('growth:read-photo', (_event, {jobId,sha256}) => getGrowthWorkspace().readPhoto(jobId,sha256));
+ipcMain.handle('growth:appearance-review', (_event, {jobId,key,photoSha256,decision,notes}) => getGrowthWorkspace().reviewAppearance(jobId,key,photoSha256,decision,notes,getPlantWorkspace()));
 ipcMain.handle('growth:generate', async (_event, {assetId,youngAssetId,componentProfile,photoManifest,seedGrownIris}) => {
   if (growthController) throw new Error('A growth generation job is already active.');
   const controller=new AbortController();

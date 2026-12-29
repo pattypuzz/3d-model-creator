@@ -224,11 +224,21 @@
               <p class="muted" id="growth-photos-status" role="status">Attach documented reference photos before generating stages.</p>
               <select id="growth-photo-choice" aria-label="Select reference photo" hidden></select>
               <div id="growth-photos-list" class="growth-photos-list"></div>
+              <button id="growth-photo-compare" class="ghost" hidden data-help="Compare the verified rendered stage directly with the selected real plant photograph.">Compare with real photo</button>
+              <section id="growth-appearance-review" hidden aria-label="Reference appearance review">
+                <p id="growth-appearance-status" class="muted" role="status">Compare with a real photograph before recording an appearance verdict.</p>
+                <div class="row">
+                  <button id="growth-appearance-pass" class="ghost" aria-pressed="false">Pass</button>
+                  <button id="growth-appearance-work" class="ghost" aria-pressed="false">Needs work</button>
+                </div>
+                <label for="growth-appearance-notes">Review notes (optional)</label><textarea id="growth-appearance-notes" maxlength="2000" rows="2" placeholder="Shape, foliage, flowers, base or photo limitations"></textarea>
+                <button id="growth-appearance-save" class="primary" disabled data-help="Records the verdict against this exact photo and stage. Age and identity confidence remain as documented.">Record appearance review</button>
+              </section>
             </section>
           </div>
           <aside class="plant-card plant-inspector growth-inspector">
             <h3>Stage evidence</h3>
-            <p id="growth-estimate" class="muted">Catalog growth estimates require visual review. Actual growth varies by site and care.</p>
+            <p id="growth-estimate" class="muted">Catalog growth estimates require visual review. Actual growth varies by site and care.</p><p id="growth-appearance-verdict" class="muted" role="status">Appearance review pending.</p>
             <dl id="growth-evidence" class="growth-evidence"></dl><details class="growth-tech"><summary>Technical evidence</summary><dl id="growth-detail-evidence" class="growth-evidence"></dl></details>
             <hr/>
             <h3>Review this stage</h3>

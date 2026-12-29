@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('gen3d', {
   growthList: () => ipcRenderer.invoke('growth:list'),
   growthImportPhotos: assetId => ipcRenderer.invoke('growth:import-photos', {assetId}),
   growthReadPhoto: (jobId,sha256) => ipcRenderer.invoke('growth:read-photo', {jobId,sha256}),
+  growthAppearanceReview: (jobId,key,photoSha256,decision,notes) => ipcRenderer.invoke('growth:appearance-review',{jobId,key,photoSha256,decision,notes}),
   growthGenerate: (assetId,youngAssetId,componentProfile,photoManifest,seedGrownIris=false) => ipcRenderer.invoke('growth:generate', {assetId,youngAssetId,componentProfile,photoManifest,seedGrownIris}),
   growthRead: (jobId,key,includePreview=false) => ipcRenderer.invoke('growth:read', {jobId,key,includePreview}),
   growthAnalyzeMetal: (baselineJobId,candidateJobId,key) => ipcRenderer.invoke('growth:analyze-metal', {baselineJobId,candidateJobId,key}),

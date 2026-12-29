@@ -34,6 +34,9 @@ export function createGrowthController(api) {
   let photoEpoch = 0;
   let photoUrls = [];
   let selectedPhoto = '';
+  let photoComparing=false;
+  let reviewedPhotoReady=null;
+  let appearanceChoice=null;
   let captureInput = null;
   let captureJob = null;
   let captureActive = false;
@@ -64,6 +67,9 @@ export function createGrowthController(api) {
   let visualSeen=new Set();
 
   const stage = () => job?.stages?.find(item => item.key === stageKey);
+  const appearanceReady = () => !job?.photoReferences || (stage()?.appearanceReview?.decision === 'pass' && !stage()?.appearanceReviewStale);
+  const masterApproved = () => approved(stage()) && appearanceReady();
+  const photoReviewKey = (photoSha256 = selectedPhoto) => JSON.stringify([job?.jobId,stageKey,stage()?.evidence?.candidateSha256,photoSha256]);
   const asset = () => assets.find(item => item.assetId === selectedAsset);
   const supported = item => item?.kind === 'model3d' && !item.unavailable && item.catalogRecordId && item.provenance?.license === 'owned' &&
     item.versions?.some(version => version.versionId === item.acceptedVersionId && version.fileName.endsWith('.glb'));
@@ -76,6 +82,7 @@ export function createGrowthController(api) {
   function clearViews() {
     epoch++;
     stageVisible = false;
+    reviewedPhotoReady = null;
     for (const pane of panes) pane.dispose();
     panes = [];
     for (const id of ['growth-stage-view', 'growth-mature-view']) $(id).replaceChildren();
@@ -103,14 +110,15 @@ export function createGrowthController(api) {
     $('growth-photos-clear').hidden = !pendingPhotos;
     $('growth-photos-clear').disabled = busy;
     $('growth-generate').disabled = busy || !eligible(asset());
-    $('growth-reset-view').disabled = !stageVisible||arComparing||visualComparing;
+    $('growth-reset-view').disabled = !stageVisible||arComparing||visualComparing||photoComparing;
     $('growth-scale').disabled = !stageVisible;
     updateComparisonBackground();
-    $('growth-approve').disabled = busy || !stageVisible || approved(stage());
+    $('growth-approve').disabled = busy || !stageVisible || !appearanceReady() || approved(stage());
     $('growth-reject').disabled = busy || !stageVisible || rejected(stage());
-    $('growth-export').disabled = busy || !stageVisible || !approved(stage());
+    $('growth-export').disabled = busy || !stageVisible || !masterApproved();
     renderArControls();
     renderVisualControls();
+    renderPhotoReviewControls();
     $('growth-metal-baseline').disabled=busy||!job||$('growth-metal-baseline').options.length<2;
     $('growth-metal-run').disabled=busy||!stageVisible||!$('growth-metal-baseline').value;
     const dated=$('growth-capture-age').value!=='appearance-only';
@@ -128,7 +136,7 @@ export function createGrowthController(api) {
   }
 
   function updateComparisonBackground() {
-    const rendered=arComparing||visualComparing;
+    const rendered=arComparing||visualComparing||photoComparing;
     for(const id of ['growth-stage-view','growth-mature-view'])$(id).classList.toggle('light',rendered&&renderLight);
     $('growth-scale').textContent=rendered?(renderLight?'Dark background':'Light background'):(sameScale?'Fit each':'Same scale');
     $('growth-scale').setAttribute('aria-pressed',String(rendered?renderLight:sameScale));
@@ -137,7 +145,7 @@ export function createGrowthController(api) {
 
   function renderArControls() {
     const section=$('growth-ar-version');
-    section.hidden=!approved(stage())||typeof api.growthArList!=='function';
+    section.hidden=!masterApproved()||typeof api.growthArList!=='function';
     const ready=arVersion&&arVersion.decision!=='reject';
     const accepted=ready&&arVersion.decision==='approve';
     const lod=arRecipe===LOD_RECIPE;
@@ -177,7 +185,7 @@ export function createGrowthController(api) {
     arComparing=false;
     arLoading=false;
     status('growth-ar-status','');
-    if(!job||!approved(stage())||typeof api.growthArList!=='function'){renderArControls();return;}
+    if(!job||!masterApproved()||typeof api.growthArList!=='function'){renderArControls();return;}
     arLoading=true;
     renderArControls();
     try{
@@ -193,7 +201,7 @@ export function createGrowthController(api) {
   }
 
   async function runArAction(action) {
-    if(busy||arLoading||!job||!approved(stage())||!stageVisible)return;
+    if(busy||arLoading||!job||!masterApproved()||!stageVisible)return;
     const jobId=job.jobId,key=stageKey,derivativeId=arVersion?.derivativeId;
     busy=true;
     arMutating=true;
@@ -228,7 +236,7 @@ export function createGrowthController(api) {
   $('growth-ar-keep').onclick=()=>runArAction('reject');
   $('growth-ar-compare').onclick=()=>{
     if(busy||!arVersion||arVersion.decision==='reject')return;
-    visualComparing=false;
+    visualComparing=false;photoComparing=false;
     arComparing=!arComparing;
     if(arComparing&&arRecipe===LOD_RECIPE)$('growth-ar-view').value='0';
     showModels();
@@ -245,7 +253,7 @@ export function createGrowthController(api) {
 
   function renderVisualControls() {
     const section=$('growth-visual-version');
-    section.hidden=!approved(stage())||typeof api.growthVisualList!=='function';
+    section.hidden=!masterApproved()||typeof api.growthVisualList!=='function';
     const ready=Boolean(visualVersion);
     const accepted=ready&&visualVersion.decisions?.[visualKind]==='approve';
     const rejected=ready&&visualVersion.decisions?.[visualKind]==='reject';
@@ -264,8 +272,9 @@ export function createGrowthController(api) {
     $('growth-visual-view-label').hidden=!visualComparing;
     $('growth-visual-view').hidden=!visualComparing;
     $('growth-visual-view').disabled=busy;
-    $('growth-ar-primary').classList.toggle('ghost',section.open&&!section.hidden);
-    $('growth-ar-primary').classList.toggle('primary',!section.open||section.hidden);
+    $('growth-ar-primary').classList.toggle('ghost',(section.open&&!section.hidden)||photoComparing);
+    $('growth-ar-primary').classList.toggle('primary',(!section.open||section.hidden)&&!photoComparing);
+    primary.classList.toggle('ghost',photoComparing);primary.classList.toggle('primary',!photoComparing);
   }
 
   async function refreshVisual() {
@@ -273,7 +282,7 @@ export function createGrowthController(api) {
     const current=++visualEpoch;
     visualVersion=null;visualComparing=false;visualLoading=false;visualSeen.clear();
     status('growth-visual-status','');
-    if(!job||!approved(stage())||typeof api.growthVisualList!=='function'){renderVisualControls();return;}
+    if(!job||!masterApproved()||typeof api.growthVisualList!=='function'){renderVisualControls();return;}
     visualLoading=true;renderVisualControls();
     try{
       const records=await api.growthVisualList(job.jobId,stageKey);
@@ -285,14 +294,14 @@ export function createGrowthController(api) {
 
   function beginVisualReview() {
     if(!visualVersion)return;
-    arComparing=false;visualComparing=true;visualSeen.clear();
+    arComparing=false;photoComparing=false;visualComparing=true;visualSeen.clear();
     $('growth-visual-view').replaceChildren(...visualPairs().map((pair,index)=>new Option(visualKind==='cutouts'?pair[0]+' / '+pair[2]:['Front','Diagonal','Elevated'][index],String(index))));
     $('growth-visual-view').value='0';
     showModels();
   }
 
   async function runVisualAction(action) {
-    if(busy||visualLoading||!job||!approved(stage()))return;
+    if(busy||visualLoading||!job||!masterApproved())return;
     const jobId=job.jobId,key=stageKey,kind=visualKind,id=visualVersion?.derivativeId;
     busy=true;visualMutating=true;visualEpoch++;setControls();
     status('growth-visual-status',action==='create'?'Creating visual exports…':action==='export'?'Exporting '+visualName()+'…':'Saving review…');
@@ -352,6 +361,52 @@ export function createGrowthController(api) {
     $('growth-fit-preview').hidden=false;
   }
 
+  function renderPhotoReviewControls() {
+    const references=job?.photoReferences?.references||[];
+    const photo=references.find(item=>item.sha256===selectedPhoto);
+    const compare=$('growth-photo-compare');
+    compare.hidden=!photo;
+    compare.disabled=busy||(!stageVisible&&!photoComparing);
+    compare.textContent=photoComparing?'Return to 3D':'Compare with real photo';
+    $('growth-appearance-review').hidden=!photoComparing||!photo;
+    for(const [id,choice] of [['growth-appearance-pass','pass'],['growth-appearance-work','needs-work']]){
+      $(id).disabled=busy||reviewedPhotoReady!==photoReviewKey(photo?.sha256);
+      $(id).setAttribute('aria-pressed',String(appearanceChoice===choice));
+    }
+    $('growth-appearance-notes').disabled=busy;
+    $('growth-appearance-save').disabled=busy||!appearanceChoice||!photo||reviewedPhotoReady!==photoReviewKey(photo.sha256);
+    const verdict=stage()?.appearanceReview;
+    status('growth-appearance-verdict',stage()?.appearanceReviewStale?'Real-photo review is stale. Compare again before approval.':verdict?(verdict.decision==='needs-work'?'Real-photo appearance review: Needs work.':'Real-photo appearance review: Pass · '+(verdict.binding?.stageAgeMatch?'documented stage-age context':'appearance only, age unverified')):references.length?'Real-photo appearance review pending.':'Attach a real photo for appearance review.');
+  }
+
+  function resetAppearanceChoice() {
+    reviewedPhotoReady=null;
+    const review=stage()?.appearanceReview;
+    appearanceChoice=review?.binding?.photoSha256===selectedPhoto?review.decision:null;
+    $('growth-appearance-notes').value=appearanceChoice?review.notes||'':'';
+    status('growth-appearance-status','Compare the rendered plant with this real photograph.');
+  }
+
+  $('growth-photo-compare').onclick=()=>{
+    if(busy||!selectedPhoto)return;
+    photoComparing=!photoComparing;
+    if(photoComparing){arComparing=false;visualComparing=false;resetAppearanceChoice();}
+    showModels();
+  };
+  $('growth-appearance-pass').onclick=()=>{appearanceChoice='pass';renderPhotoReviewControls();};
+  $('growth-appearance-work').onclick=()=>{appearanceChoice='needs-work';renderPhotoReviewControls();};
+  $('growth-appearance-save').onclick=async()=>{
+    if(busy||!job||!appearanceChoice||reviewedPhotoReady!==photoReviewKey())return;
+    const jobId=job.jobId,key=stageKey,sha=selectedPhoto,decision=appearanceChoice;
+    busy=true;setControls();
+    try{
+      const updated=await api.growthAppearanceReview(jobId,key,sha,decision,$('growth-appearance-notes').value);
+      jobs=jobs.map(item=>item.jobId===updated.jobId?updated:item);
+      if(job?.jobId===jobId&&stageKey===key){job=updated;renderTimeline();refreshAr();refreshVisual();status('growth-appearance-status','Appearance verdict saved against the selected photograph.');}
+    }catch(error){status('growth-appearance-status',error.message);}
+    finally{busy=false;if(active)setControls();}
+  };
+
   function clearPhotoViews() {
     photoEpoch++;
     for (const url of photoUrls) URL.revokeObjectURL(url);
@@ -377,6 +432,7 @@ export function createGrowthController(api) {
     const selected = ordered.find(record=>record.sha256===selectedPhoto) || ordered[0];
     picker.replaceChildren(...ordered.map(record=>new Option(record.observations[0]?.label + ' · ' + record.attribution, record.sha256)));
     picker.value=selected.sha256;
+    selectedPhoto=selected.sha256;
     picker.hidden=ordered.length<2;
     for (const record of [selected]) {
       const card = document.createElement('article');
@@ -524,10 +580,10 @@ export function createGrowthController(api) {
   }
 
   async function showRenderedPair(pairs,current) {
-    const images=pairs.map(([pane,id,alt,value])=>{
+    const images=pairs.map(([pane,id,alt,value,mime='image/png'])=>{
       const image=document.createElement('img');
       image.id=id;image.alt=alt;image.className='growth-ar-render-image';
-      const url=URL.createObjectURL(new Blob([new Uint8Array(value.data||value)],{type:'image/png'}));
+      const url=URL.createObjectURL(new Blob([new Uint8Array(value.data||value)],{type:mime}));
       arPreviewUrls.push(url);image.src=url;$(pane).appendChild(image);return image;
     });
     await Promise.all(images.map(image=>image.decode()));
@@ -553,6 +609,21 @@ export function createGrowthController(api) {
     setControls();
 
     try {
+      if(photoComparing&&selectedPhoto){
+        const photo=job.photoReferences?.references.find(item=>item.sha256===selectedPhoto);
+        if(!photo)throw new Error('Choose a documented real photograph.');
+        status('growth-stage-label','Stage estimate · rendered GLB');
+        status('growth-reference-label','Real photograph · '+(photo.taxonScope==='species-context-only'?'species context':'matched taxon'));
+        status('growth-camera-note','The model and photo are independently framed. Inspect form, foliage, flowers and the base; age confidence is listed in the photo evidence.');
+        const [left,right]=await Promise.all([api.growthRead(currentJob.jobId,currentStage.key,true),api.growthReadPhoto(currentJob.jobId,photo.sha256)]);
+        if(current!==epoch||!active)return;
+        currentStage.appearanceReviewStale=left.appearanceReviewStale;
+        if(!left.preview)throw new Error('The stage render is unavailable. Regenerate to compare it with a photograph.');
+        if(!await showRenderedPair([['growth-stage-view','growth-photo-model','Rendered stage estimate',left.preview],['growth-mature-view','growth-photo-real','Real plant photograph',right.bytes,right.mimeType]],current))return;
+        reviewedPhotoReady=photoReviewKey(photo.sha256);stageVisible=true;renderEvidence(currentStage.evidence);
+        status('growth-review-status','Real-photo comparison loaded. An appearance pass is required before approving this stage.');
+        return;
+      }
       if(visualComparing&&visualVersion){
         const index=Number($('growth-visual-view').value);
         const pair=visualPairs()[index];
@@ -587,6 +658,7 @@ export function createGrowthController(api) {
         comparison?api.growthArRead(currentJob.jobId,currentStage.key,comparison.derivativeId):api.growthRead(currentJob.jobId, 'mature')
       ]);
       if (current !== epoch || !active) return;
+      currentStage.appearanceReviewStale=stageValue.appearanceReviewStale;
       if(comparison){
         if(!stageValue.preview||!matureValue.preview)throw new Error('Both rendered previews are required. Regenerate the master if its preview is missing.');
         const pairs=[['growth-stage-view','growth-ar-master-image','Rendered GLB master',stageValue.preview],['growth-mature-view','growth-ar-render-image','Rendered USDZ derivative',matureValue.preview]];
@@ -648,6 +720,7 @@ export function createGrowthController(api) {
     status('growth-name', job?.plantName || assetName(asset()));
     status('growth-stage-label', job ? stageCaption() : 'Selected stage');
     status('growth-export-status', '');
+    photoComparing=false;reviewedPhotoReady=null;appearanceChoice=null;
     renderTimeline();
     renderEvidence(stage()?.evidence);
     renderPhotos();
@@ -726,7 +799,7 @@ export function createGrowthController(api) {
     finally {busy=false;setControls();}
   };
   $('growth-photos-clear').onclick = () => {pendingPhotos=null;renderPhotos();setControls();};
-  $('growth-photo-choice').onchange = () => {selectedPhoto=$('growth-photo-choice').value;renderPhotos();};
+  $('growth-photo-choice').onchange = () => {selectedPhoto=$('growth-photo-choice').value;renderPhotos();resetAppearanceChoice();if(photoComparing)showModels();else setControls();};
   $('growth-metal-baseline').onchange=()=>{$('growth-metal-results').replaceChildren();status('growth-metal-status','Choose Measure overdraw to analyze this comparison.');setControls();};
   $('growth-metal-run').onclick=async()=>{
     if(busy||!job||!stageVisible||!$('growth-metal-baseline').value)return;
@@ -822,7 +895,7 @@ export function createGrowthController(api) {
   };
 
   async function review(decision) {
-    if (busy || !stageVisible || !stage()) return;
+    if (busy || !stageVisible || !stage() || (decision==='approve' && !appearanceReady())) return;
     busy = true;
     setControls();
     try {
@@ -847,7 +920,7 @@ export function createGrowthController(api) {
   $('growth-approve').onclick = () => review('approve');
   $('growth-reject').onclick = () => review('reject');
   $('growth-export').onclick = async () => {
-    if (busy || !stageVisible || !approved(stage())) return;
+    if (busy || !stageVisible || !masterApproved()) return;
     busy = true;
     setControls();
     status('growth-export-status', 'Exporting approved stage…');
@@ -868,7 +941,7 @@ export function createGrowthController(api) {
   };
   $('growth-scale').onclick = () => {
     if (!stageVisible) return;
-    if(arComparing||visualComparing){renderLight=!renderLight;updateComparisonBackground();return;}
+    if(arComparing||visualComparing||photoComparing){renderLight=!renderLight;updateComparisonBackground();return;}
     sameScale=!sameScale;
     $('growth-scale').setAttribute('aria-pressed',String(sameScale));
     $('growth-scale').textContent=sameScale?'Fit each':'Same scale';
@@ -895,7 +968,7 @@ export function createGrowthController(api) {
     hide() {
       active = false;
       arEpoch++;visualEpoch++;
-      arComparing=false;visualComparing=false;
+      arComparing=false;visualComparing=false;photoComparing=false;
       clearViews();
       clearPhotoViews();
       clearFitPreview();

@@ -11,6 +11,7 @@ const url = 'https://example.org/reference';
 const image = Buffer.from([255,216,255,217]);
 const source = Buffer.from('synthetic mesh');
 const candidate = Buffer.from('synthetic candidate');
+const stagePreview = Buffer.from([137,80,78,71,13,10,26,10,1]);
 const keys = ['atPlanting','year1','year3','year5','year10','year20','mature'];
 
 test('copied age references retain conventions, bind stage approvals and block altered evidence', async t => {
@@ -31,7 +32,8 @@ test('copied age references retain conventions, bind stage approvals and block a
     const directory = path.join(dir,'growth-'+randomUUID());
     await fs.mkdir(directory);
     await fs.writeFile(path.join(directory,'year1.glb'),candidate);
-    return {directory,evidence:{},stages:[{key:'year1',evidence:{candidateSha256:hash(candidate),sourceSha256:hash(source)}}]};
+    await fs.writeFile(path.join(directory,'year1.png'),stagePreview);
+    return {directory,evidence:{},stages:[{key:'year1',evidence:{candidateSha256:hash(candidate),sourceSha256:hash(source),previewSha256:hash(stagePreview)}}]};
   };
   const growth = new GrowthWorkspace(path.join(root,'growth'),fakeWorker);
   const observations = [
@@ -58,10 +60,11 @@ test('copied age references retain conventions, bind stage approvals and block a
   await growth.save(loaded.dir,loaded.job);
   const preview = await growth.readPhoto(job.jobId,reference.sha256);
   assert.deepEqual(preview.bytes,image);
+  await growth.reviewAppearance(job.jobId,'year1',reference.sha256,'pass','Verified reference appearance.',workspace);
   const approved = await growth.review(job.jobId,'year1','approve',workspace);
   assert.equal(approved.stages[0].decisionBinding.photoManifestSha256,imported.manifestSha256);
   const exported = await growth.export(job.jobId,'year1',dest,workspace);
-  assert.deepEqual(exported.files,['year1.glb','receipt.json']);
+  assert.deepEqual(exported.files,['year1.glb','year1.png','receipt.json']);
   const exportedReceipt = JSON.parse(await fs.readFile(path.join(exported.directory,'receipt.json'),'utf8'));
   assert.equal(exportedReceipt.photoReferences.manifestSha256,imported.manifestSha256);
   const storedPhoto = path.join(growth.photoRoot,imported.id,'pine.jpg');
