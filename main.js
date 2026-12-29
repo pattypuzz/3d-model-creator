@@ -272,7 +272,16 @@ ipcMain.handle('growth:export', async (_event, {jobId,key}) => {
   return getGrowthWorkspace().export(jobId,key,selection.filePaths[0],getPlantWorkspace(),{masterOnly:true});
 });
 ipcMain.handle('growth:ar-list', (_event, {jobId,key}) => getGrowthWorkspace().listArDerivatives(jobId,key,getPlantWorkspace()));
-ipcMain.handle('growth:ar-create', (_event, {jobId,key}) => runExclusive(() => getGrowthWorkspace().generateArDerivative(jobId,key,getPlantWorkspace())));
+ipcMain.handle('growth:ar-options', async (_event, {jobId,key}) => {
+  const master=await getGrowthWorkspace().approvedMaster(jobId,key,getPlantWorkspace());
+  const {AR_RECIPE}=require('./lib/growthArDerivative');
+  const {LOD_RECIPE,MAPLE_MASTER_SHA256}=require('./lib/growthLodDerivative');
+  const options=[{recipe:AR_RECIPE,label:'Preserve geometry'}];
+  if(key==='mature'&&master.stage.evidence.candidateSha256===MAPLE_MASTER_SHA256)options.push({recipe:LOD_RECIPE,label:'Moderate LOD (experimental)'});
+  return options;
+});
+ipcMain.handle('growth:ar-create', (_event, {jobId,key,recipe}) => runExclusive(() => getGrowthWorkspace().generateArDerivative(jobId,key,getPlantWorkspace(),{recipe})));
+ipcMain.handle('growth:ar-lod-view', (_event, {jobId,key,derivativeId,angle}) => getGrowthWorkspace().readArLodView(jobId,key,derivativeId,angle,getPlantWorkspace()));
 ipcMain.handle('growth:ar-read', (_event, {jobId,key,derivativeId}) => getGrowthWorkspace().readArDerivative(jobId,key,derivativeId,getPlantWorkspace()));
 ipcMain.handle('growth:ar-review', (_event, {jobId,key,derivativeId,decision}) => getGrowthWorkspace().reviewArDerivative(jobId,key,derivativeId,decision,getPlantWorkspace()));
 ipcMain.handle('growth:ar-export', async (_event, {jobId,key,derivativeId}) => {

@@ -240,9 +240,11 @@
             <button id="growth-export" class="ghost" disabled data-help="Export the approved master with its review and provenance receipt.">Export master</button>
             <p id="growth-export-status" class="muted" role="status"></p>
             <section id="growth-ar-version" hidden aria-labelledby="growth-ar-heading">
-              <hr/><h3 id="growth-ar-heading">High-detail master approved</h3>
+              <hr/><h3 id="growth-ar-heading">High-detail master approved</h3><label id="growth-ar-recipe-label" for="growth-ar-recipe" hidden>AR detail</label>
+              <select id="growth-ar-recipe" aria-label="Choose AR detail" hidden></select>
               <p id="growth-ar-metrics" class="muted"></p>
-              <p id="growth-ar-help" class="muted">Create a separate copy for AR. Your master stays unchanged.</p>
+              <p id="growth-ar-help" class="muted">Create a separate copy for AR. Your master stays unchanged.</p><label id="growth-ar-view-label" for="growth-ar-view" hidden>Compare views</label>
+              <select id="growth-ar-view" aria-label="Choose LOD comparison view" hidden><option value="0">Front · 0°</option><option value="90">Side · 90°</option><option value="180">Back · 180°</option><option value="270">Opposite side · 270°</option><option value="native">Rendered USDZ</option></select>
               <div class="row" id="growth-ar-review-actions" hidden>
                 <button id="growth-ar-compare" class="ghost" aria-pressed="false" data-help="Compare the AR geometry in the right-hand view with the selected master.">Compare</button>
                 <button id="growth-ar-keep" class="ghost" data-help="Keep the approved high-detail master and reject this AR version.">Keep master</button>

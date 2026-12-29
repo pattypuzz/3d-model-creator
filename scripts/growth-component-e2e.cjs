@@ -19,7 +19,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
     const first=[['wild-hydrangea','wild-hydrangea:model:1'],['flowerkisser-after-midnight-english-lavender','flowerkisser-after-midnight-english-lavender:model:2']];
     const extra=[['silver-bush-lupine','silver-bush-lupine:model:1'],['douglas-iris','douglas-iris:model:1'],['pineapple-guava','pineapple-guava:model:0']];
     const maple=['japanese-laceleaf-maple','japanese-laceleaf-maple:model:1'];
-    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:['maple','maple-ar','maple-visual'].includes(cohort)?[maple]:first;
+    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:['maple','maple-ar','maple-visual','maple-lod'].includes(cohort)?[maple]:first;
     for(const [slug,id] of specimens){
       const imported=await page.evaluate(([slug,id])=>window.gen3d.catalogImport(slug,[id]),[slug,id]);
       assert.ok(imported[0].asset?.growth,JSON.stringify(imported));
@@ -159,6 +159,62 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.deepEqual(cutoutFiles.filter(name=>name.endsWith('.png')).sort(),['view-000.png','view-090.png','view-180.png','view-270.png']);
         assert.ok((await fs.readdir(path.join(root,'exports',billboard))).includes('crossed-billboard.usdz'));
         console.log('VISUAL DERIVATIVE PASS',record.derivativeId);
+      }
+      if(cohort==='maple-lod'){
+        const recipe='growth-lod-maple-moderate-v1',compatibility='growth-ar-compatibility-v1';
+        const mature=job.stages.at(-1).evidence;
+        const list=()=>page.evaluate(jobId=>window.gen3d.growthArList(jobId,'mature'),job.jobId);
+        await page.locator('#growth-timeline').getByRole('button',{name:/Mature/}).click();
+        await page.locator('#growth-scale:enabled').waitFor({timeout:60000});
+        await page.locator('#growth-approve').click();
+        const picker=page.locator('#growth-ar-recipe'),primary=page.locator('#growth-ar-primary');
+        await picker.waitFor({state:'visible',timeout:60000});
+        assert.equal(await picker.inputValue(),compatibility);
+        await picker.selectOption(recipe);
+        await page.getByRole('button',{name:'Create LOD',exact:true}).click();
+        await page.getByRole('heading',{name:'LOD ready for review'}).waitFor({timeout:180000});
+        const record=(await list()).find(item=>item.recipe===recipe);
+        assert.equal(record.masterSha256,mature.candidateSha256);
+        assert.notEqual(record.evidence.candidateSha256,mature.candidateSha256);
+        assert.ok(record.evidence.actual.triangles<mature.actual.triangles);
+        assert.ok(record.evidence.minimumSilhouetteIoU>=.90);
+        assert.equal(await primary.isDisabled(),true);
+        await page.locator('#growth-ar-compare').click();
+        const angles=['0','90','180','270','native'];
+        for(const [index,angle] of angles.entries()){
+          if(index>0)await page.locator('#growth-ar-view').selectOption(angle);
+          await page.locator('#growth-ar-status').getByText(new RegExp((index+1)+' of 5')).waitFor({timeout:60000});
+          for(const id of ['#growth-ar-master-image','#growth-ar-render-image'])assert.ok(await page.locator(id).evaluate(img=>img.decode().then(()=>img.naturalWidth>0)));
+          if(index===0){
+            await page.locator('#growth-scale').click();
+            assert.ok(await page.locator('#growth-stage-view').evaluate(node=>node.classList.contains('light')));
+            await page.screenshot({path:path.join(shots,slug+'-lod-light-comparison.png')});
+            await page.locator('#growth-scale').click();
+          }
+        }
+        await page.getByRole('button',{name:'Approve LOD',exact:true}).click();
+        await page.getByRole('button',{name:'Export LOD',exact:true}).click();
+        await page.locator('#growth-ar-status').getByText(/Exported to/).waitFor({timeout:60000});
+        const exportFolders=await fs.readdir(path.join(root,'exports'));
+        const exported=exportFolders.find(name=>name.includes(record.derivativeId));
+        assert.ok(exported);
+        const receipt=JSON.parse(await fs.readFile(path.join(root,'exports',exported,'receipt.json'),'utf8'));
+        assert.equal(receipt.derivative.decision,'approve');
+        for(const directory of ['master-views','candidate-views'])assert.equal((await fs.readdir(path.join(root,'exports',exported,directory))).length,4);
+        assert.ok((await fs.readdir(path.join(root,'exports',exported))).includes('mature.glb'));
+        assert.ok((await fs.readdir(path.join(root,'exports',exported))).includes('master-native-preview.png'));
+        assert.ok(receipt.derivative.decisionBinding.masterNativePreviewSha256);
+        await picker.selectOption(compatibility);
+        await page.getByRole('button',{name:'Create AR version',exact:true}).click();
+        await page.getByRole('heading',{name:'AR version ready for review'}).waitFor({timeout:180000});
+        await page.locator('#growth-ar-compare').click();
+        await page.locator('#growth-ar-render-image').waitFor({state:'visible',timeout:60000});
+        await page.getByRole('button',{name:'Approve AR version',exact:true}).click();
+        await page.getByRole('heading',{name:'AR version approved'}).waitFor({timeout:60000});
+        assert.equal((await list()).filter(item=>item.decision==='approve').length,2);
+        await picker.selectOption(recipe);
+        await page.getByRole('button',{name:'Export LOD',exact:true}).waitFor({timeout:60000});
+        console.log('LOD DERIVATIVE PASS',record.derivativeId);
       }
       console.log('PROFILE PASS',slug,early.actual.triangles,early.componentMorphology.retainedInferredFlowerGroups);
     }

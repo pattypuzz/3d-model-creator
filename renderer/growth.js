@@ -13,6 +13,9 @@ const display = value => typeof value === 'number' ? value.toLocaleString(undefi
 const approved = stage => ['approve', 'approved', 'accept', 'accepted'].includes(stage?.decision);
 const rejected = stage => ['reject', 'rejected'].includes(stage?.decision);
 const decisionLabel = stage => approved(stage) ? 'Approved' : rejected(stage) ? 'Rejected' : 'Needs review';
+const AR_RECIPE='growth-ar-compatibility-v1';
+const LOD_RECIPE='growth-lod-maple-moderate-v1';
+const lodViews=['0','90','180','270','native'];
 
 export function createGrowthController(api) {
   let active = false;
@@ -46,6 +49,11 @@ export function createGrowthController(api) {
   let arLoading=false;
   let arMutating=false;
   let arInspectedId=null;
+  let arRecipe=AR_RECIPE;
+  let arOptions=[];
+  let arRecords=[];
+  let lodSeen=new Set();
+  let renderLight=false;
   let arPreviewUrls=[];
   let visualVersion=null;
   let visualKind='cutouts';
@@ -94,7 +102,8 @@ export function createGrowthController(api) {
     $('growth-photos-clear').disabled = busy;
     $('growth-generate').disabled = busy || !eligible(asset());
     $('growth-reset-view').disabled = !stageVisible||arComparing||visualComparing;
-    $('growth-scale').disabled = !stageVisible||arComparing||visualComparing;
+    $('growth-scale').disabled = !stageVisible;
+    updateComparisonBackground();
     $('growth-approve').disabled = busy || !stageVisible || approved(stage());
     $('growth-reject').disabled = busy || !stageVisible || rejected(stage());
     $('growth-export').disabled = busy || !stageVisible || !approved(stage());
@@ -116,20 +125,37 @@ export function createGrowthController(api) {
     for (const button of $('growth-timeline').querySelectorAll('button')) button.disabled = busy || !button.dataset.available;
   }
 
+  function updateComparisonBackground() {
+    const rendered=arComparing||visualComparing;
+    for(const id of ['growth-stage-view','growth-mature-view'])$(id).classList.toggle('light',rendered&&renderLight);
+    $('growth-scale').textContent=rendered?(renderLight?'Dark background':'Light background'):(sameScale?'Fit each':'Same scale');
+    $('growth-scale').setAttribute('aria-pressed',String(rendered?renderLight:sameScale));
+    $('growth-scale').dataset.help=rendered?'Toggle background brightness to inspect transparent plant edges.':'Toggle between fitted details and true relative growth size.';
+  }
+
   function renderArControls() {
     const section=$('growth-ar-version');
     section.hidden=!approved(stage())||typeof api.growthArList!=='function';
     const ready=arVersion&&arVersion.decision!=='reject';
     const accepted=ready&&arVersion.decision==='approve';
+    const lod=arRecipe===LOD_RECIPE;
+    $('growth-ar-recipe-label').hidden=arOptions.length<2;
+    $('growth-ar-recipe').hidden=arOptions.length<2;
+    $('growth-ar-recipe').disabled=busy||arLoading;
+    $('growth-ar-view-label').hidden=!(arComparing&&ready&&lod);
+    $('growth-ar-view').hidden=!(arComparing&&ready&&lod);
+    $('growth-ar-view').disabled=busy||arLoading;
     const master=stage()?.evidence;
     const evidence=ready?arVersion.evidence:master;
     const bytes=ready?evidence?.usdzBytes:evidence?.candidateBytes;
     const triangles=evidence?.actual?.triangles;
-    status('growth-ar-heading',accepted?'AR version approved':ready?'AR version ready for review':'High-detail master approved');
-    status('growth-ar-metrics',[ready?'AR USDZ':'Master GLB',Number.isFinite(triangles)?display(triangles)+' triangles':null,Number.isFinite(bytes)?display(bytes/1e6)+' MB':null].filter(Boolean).join(' · '));
-    status('growth-ar-help',accepted?'Device performance has not been tested.':ready?'Compare the foliage, shape and base with the master before approving.':'Create a separate copy for AR. Your master stays unchanged.');
+    status('growth-ar-heading',accepted?(lod?'LOD approved':'AR version approved'):ready?(lod?'LOD ready for review':'AR version ready for review'):'High-detail master approved');
+    const reduction=ready&&lod&&evidence?.source?.triangles>0?(100*(1-evidence.actual.triangles/evidence.source.triangles)).toFixed(1)+'% fewer triangles':null;
+    const overlap=ready&&lod&&Number.isFinite(evidence?.minimumSilhouetteIoU)?(100*evidence.minimumSilhouetteIoU).toFixed(2)+'% minimum silhouette overlap':null;
+    status('growth-ar-metrics',[ready?'AR GLB + USDZ':'Master GLB',Number.isFinite(triangles)?display(triangles)+' triangles':null,Number.isFinite(bytes)?display(bytes/1e6)+' MB'+(ready?' USDZ':''):null,reduction,overlap].filter(Boolean).join(' · '));
+    status('growth-ar-help',accepted?'Device performance has not been tested.':ready?(lod?'Review all four matching angles and the rendered native USDZ before approving.':'Compare the foliage, shape and base with the master before approving.'):(lod?'Create a measured lower-detail version for this exact tested mature master.':'Create a separate copy for AR. Your master stays unchanged.'));
     const primary=$('growth-ar-primary');
-    primary.textContent=accepted?'Export AR version':ready?'Approve AR version':'Create AR version';
+    primary.textContent=accepted?(lod?'Export LOD':'Export AR version'):ready?(lod?'Approve LOD':'Approve AR version'):(lod?'Create LOD':'Create AR version');
     primary.dataset.help=accepted?'Export the separately approved AR version and review receipt.':ready?'Approve this exact AR version independently of the master.':'Create an AR-compatible version from the approved master.';
     primary.disabled=busy||arLoading||!stageVisible||section.hidden||(ready&&!accepted&&arInspectedId!==arVersion.derivativeId);
     $('growth-ar-review-actions').hidden=!ready;
@@ -144,7 +170,8 @@ export function createGrowthController(api) {
     if(arMutating)return;
     const current=++arEpoch;
     arVersion=null;
-    arInspectedId=null;
+    arRecords=[];arOptions=[];
+    arInspectedId=null;lodSeen.clear();
     arComparing=false;
     arLoading=false;
     status('growth-ar-status','');
@@ -152,9 +179,13 @@ export function createGrowthController(api) {
     arLoading=true;
     renderArControls();
     try{
-      const records=await api.growthArList(job.jobId,stageKey);
+      const [records,options]=await Promise.all([api.growthArList(job.jobId,stageKey),typeof api.growthArOptions==='function'?api.growthArOptions(job.jobId,stageKey):[{recipe:AR_RECIPE,label:'Preserve geometry'}]]);
       if(current!==arEpoch||!active)return;
-      arVersion=records.find(item=>item.decision!=='reject')||null;
+      arRecords=records;arOptions=options;
+      if(!options.some(option=>option.recipe===arRecipe))arRecipe=AR_RECIPE;
+      $('growth-ar-recipe').replaceChildren(...options.map(option=>new Option(option.label,option.recipe)));
+      $('growth-ar-recipe').value=arRecipe;
+      arVersion=records.find(item=>item.recipe===arRecipe&&item.decision!=='reject')||null;
     }catch(error){if(current===arEpoch)status('growth-ar-status',error.message);}
     finally{if(current===arEpoch){arLoading=false;renderArControls();}}
   }
@@ -173,22 +204,31 @@ export function createGrowthController(api) {
         if(job?.jobId===jobId&&stageKey===key)status('growth-ar-status',result?.canceled?'Export canceled.':'Exported to '+result.directory);
         return;
       }
-      const result=action==='create'?await api.growthArCreate(jobId,key):await api.growthArReview(jobId,key,derivativeId,action);
+      const result=action==='create'?await api.growthArCreate(jobId,key,arRecipe):await api.growthArReview(jobId,key,derivativeId,action);
       if(job?.jobId!==jobId||stageKey!==key)return;
       arVersion=result;
-      if(action==='create')arInspectedId=null;
+      arRecords=[result,...arRecords.filter(item=>item.derivativeId!==result.derivativeId)];
+      if(action==='create'){arInspectedId=null;lodSeen.clear();}
       if(action==='reject'){arComparing=false;if(active)await showModels();}
       status('growth-ar-status',action==='create'?'AR version created. Review its geometry and rendered USDZ.':action==='approve'?'AR version approved.':'Master retained; AR version rejected.');
     }catch(error){if(job?.jobId===jobId&&stageKey===key)status('growth-ar-status',error.message);}
     finally{arMutating=false;busy=false;if(active){if(job?.jobId!==jobId||stageKey!==key)refreshAr();setControls();}}
   }
 
+  $('growth-ar-recipe').onchange=()=>{
+    arRecipe=$('growth-ar-recipe').value;
+    arVersion=arRecords.find(item=>item.recipe===arRecipe&&item.decision!=='reject')||null;
+    arInspectedId=null;lodSeen.clear();arComparing=false;
+    showModels();
+  };
+  $('growth-ar-view').onchange=showModels;
   $('growth-ar-primary').onclick=()=>runArAction(arVersion?.decision==='approve'?'export':arVersion&&arVersion.decision!=='reject'?'approve':'create');
   $('growth-ar-keep').onclick=()=>runArAction('reject');
   $('growth-ar-compare').onclick=()=>{
     if(busy||!arVersion||arVersion.decision==='reject')return;
     visualComparing=false;
     arComparing=!arComparing;
+    if(arComparing&&arRecipe===LOD_RECIPE)$('growth-ar-view').value='0';
     showModels();
   };
 
@@ -522,6 +562,19 @@ export function createGrowthController(api) {
         status('growth-visual-status',visualSeen.size+' of '+visualPairs().length+' view pairs loaded. '+(visualReady()?'Available for approval.':'Choose remaining views.'));
         return;
       }
+      if(comparison&&comparison.recipe===LOD_RECIPE&&$('growth-ar-view').value!=='native'){
+        const angle=$('growth-ar-view').value;
+        const view=await api.growthArLodView(currentJob.jobId,currentStage.key,comparison.derivativeId,Number(angle));
+        if(current!==epoch||!active)return;
+        status('growth-stage-label','High-detail master · '+angle+'°');
+        status('growth-reference-label','Moderate LOD · '+angle+'°');
+        status('growth-camera-note','Matched orthographic views at the same stage size.');
+        if(!await showRenderedPair([['growth-stage-view','growth-ar-master-image','Master silhouette',view.master],['growth-mature-view','growth-ar-render-image','LOD silhouette',view.candidate]],current))return;
+        lodSeen.add(angle);if(lodViews.every(value=>lodSeen.has(value)))arInspectedId=comparison.derivativeId;
+        stageVisible=true;renderEvidence(currentStage.evidence);
+        status('growth-ar-status',lodSeen.size+' of '+lodViews.length+' view pairs loaded.');
+        return;
+      }
       const [stageValue, matureValue] = await Promise.all([
         api.growthRead(currentJob.jobId, currentStage.key,Boolean(comparison)),
         comparison?api.growthArRead(currentJob.jobId,currentStage.key,comparison.derivativeId):api.growthRead(currentJob.jobId, 'mature')
@@ -531,7 +584,8 @@ export function createGrowthController(api) {
         if(!stageValue.preview||!matureValue.preview)throw new Error('Both rendered previews are required. Regenerate the master if its preview is missing.');
         const pairs=[['growth-stage-view','growth-ar-master-image','Rendered GLB master',stageValue.preview],['growth-mature-view','growth-ar-render-image','Rendered USDZ derivative',matureValue.preview]];
         if(!await showRenderedPair(pairs,current))return;
-        arInspectedId=comparison.derivativeId;
+        if(comparison.recipe===LOD_RECIPE){lodSeen.add('native');if(lodViews.every(value=>lodSeen.has(value)))arInspectedId=comparison.derivativeId;status('growth-ar-status',lodSeen.size+' of '+lodViews.length+' view pairs loaded.');}
+        else arInspectedId=comparison.derivativeId;
         stageVisible=true;
         renderEvidence(stageValue.evidence||currentStage.evidence);
         status('growth-review-status','Master and AR render loaded from verified artifacts.');
@@ -807,6 +861,7 @@ export function createGrowthController(api) {
   };
   $('growth-scale').onclick = () => {
     if (!stageVisible) return;
+    if(arComparing||visualComparing){renderLight=!renderLight;updateComparisonBackground();return;}
     sameScale=!sameScale;
     $('growth-scale').setAttribute('aria-pressed',String(sameScale));
     $('growth-scale').textContent=sameScale?'Fit each':'Same scale';
