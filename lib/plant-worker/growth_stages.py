@@ -311,6 +311,8 @@ def main():
         sys.path.insert(0,str(Path(__file__).parent))
         if selected_profile == 'japanese-laceleaf-maple':
             from growth_maple_profile import generate_stage, profile_for_source
+        elif selected_profile == 'siberian-iris':
+            from growth_siberian_iris_profile import generate_stage, profile_for_source
         elif selected_profile in ('douglas-iris','pineapple-guava'):
             from growth_connected_profiles import generate_stage, profile_for_source
         else:

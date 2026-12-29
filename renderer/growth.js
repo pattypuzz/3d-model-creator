@@ -92,7 +92,9 @@ export function createGrowthController(api) {
     $('growth-component').disabled = busy || Boolean($('growth-young-source').value);
     $('growth-component-description').textContent = asset()?.growthComponentProfile === 'japanese-laceleaf-maple'
       ? 'Reshapes the crown, preserves source branches, and adjusts foliage density. Plant age remains an estimate.'
-      : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
+      : asset()?.growthComponentProfile === 'siberian-iris'
+        ? 'Clusters early leaf fans at their base, then restores the full source form. Age and flowering remain estimates.'
+        : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
     const seedAvailable = asset()?.growthComponentProfile === 'douglas-iris' && $('growth-component').checked;
     $('growth-seed-label').hidden = !seedAvailable;
     $('growth-seed').disabled = busy || !seedAvailable;
@@ -473,6 +475,9 @@ export function createGrowthController(api) {
     append('Scale review', evidence.scaleReview);
     append('Source stem parts retained', evidence.componentMorphology?.retainedStemSegments);
     append('Inferred flowering groups', evidence.componentMorphology?.retainedInferredFlowerGroups);
+    append('Source leaf fans retained', evidence.componentMorphology?.retainedFanCount);
+    append('Source basal cluster radius (m)', evidence.componentMorphology?.sourceBaseRadiusM, true);
+    append('Adjusted basal radius before scaling (m)', evidence.componentMorphology?.candidateBaseRadiusPreResizeM, true);
     append('Source foliage cards retained', evidence.componentMorphology?.retainedCardComponents);
     append('Inferred source foliage attachments', evidence.componentMorphology?.cardAttachmentCount, true);
     append('Uncertain source foliage attachments', evidence.componentMorphology?.ambiguousAttachmentCount, true);
@@ -559,6 +564,7 @@ export function createGrowthController(api) {
         if(!await showRenderedPair([['growth-stage-view','growth-visual-left',pair[0],left.bytes],['growth-mature-view','growth-visual-right',pair[2],right.bytes]],current))return;
         visualSeen.add(index);stageVisible=true;
         renderEvidence(currentStage.evidence);
+        status('growth-review-status','Visual comparison loaded from verified artifacts.');
         status('growth-visual-status',visualSeen.size+' of '+visualPairs().length+' view pairs loaded. '+(visualReady()?'Available for approval.':'Choose remaining views.'));
         return;
       }
@@ -572,6 +578,7 @@ export function createGrowthController(api) {
         if(!await showRenderedPair([['growth-stage-view','growth-ar-master-image','Master silhouette',view.master],['growth-mature-view','growth-ar-render-image','LOD silhouette',view.candidate]],current))return;
         lodSeen.add(angle);if(lodViews.every(value=>lodSeen.has(value)))arInspectedId=comparison.derivativeId;
         stageVisible=true;renderEvidence(currentStage.evidence);
+        status('growth-review-status','Master and LOD render loaded from verified artifacts.');
         status('growth-ar-status',lodSeen.size+' of '+lodViews.length+' view pairs loaded.');
         return;
       }
