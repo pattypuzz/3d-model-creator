@@ -186,8 +186,11 @@ def choose_stems(stems, rooted, root_ids, parents, kind, anchor, height, fractio
             if root_of(stem['index'], parents) in selected_roots}
 
 
-def select_parts(parts, kind, key, anchor, height):
+def select_parts(parts, kind, key, anchor, height, seed_grown=False):
     fraction, bloom_fraction = PROFILES[kind][STAGES.index(key)]
+    if seed_grown and kind == 'douglas-iris' and key == 'year1':
+        fraction, bloom_fraction = .34, 0
+    preflowering = kind == 'douglas-iris' and (key == 'atPlanting' or (seed_grown and key == 'year1'))
     stems = [part for part in parts if part['label'] == 'stem']
     if not stems:
         raise RuntimeError('No inferred structural groups found in tested source mesh.')
@@ -227,7 +230,7 @@ def select_parts(parts, kind, key, anchor, height):
         if fraction < 1 and part['label'] != 'stem' and part['distance'] > max_distance:
             retain = False
             far_count += 1
-        if kind == 'douglas-iris' and key == 'atPlanting':
+        if preflowering:
             # Suppress unrooted upper flower-support pieces in the flowerless fan scenario.
             if part['label'] in ('stem', 'foliage') and part['attachment'] not in root_ids:
                 retain = False
@@ -236,7 +239,7 @@ def select_parts(parts, kind, key, anchor, height):
     component_counts = lambda subset: dict(collections.Counter(part['label'] for part in subset))
     retained_flowers = {part['attachment'] for part in keep if part['label'] == 'flower'}
     detail = {
-        'kind': kind, 'variant': 'pre-flowering' if key == 'atPlanting' else 'stage-profile',
+        'kind': kind, 'variant': 'pre-flowering' if key == 'atPlanting' or preflowering else 'stage-profile',
         'stemFraction': fraction, 'bloomGroupFraction': bloom_fraction,
         'sourceStemSegments': len(stems), 'sourceRootGroups': len(root_ids),
         'inferredRootedStemSegments': len(rooted),
@@ -255,12 +258,20 @@ def select_parts(parts, kind, key, anchor, height):
         'retainedComponents': component_counts(keep),
         'removedComponents': component_counts(discard),
     }
+    if seed_grown:
+        detail.update({
+            'growthScenario': 'seed-grown-iris',
+            'scenarioSource': 'https://plants.sc.egov.usda.gov/DocumentLibrary/plantguide/pdf/pg_irdo.pdf#page=2',
+            'scenarioBasis': 'USDA Plant Guide describes seed-grown propagation with flowering by the second year under its conditions. Early-stage vegetative fan choice is illustrative; dimensions and component proportions remain catalog-based estimates.',
+        })
     return keep, discard, detail
 
 
-def generate_stage(source, growth, key, out, profile, include_usdz, include_preview):
+def generate_stage(source, growth, key, out, profile, include_usdz, include_preview, seed_grown=False):
     """Generate a source-profile stage and return the standard growth receipt."""
     kind = profile_for_source(source, profile)
+    if seed_grown and kind != 'douglas-iris':
+        raise RuntimeError('Seed-grown option requires the exact Douglas iris source.')
     if kind is None:
         raise RuntimeError('No exact-source connected morphology profile selected.')
     out = Path(out)
@@ -278,7 +289,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     bm.from_mesh(obj.data)
     try:
         parts = discover_parts(obj, bm, kind)
-        keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'])
+        keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'], seed_grown=seed_grown)
         if not keep:
             raise RuntimeError('Connected morphology selected no source geometry.')
         if discard:

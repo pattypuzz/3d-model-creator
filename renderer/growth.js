@@ -27,6 +27,10 @@ export function createGrowthController(api) {
   let panes = [];
   let sync = false;
   let sameScale = false;
+  let pendingPhotos = null;
+  let photoEpoch = 0;
+  let photoUrls = [];
+  let selectedPhoto = '';
 
   const stage = () => job?.stages?.find(item => item.key === stageKey);
   const asset = () => assets.find(item => item.assetId === selectedAsset);
@@ -53,6 +57,13 @@ export function createGrowthController(api) {
     $('growth-young-source').disabled = busy || $('growth-young-source').options.length<2 || $('growth-component').checked;
     $('growth-component-label').hidden = !asset()?.growthComponentProfile;
     $('growth-component').disabled = busy || Boolean($('growth-young-source').value);
+    const seedAvailable = asset()?.growthComponentProfile === 'douglas-iris' && $('growth-component').checked;
+    $('growth-seed-label').hidden = !seedAvailable;
+    $('growth-seed').disabled = busy || !seedAvailable;
+    if (!seedAvailable) $('growth-seed').checked = false;
+    $('growth-photos-import').disabled = busy || !eligible(asset());
+    $('growth-photos-clear').hidden = !pendingPhotos;
+    $('growth-photos-clear').disabled = busy;
     $('growth-generate').disabled = busy || !eligible(asset());
     $('growth-reset-view').disabled = !stageVisible;
     $('growth-scale').disabled = !stageVisible;
@@ -60,6 +71,76 @@ export function createGrowthController(api) {
     $('growth-reject').disabled = busy || !stageVisible || rejected(stage());
     $('growth-export').disabled = busy || !stageVisible || !approved(stage());
     for (const button of $('growth-timeline').querySelectorAll('button')) button.disabled = busy || !button.dataset.available;
+  }
+
+  function clearPhotoViews() {
+    photoEpoch++;
+    for (const url of photoUrls) URL.revokeObjectURL(url);
+    photoUrls = [];
+    $('growth-photos-list').replaceChildren();
+  }
+
+  function renderPhotos() {
+    clearPhotoViews();
+    const current = photoEpoch;
+    const references = job?.photoReferences;
+    const picker = $('growth-photo-choice');
+    const pending = pendingPhotos?.references?.length;
+    const note = pending ? `${plural(pending, 'photo')} attached for the next growth set. ` : '';
+    if (!references?.references?.length) {
+      picker.hidden=true;
+      status('growth-photos-status', note || 'Attach documented reference photos before generating stages.');
+      return;
+    }
+    const assigned = references.assignments?.[stageKey] || [];
+    status('growth-photos-status', note + (assigned.length ? `${plural(assigned.length, 'observation')} relevant to ${stageCaption()}. Other photos are shown for context.` : 'No timed reference for this stage. Showing appearance context.'));
+    const ordered = [...references.references].sort((a,b) => Number(assigned.some(item=>item.sha256===b.sha256))-Number(assigned.some(item=>item.sha256===a.sha256)));
+    const selected = ordered.find(record=>record.sha256===selectedPhoto) || ordered[0];
+    picker.replaceChildren(...ordered.map(record=>new Option(record.observations[0]?.label + ' · ' + record.attribution, record.sha256)));
+    picker.value=selected.sha256;
+    picker.hidden=ordered.length<2;
+    for (const record of [selected]) {
+      const card = document.createElement('article');
+      card.className = 'growth-photo';
+      const image = document.createElement('img');
+      image.alt = `Reference photograph of ${record.taxon.scientificName}`;
+      const detail = document.createElement('div');
+      const title = document.createElement('h4');
+      title.textContent = record.taxon.scientificName + (record.taxon.cultivar ? ' · ' + record.taxon.cultivar : '');
+      const match = document.createElement('p');
+      const observations = assigned.filter(item=>item.sha256===record.sha256);
+      match.textContent = record.taxonScope==='species-context-only' || !record.exactTaxonMatch ? 'Species context · cultivar identity unverified' : observations.some(item=>item.match==='exact-landscape-age') ? 'Documented elapsed landscape age' : 'Appearance context · stage age unverified';
+      const attribution = document.createElement('p');
+      attribution.className = 'muted';
+      attribution.textContent = `${record.attribution} · ${record.license}` + (record.usage==='private-visual-review-only' ? ' · private review only' : '');
+      const evidence = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Photo evidence and source';
+      evidence.append(summary);
+      for (const observation of record.observations) {
+        const line = document.createElement('p');
+        line.textContent = `${observation.label} · ${observation.convention} · ${observation.context}`;
+        evidence.append(line);
+        const source = document.createElement('p');
+        source.textContent = observation.ageSourceUrl;
+        evidence.append(source);
+      }
+      const source = document.createElement('p');
+      source.textContent = record.sourceUrl;
+      evidence.append(source);
+      detail.append(title,match,attribution,evidence);
+      card.append(image,detail);
+      $('growth-photos-list').append(card);
+      api.growthReadPhoto(job.jobId,record.sha256).then(value=>{
+        if (current!==photoEpoch || !active) return;
+        const bytes = value.bytes?.data || value.bytes;
+        const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:value.mimeType}));
+        photoUrls.push(url);
+        image.src = url;
+      }).catch(error=>{
+        if (current===photoEpoch && active) image.alt = `Reference unavailable: ${error.message}`;
+      });
+    }
   }
 
   function emptyPreview(message) {
@@ -86,6 +167,7 @@ export function createGrowthController(api) {
       button.addEventListener('click', () => {
         if (busy || !entry) return;
         stageKey = key;
+        selectedPhoto = '';
         renderJob();
       });
       return button;
@@ -107,6 +189,8 @@ export function createGrowthController(api) {
       (technical?detailList:list).append(dt, dd);
     }
     append('Stage', stage() ? stageCaption() : null);
+    append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · pre-flowering early stages' : null);
+    append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
     append('Stage source', evidence.ageSource?.sourceName);
     append('Assigned age source', evidence.ageSource ? evidence.ageSource.role + ' · age unverified' : null);
     append('Scale review', evidence.scaleReview);
@@ -226,6 +310,7 @@ export function createGrowthController(api) {
     status('growth-export-status', '');
     renderTimeline();
     renderEvidence(stage()?.evidence);
+    renderPhotos();
     return showModels();
   }
 
@@ -238,7 +323,7 @@ export function createGrowthController(api) {
     if(candidates.some(item=>item.assetId===oldAnchor))$('growth-young-source').value=oldAnchor;
     const matching = jobs.filter(item => item.assetId === selectedAsset);
     $('growth-job').replaceChildren(new Option('Saved growth set', ''), ...matching.map((item, index) =>
-      new Option((item.createdAt ? new Date(item.createdAt).toLocaleString() : 'Growth set ' + (index + 1))+(item.sourceAnchors?.length?' · two sources':''), item.jobId)));
+      new Option((item.createdAt ? new Date(item.createdAt).toLocaleString() : 'Growth set ' + (index + 1))+(item.sourceAnchors?.length?' · two sources':'')+(item.stages?.some(s=>s.evidence?.componentMorphology?.growthScenario==='seed-grown-iris')?' · Seed-grown iris':'')+(item.photoReferences?' · Photos':''), item.jobId)));
     job = matching.find(item => item.jobId === job?.jobId) || matching[0] || null;
     $('growth-job').value = job?.jobId || '';
     stageKey = job?.stages?.some(item => item.key === stageKey) ? stageKey : job?.stages?.[0]?.key || 'atPlanting';
@@ -276,13 +361,32 @@ export function createGrowthController(api) {
   $('growth-component').onchange = setControls;
   $('growth-asset').onchange = () => {
     $('growth-component').checked=false;
+    $('growth-seed').checked=false;
+    pendingPhotos=null;
+    selectedPhoto='';
     selectedAsset = $('growth-asset').value;
     job = null;
     stageKey = 'atPlanting';
     selectJob();
   };
+  $('growth-photos-import').onclick = async () => {
+    if (busy || !eligible(asset())) return;
+    busy=true;
+    setControls();
+    try {
+      const result=await api.growthImportPhotos(selectedAsset);
+      if (!result?.canceled) {
+        pendingPhotos=result;
+        renderPhotos();
+      }
+    } catch(error) {status('growth-photos-status',error.message);}
+    finally {busy=false;setControls();}
+  };
+  $('growth-photos-clear').onclick = () => {pendingPhotos=null;renderPhotos();setControls();};
+  $('growth-photo-choice').onchange = () => {selectedPhoto=$('growth-photo-choice').value;renderPhotos();};
   $('growth-job').onchange = () => {
     job = jobs.find(item => item.jobId === $('growth-job').value) || null;
+    selectedPhoto='';
     stageKey = 'atPlanting';
     renderJob();
   };
@@ -292,7 +396,9 @@ export function createGrowthController(api) {
     setControls();
     status('growth-status', 'Generating catalog-based stages locally…');
     try {
-      const generated = await api.growthGenerate(selectedAsset,$('growth-young-source').value || null,$('growth-component').checked);
+      const photoManifest=pendingPhotos ? {id:pendingPhotos.id,manifestSha256:pendingPhotos.manifestSha256} : null;
+      const generated = await api.growthGenerate(selectedAsset,$('growth-young-source').value || null,$('growth-component').checked,photoManifest,$('growth-seed').checked);
+      pendingPhotos=null;
       jobs = [generated, ...jobs.filter(item => item.jobId !== generated.jobId)];
       job = generated;
       stageKey = 'atPlanting';
@@ -372,6 +478,7 @@ export function createGrowthController(api) {
     hide() {
       active = false;
       clearViews();
+      clearPhotoViews();
     }
   };
 }

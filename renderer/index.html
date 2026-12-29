@@ -176,6 +176,7 @@
           <button class="primary" id="growth-generate" disabled>Generate stages</button>
         </div>
         <label id="growth-component-label" class="growth-component-label" hidden><input type="checkbox" id="growth-component" /> Experimental component growth <small>Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.</small></label>
+        <label id="growth-seed-label" class="growth-component-label" hidden><input type="checkbox" id="growth-seed" /> Seed-grown iris scenario <small>Show vegetative planting and Year 1, with later illustrative flowering. Catalog dimensions remain estimates.</small></label>
         <p id="growth-status" class="muted" role="status">Import a catalog GLB to begin.</p>
         <div class="growth-layout">
           <div class="plant-card">
@@ -186,6 +187,12 @@
             </div>
             <p id="growth-camera-note" class="muted growth-camera-note">Both stages are fitted for detail. Drag to rotate, scroll to zoom.</p>
             <div class="growth-timeline" id="growth-timeline" role="group" aria-label="Choose growth stage"></div>
+            <section class="growth-photos" aria-labelledby="growth-photos-heading">
+              <div class="growth-photo-header"><h3 id="growth-photos-heading">Reference photos</h3><div class="growth-view-controls"><button id="growth-photos-clear" class="ghost" hidden data-help="Clear the pending attachment for your next generation. Saved reviews retain their original photos.">Clear attachment</button><button id="growth-photos-import" class="ghost" data-help="Choose a local age-photo manifest with source, species, age convention, license and image hashes. Photos stay local and are bound to a generated review.">Attach photos…</button></div></div>
+              <p class="muted" id="growth-photos-status" role="status">Attach documented reference photos before generating stages.</p>
+              <select id="growth-photo-choice" aria-label="Select reference photo" hidden></select>
+              <div id="growth-photos-list" class="growth-photos-list"></div>
+            </section>
           </div>
           <aside class="plant-card plant-inspector growth-inspector">
             <h3>Stage evidence</h3>

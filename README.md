@@ -240,13 +240,19 @@ For plants with two independently supplied owned catalog meshes, import both. Ch
 
 For calibrated models, the Experimental component growth option is enabled only when the accepted GLB hash exactly matches a tested source. It retains and thins inferred stem, foliage and bloom groups for smooth hydrangea, English lavender, silver bush lupine, Douglas iris and pineapple guava. These are illustrative visual profiles. A pre-flowering planting scenario does not assert that every young specimen is flowerless. Profile exports require verified source and output hashes and a fresh approval bound to the candidate. The source mesh is retained. Pineapple sage remains a scratch experiment because the original has additional authored vertex colors the production worker does not yet validate.
 
-#### Developer tool for age-photo reference review
+For the exact tested Douglas iris model, the optional seed-grown scenario uses vegetative fans at planting and Year 1, followed by the existing flowering-season profiles. Its USDA Plant Guide reference describes flowering by the second year under specific propagation conditions. The catalog dimensions and selected component fractions are illustrative assumptions; the default nursery-stock interpretation remains available.
 
-Validate a local reference manifest and original image files before using them for botanical review:
+#### Local age-photo reference review
+
+Choose **Import age-photo references** in Growth Studio and select a schema-1 JSON manifest beside its original image files. Use a separate manifest for each catalog taxon. Images are copied into the private local workspace and verified by SHA-256; the original files are untouched. Choose a reference set before generation to compare relevant observations alongside the model estimates. The reference set and its stage assignments are saved in the job, and approval and export verify the copied bytes and exact source version. The export receipt contains attribution, rights and observation metadata, with no reference images embedded.
+
+A species-level observation may supply visual context for a cultivar of that same species, without establishing cultivar identity or exact age. Only an exact taxon observation with elapsed years since landscape planting matching a milestone is treated as exact landscape-age evidence. Juvenile, established and mature-like appearances provide contextual comparisons; flowering-only and unknown-age flowering observations remain unassigned context. Photographs support human review and do not drive geometry or assert photographic exact-age ground truth.
+
+The same manifest can be validated independently:
 
 ```sh
 node scripts/validate-age-photos.cjs MANIFEST_JSON REFERENCE_DIRECTORY
-node --test scripts/validate-age-photos.test.cjs
+node --test scripts/validate-age-photos.test.cjs scripts/growth-photos.test.cjs
 ```
 
-Schema 1 uses `references[]` with a local image filename, exact `taxon` (`grain`, `scientificName`, and `cultivar` when applicable), `sourceUrl`, `attribution`, `license`, `licenseEvidenceUrl`, `sha256`, and `observations[]`. Each observation records its age `convention`, `label`, `ageYears` (null for appearance-only), `appearance`, `ageSourceUrl`, and `context`. Biological age, age after landscape planting, and nursery stock age are distinct conventions. The validator checks local image hashes and metadata, rejects duplicate bytes and paths escaping the reference directory, and retains unconfirmed licenses for private visual review. Passing validation requires human review of photographic age, taxon and permissions. Species references cannot establish exact cultivar identity. Reference photos are independent of the catalog and stage approval until an operator-facing attachment flow is implemented.
+Schema 1 uses `references[]` with a local image filename, exact `taxon` (`grain`, `scientificName`, and `cultivar` when applicable), `sourceUrl`, `attribution`, `license`, `licenseEvidenceUrl`, `sha256`, and `observations[]`. Each observation records its age `convention`, `label`, `ageYears` (null for appearance-only), `appearance`, `ageSourceUrl`, and `context`. Biological age, age after landscape planting, and nursery stock age are distinct conventions. The validator checks local image hashes and metadata, rejects duplicate bytes and paths escaping the reference directory, and retains unconfirmed licenses for private visual review. Passing validation requires human review of photographic age, taxon and permissions. Species references cannot establish exact cultivar identity. Reference images are held locally for visual review under the stated source terms; the tool does not authorize further image use.

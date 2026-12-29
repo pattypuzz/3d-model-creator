@@ -229,14 +229,20 @@ ipcMain.handle('plant:export', async (_event, { assetId }) => {
   return runExclusive(() => exportAccepted(workspace, assetId, selection.filePaths[0], { includeUsdz: Boolean((referenceUsdzPath || manifest.provenance?.arSourceUri || manifest.provenance?.arReferenceError) && accepted?.fileName.endsWith('.glb')), referenceUsdzPath }));
 });
 ipcMain.handle('growth:list', () => getGrowthWorkspace().list());
-ipcMain.handle('growth:generate', async (_event, {assetId,youngAssetId,componentProfile}) => {
+ipcMain.handle('growth:import-photos', async (_event, {assetId}) => {
+  const selection=await dialog.showOpenDialog(mainWindow,{title:'Import age photo reference manifest',properties:['openFile'],filters:[{name:'Reference manifest',extensions:['json']}]});
+  if(selection.canceled)return {canceled:true};
+  return getGrowthWorkspace().importPhotos(getPlantWorkspace(),assetId,selection.filePaths[0]);
+});
+ipcMain.handle('growth:read-photo', (_event, {jobId,sha256}) => getGrowthWorkspace().readPhoto(jobId,sha256));
+ipcMain.handle('growth:generate', async (_event, {assetId,youngAssetId,componentProfile,photoManifest,seedGrownIris}) => {
   if (growthController) throw new Error('A growth generation job is already active.');
   const controller=new AbortController();
   growthController=controller;
-  try {return await runExclusive(() => getGrowthWorkspace().generate(getPlantWorkspace(),assetId,{signal:controller.signal,youngAssetId,componentProfile}));}
+  try {return await runExclusive(() => getGrowthWorkspace().generate(getPlantWorkspace(),assetId,{signal:controller.signal,youngAssetId,componentProfile,photoManifest,seedGrownIris}));}
   finally {growthController=null;}
 });
-ipcMain.handle('growth:read', (_event, {jobId,key}) => getGrowthWorkspace().read(jobId,key));
+ipcMain.handle('growth:read', (_event, {jobId,key}) => getGrowthWorkspace().read(jobId,key,getPlantWorkspace()));
 ipcMain.handle('growth:review', (_event, {jobId,key,decision}) => getGrowthWorkspace().review(jobId,key,decision,getPlantWorkspace()));
 ipcMain.handle('growth:export', async (_event, {jobId,key}) => {
   const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose growth stage export folder',properties:['openDirectory','createDirectory']});

@@ -297,6 +297,8 @@ def main():
     source_bounds = snapshot(reset_and_import(source))
     results = []
     selected_profile = config.get('profile')
+    if config.get('seedGrownIris') and selected_profile != 'douglas-iris':
+        raise RuntimeError('Seed-grown iris requires the Douglas iris component profile.')
     if selected_profile:
         sys.path.insert(0,str(Path(__file__).parent))
         if selected_profile in ('douglas-iris','pineapple-guava'):
@@ -306,8 +308,11 @@ def main():
         profile_for_source(source,selected_profile)
     for key in config['stages']:
         if selected_profile:
-            results.append(generate_stage(source,growth,key,output,selected_profile,
-                                          config.get('includeUsdz'),config.get('includePreview')))
+            args = (source,growth,key,output,selected_profile,config.get('includeUsdz'),config.get('includePreview'))
+            if selected_profile == 'douglas-iris':
+                results.append(generate_stage(*args, seed_grown=config.get('seedGrownIris', False)))
+            else:
+                results.append(generate_stage(*args))
             continue
         objects = reset_and_import(source)
         for obj in objects:
