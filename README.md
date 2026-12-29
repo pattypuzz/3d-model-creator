@@ -266,3 +266,13 @@ node scripts/sign-local-qa-package.cjs "/absolute/path/to/Developer/_out/QA_DIRE
 ```
 
 The helper accepts only a packaged app under the local scratch directory. It applies an ad-hoc signature for local testing, with no signing identity or application installation. To exercise the packaged Growth Studio photo workflow, set `ISCAPE_GROWTH_TEST_EXECUTABLE` to that bundle's `Contents/MacOS/3D Model Creator` executable and run `scripts/growth-photo-e2e.cjs` with its ordinary output, screenshot and local reference-manifest arguments.
+
+#### Apple Vision reference silhouette (developer diagnostic)
+
+On an Apple Silicon Mac, extract individual foreground-mask proposals from a local reference photograph into a new directory:
+
+```sh
+xcrun swift scripts/apple-vision-mask.swift REFERENCE_IMAGE NEW_OUTPUT_DIRECTORY
+```
+
+Use the masks as coarse crown and trunk outline evidence for manual geometry fitting. Thin foliage, gaps, intertwined plants and background objects still require inspection. The diagnostic does not replace the catalog cutout matte, embed reference pixels in a mesh, or establish plant age.
