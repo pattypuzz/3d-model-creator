@@ -611,3 +611,7 @@ hr {
 .growth-tech summary {cursor:pointer; padding:8px 0;}
 .growth-evidence {font-size:13px; gap:6px 8px; margin:10px 0;}
 .growth-media {height:clamp(250px,38vh,410px);}
+
+.growth-component-label {display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--ink);font-size:13px;margin:8px 0;}
+.growth-component-label input {accent-color:var(--accent);}
+.growth-component-label small {color:var(--muted);}

@@ -172,8 +172,10 @@
         <div class="plant-toolbar">
           <select id="growth-asset" aria-label="Select a managed catalog model"></select>
           <select id="growth-job" aria-label="Select a saved growth set" disabled></select>
+          <select id="growth-young-source" aria-label="Optional imported young model from the same plant" data-help="Optional distinct young model for planting through Year 3. Verify the model identity and age." disabled><option value="">Young source (optional)</option></select>
           <button class="primary" id="growth-generate" disabled>Generate stages</button>
         </div>
+        <label id="growth-component-label" class="growth-component-label" hidden><input type="checkbox" id="growth-component" /> Experimental component growth <small>Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.</small></label>
         <p id="growth-status" class="muted" role="status">Import a catalog GLB to begin.</p>
         <div class="growth-layout">
           <div class="plant-card">

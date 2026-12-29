@@ -296,7 +296,19 @@ def main():
     growth = config['growth']
     source_bounds = snapshot(reset_and_import(source))
     results = []
+    selected_profile = config.get('profile')
+    if selected_profile:
+        sys.path.insert(0,str(Path(__file__).parent))
+        if selected_profile in ('douglas-iris','pineapple-guava'):
+            from growth_connected_profiles import generate_stage, profile_for_source
+        else:
+            from growth_component_profiles import generate_stage, profile_for_source
+        profile_for_source(source,selected_profile)
     for key in config['stages']:
+        if selected_profile:
+            results.append(generate_stage(source,growth,key,output,selected_profile,
+                                          config.get('includeUsdz'),config.get('includePreview')))
+            continue
         objects = reset_and_import(source)
         for obj in objects:
             if obj.data.users != 1:

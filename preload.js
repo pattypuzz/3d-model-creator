@@ -24,7 +24,7 @@ contextBridge.exposeInMainWorld('gen3d', {
   plantDecision: (assetId, versionId, action) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action }),
 
   growthList: () => ipcRenderer.invoke('growth:list'),
-  growthGenerate: assetId => ipcRenderer.invoke('growth:generate', {assetId}),
+  growthGenerate: (assetId,youngAssetId,componentProfile) => ipcRenderer.invoke('growth:generate', {assetId,youngAssetId,componentProfile}),
   growthRead: (jobId,key) => ipcRenderer.invoke('growth:read', {jobId,key}),
   growthReview: (jobId,key,decision) => ipcRenderer.invoke('growth:review', {jobId,key,decision}),
   growthExport: (jobId,key) => ipcRenderer.invoke('growth:export', {jobId,key}),

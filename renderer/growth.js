@@ -35,6 +35,7 @@ export function createGrowthController(api) {
   const growthPresent = item => item?.growth || item?.catalogGrowth;
   const eligible = item => supported(item) && Boolean(growthPresent(item));
   const assetName = item => item?.plantName || item?.name || 'Plant';
+  const variantName = item => item ? [assetName(item),item.name,item.catalogAssetId].filter(Boolean).join(' · ') : 'Plant';
   const stageCaption = () => caption(stageKey);
 
   function clearViews() {
@@ -49,6 +50,9 @@ export function createGrowthController(api) {
     $('growth-refresh').disabled = busy;
     $('growth-asset').disabled = busy;
     $('growth-job').disabled = busy || !jobs.some(item => item.assetId === selectedAsset);
+    $('growth-young-source').disabled = busy || $('growth-young-source').options.length<2 || $('growth-component').checked;
+    $('growth-component-label').hidden = !asset()?.growthComponentProfile;
+    $('growth-component').disabled = busy || Boolean($('growth-young-source').value);
     $('growth-generate').disabled = busy || !eligible(asset());
     $('growth-reset-view').disabled = !stageVisible;
     $('growth-scale').disabled = !stageVisible;
@@ -103,6 +107,13 @@ export function createGrowthController(api) {
       (technical?detailList:list).append(dt, dd);
     }
     append('Stage', stage() ? stageCaption() : null);
+    append('Stage source', evidence.ageSource?.sourceName);
+    append('Assigned age source', evidence.ageSource ? evidence.ageSource.role + ' · age unverified' : null);
+    append('Scale review', evidence.scaleReview);
+    append('Source stem parts retained', evidence.componentMorphology?.retainedStemSegments);
+    append('Inferred flowering groups', evidence.componentMorphology?.retainedInferredFlowerGroups);
+    append('Source scale: height', evidence.transformation?.heightScale, true);
+    append('Source scale: spread', evidence.transformation?.spreadScale, true);
     const target = evidence.target || evidence.catalogStage || evidence.stage || evidence;
     append('Height estimate (ft)', target.heightFt ?? target.estimatedHeightFt);
     append('Spread estimate (ft)', target.spreadFt ?? target.estimatedSpreadFt);
@@ -219,9 +230,15 @@ export function createGrowthController(api) {
   }
 
   function selectJob() {
+    const source=asset();
+    if(!source?.growthComponentProfile)$('growth-component').checked=false;
+    const oldAnchor=$('growth-young-source').value;
+    const candidates=assets.filter(item=>supported(item)&&source&&item.assetId!==source.assetId&&item.catalogAssetId!==source.catalogAssetId&&item.catalogRecordId===source.catalogRecordId&&item.botanicalName===source.botanicalName&&item.cultivar===source.cultivar);
+    $('growth-young-source').replaceChildren(new Option('Young source (optional)',''),...candidates.map(item=>new Option([item.name,item.catalogAssetId].filter(Boolean).join(' · '),item.assetId)));
+    if(candidates.some(item=>item.assetId===oldAnchor))$('growth-young-source').value=oldAnchor;
     const matching = jobs.filter(item => item.assetId === selectedAsset);
     $('growth-job').replaceChildren(new Option('Saved growth set', ''), ...matching.map((item, index) =>
-      new Option(item.createdAt ? new Date(item.createdAt).toLocaleString() : 'Growth set ' + (index + 1), item.jobId)));
+      new Option((item.createdAt ? new Date(item.createdAt).toLocaleString() : 'Growth set ' + (index + 1))+(item.sourceAnchors?.length?' · two sources':''), item.jobId)));
     job = matching.find(item => item.jobId === job?.jobId) || matching[0] || null;
     $('growth-job').value = job?.jobId || '';
     stageKey = job?.stages?.some(item => item.key === stageKey) ? stageKey : job?.stages?.[0]?.key || 'atPlanting';
@@ -229,7 +246,7 @@ export function createGrowthController(api) {
     status('growth-status', !item ? 'Import a managed catalog GLB to begin.' :
       !supported(item) ? 'A catalog GLB is required. Import the corresponding model from Catalog.' :
       !eligible(item) ? 'Catalog growth estimates are unavailable for this imported model. Reimport the catalog asset to refresh stage data.' :
-      job ? 'Saved growth set · ' + plural(job.stages.length, 'stage') : 'Catalog growth estimates available. Generate stages to begin.');
+      job ? 'Saved growth set · ' + plural(job.stages.length, 'stage') + (job.evidence?.sourceAnchors ? ' · assigned source ages unverified' : '') : 'Catalog growth estimates available. Generate stages to begin.');
     return renderJob();
   }
 
@@ -242,7 +259,7 @@ export function createGrowthController(api) {
       if (!active) return;
       const models = assets.filter(item => item.kind === 'model3d' && !item.unavailable);
       $('growth-asset').replaceChildren(new Option('Select a managed GLB', ''), ...models.map(item =>
-        new Option(assetName(item) + (eligible(item) ? '' : ' · Growth unavailable'), item.assetId)));
+        new Option(variantName(item) + (eligible(item) ? '' : ' · Growth unavailable'), item.assetId)));
       if (!models.some(item => item.assetId === selectedAsset)) selectedAsset = models.find(eligible)?.assetId || models[0]?.assetId || '';
       $('growth-asset').value = selectedAsset;
       await selectJob();
@@ -255,7 +272,10 @@ export function createGrowthController(api) {
   }
 
   $('growth-refresh').onclick = refresh;
+  $('growth-young-source').onchange = setControls;
+  $('growth-component').onchange = setControls;
   $('growth-asset').onchange = () => {
+    $('growth-component').checked=false;
     selectedAsset = $('growth-asset').value;
     job = null;
     stageKey = 'atPlanting';
@@ -272,7 +292,7 @@ export function createGrowthController(api) {
     setControls();
     status('growth-status', 'Generating catalog-based stages locally…');
     try {
-      const generated = await api.growthGenerate(selectedAsset);
+      const generated = await api.growthGenerate(selectedAsset,$('growth-young-source').value || null,$('growth-component').checked);
       jobs = [generated, ...jobs.filter(item => item.jobId !== generated.jobId)];
       job = generated;
       stageKey = 'atPlanting';

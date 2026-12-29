@@ -23,6 +23,7 @@ const catalogHub = require('./lib/catalogHub.js');
 const { runAi, getJobStatus, cancelJob, runExclusive, shutdownJobs, capabilities } = require('./lib/plantAi.js');
 const { exportAccepted } = require('./lib/plantExport.js');
 const { GrowthWorkspace } = require('./lib/growthWorkspace.js');
+const { componentProfileForHash } = require('./lib/plantGrowth.js');
 let growthWorkspace;
 let growthController;
 function getGrowthWorkspace() {
@@ -189,7 +190,7 @@ ipcMain.handle('plant:import', async (_event, metadata = {}) => {
   }
   return imported;
 });
-ipcMain.handle('plant:list', () => getPlantWorkspace().list());
+ipcMain.handle('plant:list', async () => (await getPlantWorkspace().list()).map(asset=>({...asset,growthComponentProfile:componentProfileForHash(asset.versions?.find(v=>v.versionId===asset.acceptedVersionId)?.sha256)})));
 ipcMain.handle('plant:capabilities', () => capabilities());
 // The internal catalog client uses only the clean playground hub and authorized copied asset buckets.
 ipcMain.handle('catalog:list', (_event, options) => catalogHub.listPlants(options));
@@ -228,19 +229,19 @@ ipcMain.handle('plant:export', async (_event, { assetId }) => {
   return runExclusive(() => exportAccepted(workspace, assetId, selection.filePaths[0], { includeUsdz: Boolean((referenceUsdzPath || manifest.provenance?.arSourceUri || manifest.provenance?.arReferenceError) && accepted?.fileName.endsWith('.glb')), referenceUsdzPath }));
 });
 ipcMain.handle('growth:list', () => getGrowthWorkspace().list());
-ipcMain.handle('growth:generate', async (_event, {assetId}) => {
+ipcMain.handle('growth:generate', async (_event, {assetId,youngAssetId,componentProfile}) => {
   if (growthController) throw new Error('A growth generation job is already active.');
   const controller=new AbortController();
   growthController=controller;
-  try {return await runExclusive(() => getGrowthWorkspace().generate(getPlantWorkspace(),assetId,{signal:controller.signal}));}
+  try {return await runExclusive(() => getGrowthWorkspace().generate(getPlantWorkspace(),assetId,{signal:controller.signal,youngAssetId,componentProfile}));}
   finally {growthController=null;}
 });
 ipcMain.handle('growth:read', (_event, {jobId,key}) => getGrowthWorkspace().read(jobId,key));
-ipcMain.handle('growth:review', (_event, {jobId,key,decision}) => getGrowthWorkspace().review(jobId,key,decision));
+ipcMain.handle('growth:review', (_event, {jobId,key,decision}) => getGrowthWorkspace().review(jobId,key,decision,getPlantWorkspace()));
 ipcMain.handle('growth:export', async (_event, {jobId,key}) => {
   const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose growth stage export folder',properties:['openDirectory','createDirectory']});
   if(selection.canceled)return {canceled:true};
-  return getGrowthWorkspace().export(jobId,key,selection.filePaths[0]);
+  return getGrowthWorkspace().export(jobId,key,selection.filePaths[0],getPlantWorkspace());
 });
 ipcMain.handle('plant:decision', (_event, { assetId, versionId, action }) =>
   getPlantWorkspace().decide(assetId, versionId, action));

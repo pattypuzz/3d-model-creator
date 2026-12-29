@@ -1,0 +1,346 @@
+"""Exact-source connected morphology profiles for two catalog benchmark assets.
+
+Structural groups and attachment distances are inferred from texture and mesh
+geometry. Stage profiles are visual estimates, independent of botanical age and
+season evidence. Planting depicts a separately chosen pre-flowering scenario.
+"""
+import collections
+import math
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Vector
+from mathutils.kdtree import KDTree
+
+from growth_component_profiles import file_hash, get_atlas
+from growth_stages import (
+    component_groups, ground_anchor, matches, meshes, reset_and_import,
+    run_converter, snapshot, transform_stage,
+)
+
+SOURCE_HASHES = {
+    'douglas-iris': '420da1ca8cf92571992507a4954952643ac852a152f1fa11a6403fe55fc80c71',
+    'pineapple-guava': '73ee708e2e2294d69b9b421f2fccff59c92c6f57e75e9725e4f0762099110121',
+}
+STAGES = ('atPlanting', 'year1', 'year3', 'year5', 'year10', 'year20', 'mature')
+PROFILES = {
+    'douglas-iris': ((.13, 0), (.68, .50), (.96, .95), (1, 1), (1, 1), (1, 1), (1, 1)),
+    'pineapple-guava': ((.16, 0), (.45, .35), (.77, .65), (.95, .95), (1, 1), (1, 1), (1, 1)),
+}
+ROOT_LIMIT = {'douglas-iris': .18, 'pineapple-guava': .055}
+BRANCH_PARENT_LIMIT = {'douglas-iris': .10, 'pineapple-guava': .07}
+ATTACHMENT_LIMIT = {'douglas-iris': .075, 'pineapple-guava': .050}
+
+
+def profile_for_source(source, requested='auto'):
+    if requested in (None, 'none'):
+        return None
+    source_hash = file_hash(source)
+    if requested == 'auto':
+        return next((key for key, expected in SOURCE_HASHES.items()
+                     if source_hash == expected), None)
+    if requested not in SOURCE_HASHES or source_hash != SOURCE_HASHES[requested]:
+        raise RuntimeError('The connected morphology profile requires its exact tested source asset.')
+    return requested
+
+
+def sample_color(r, g, blue, alpha):
+    if alpha < .3:
+        return None
+    if r > 1.35 * g and r > 1.35 * blue:
+        return 'red'
+    if blue > 1.10 * g and r > g:
+        return 'purple'
+    if min(r, g, blue) > .21 and max(r, g, blue) < 1.35 * min(r, g, blue):
+        return 'white'
+    if g > 1.05 * r and g > 1.1 * blue:
+        return 'green'
+    return 'other'
+
+
+def classify_part(kind, dominant, face_count):
+    if kind == 'douglas-iris':
+        if dominant in ('purple', 'white') and face_count <= 12:
+            return 'flower'
+        return 'stem' if face_count >= 50 else 'foliage'
+    if face_count >= 12:
+        return 'stem'
+    return 'flower' if dominant in ('red', 'white', 'purple') else 'foliage'
+
+
+def discover_parts(obj, bm, kind):
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-6)
+    width, image_height, pixels = get_atlas(obj.data.materials[0])
+    uv_layer = bm.loops.layers.uv.active
+    if uv_layer is None:
+        raise RuntimeError('Connected morphology requires the tested source UV atlas.')
+    parts = []
+    for index, vertices in enumerate(component_groups(bm)):
+        points = [obj.matrix_world @ vertex.co for vertex in vertices]
+        faces = {face for vertex in vertices for face in vertex.link_faces}
+        if not faces:
+            continue
+        center = sum(points, Vector()) / len(points)
+        low = min(points, key=lambda point: point.z)
+        counts = collections.Counter()
+        for face in faces:
+            if len(face.loops) != 3:
+                continue
+            a, b, c = [loop[uv_layer].uv for loop in face.loops]
+            for i, j in ((1, 1), (2, 2), (2, 5), (5, 2), (3, 3)):
+                uv = (a * i + b * j + c * (10 - i - j)) / 10
+                x = int(uv.x % 1 * width)
+                y = int(uv.y % 1 * image_height)
+                color = sample_color(*pixels[(y * width + x) * 4:(y * width + x) * 4 + 4])
+                if color:
+                    counts[color] += 1
+        dominant = max(counts, key=counts.get) if counts else 'other'
+        label = classify_part(kind, dominant, len(faces))
+        parts.append({'index': index, 'verts': vertices, 'points': points,
+                      'center': center, 'lo': low, 'label': label})
+    return parts
+
+
+def make_index(stems):
+    tree = KDTree(sum(len(stem['points']) for stem in stems))
+    lookup = []
+    for stem in stems:
+        for point in stem['points']:
+            tree.insert(point, len(lookup))
+            lookup.append(stem['index'])
+    tree.balance()
+    return tree, lookup
+
+
+def nearest(tree, lookup, points):
+    hit = min((tree.find(point) for point in points), key=lambda result: result[2])
+    return lookup[hit[1]], hit[2]
+
+
+def rank_key(part, anchor, height):
+    delta = part['center'] - anchor
+    radius = math.hypot(delta.x, delta.y) / height
+    angle = math.atan2(delta.y, delta.x)
+    return radius + .08 * math.sin(3 * angle + 1.1) + .025 * (part['index'] % 7)
+
+
+def find_parent_links(stems, kind, anchor, height):
+    root_ids = {stem['index'] for stem in stems
+                if stem['lo'].z - anchor.z < ROOT_LIMIT[kind] * height}
+    if not root_ids:
+        raise RuntimeError('No inferred basal stem or fan found in tested source mesh.')
+    parents = {}
+    distances = {}
+    if kind == 'pineapple-guava':
+        for stem in sorted(stems, key=lambda part: part['lo'].z):
+            if stem['index'] in root_ids:
+                continue
+            lower = [candidate for candidate in stems
+                     if candidate['lo'].z < stem['lo'].z - .006 * height]
+            if not lower:
+                continue
+            candidate, distance = min(((candidate, min((point - stem['lo']).length
+                                                       for point in candidate['points']))
+                                       for candidate in lower), key=lambda pair: pair[1])
+            if distance < BRANCH_PARENT_LIMIT[kind] * height:
+                parents[stem['index']] = candidate['index']
+                distances[stem['index']] = distance
+    else:
+        basal_tree, basal_lookup = make_index([stem for stem in stems
+                                             if stem['index'] in root_ids])
+        for stem in stems:
+            if stem['index'] in root_ids:
+                continue
+            candidate, distance = nearest(basal_tree, basal_lookup, [stem['lo']])
+            if distance < BRANCH_PARENT_LIMIT[kind] * height:
+                parents[stem['index']] = candidate
+                distances[stem['index']] = distance
+    return root_ids, parents, distances
+
+
+def root_of(index, parents):
+    while index in parents:
+        index = parents[index]
+    return index
+
+
+def choose_stems(stems, rooted, root_ids, parents, kind, anchor, height, fraction):
+    if fraction == 1:
+        return {stem['index'] for stem in stems}
+    if kind == 'pineapple-guava':
+        ranked = sorted(rooted, key=lambda stem: (
+            rank_key(stem, anchor, height) + .15 * (stem['center'].z - anchor.z) / height,
+            stem['index']))
+        chosen = {stem['index'] for stem in ranked[:max(3, round(fraction * len(stems)))]}
+        chosen |= root_ids
+        for index in list(chosen):
+            while index in parents:
+                index = parents[index]
+                chosen.add(index)
+        return chosen
+    ranked = sorted((stem for stem in stems if stem['index'] in root_ids),
+                    key=lambda stem: rank_key(stem, anchor, height))
+    selected_roots = {stem['index'] for stem in ranked[:max(2, round(fraction * len(root_ids)))]}
+    return {stem['index'] for stem in rooted
+            if root_of(stem['index'], parents) in selected_roots}
+
+
+def select_parts(parts, kind, key, anchor, height):
+    fraction, bloom_fraction = PROFILES[kind][STAGES.index(key)]
+    stems = [part for part in parts if part['label'] == 'stem']
+    if not stems:
+        raise RuntimeError('No inferred structural groups found in tested source mesh.')
+    by_index = {stem['index']: stem for stem in stems}
+    tree, lookup = make_index(stems)
+    root_ids, parents, parent_distances = find_parent_links(stems, kind, anchor, height)
+    rooted = [stem for stem in stems if root_of(stem['index'], parents) in root_ids]
+    chosen = choose_stems(stems, rooted, root_ids, parents, kind, anchor, height, fraction)
+
+    flowers = collections.defaultdict(list)
+    max_distance = ATTACHMENT_LIMIT[kind] * height
+    for part in parts:
+        if part['label'] == 'stem':
+            attachment, distance = part['index'], 0.
+        else:
+            # Use the same bounded source-point sample exercised in the benchmark.
+            sample_points = [part['lo'], part['center']] + part['points'][:8]
+            attachment, distance = nearest(tree, lookup, sample_points)
+        part['attachment'] = attachment
+        part['distance'] = distance
+        if part['label'] == 'flower':
+            flowers[attachment].append(part)
+    eligible_bloom = [index for index in flowers if index in chosen]
+    eligible_bloom.sort(key=lambda index: (
+        -len(flowers[index]), rank_key(by_index[index], anchor, height)))
+    keep_bloom = set(eligible_bloom[:round(bloom_fraction * len(flowers))])
+    if bloom_fraction == 1:
+        keep_bloom = set(eligible_bloom)
+
+    keep = []
+    discard = []
+    far_count = 0
+    for part in parts:
+        retain = part['attachment'] in chosen
+        if part['label'] == 'flower':
+            retain = retain and part['attachment'] in keep_bloom
+        if fraction < 1 and part['label'] != 'stem' and part['distance'] > max_distance:
+            retain = False
+            far_count += 1
+        if kind == 'douglas-iris' and key == 'atPlanting':
+            # Suppress unrooted upper flower-support pieces in the flowerless fan scenario.
+            if part['label'] in ('stem', 'foliage') and part['attachment'] not in root_ids:
+                retain = False
+        (keep if retain else discard).append(part)
+
+    component_counts = lambda subset: dict(collections.Counter(part['label'] for part in subset))
+    retained_flowers = {part['attachment'] for part in keep if part['label'] == 'flower'}
+    detail = {
+        'kind': kind, 'variant': 'pre-flowering' if key == 'atPlanting' else 'stage-profile',
+        'stemFraction': fraction, 'bloomGroupFraction': bloom_fraction,
+        'sourceStemSegments': len(stems), 'sourceRootGroups': len(root_ids),
+        'inferredRootedStemSegments': len(rooted),
+        'retainedStemSegments': component_counts(keep).get('stem', 0),
+        'sourceInferredFlowerGroups': len(flowers),
+        'retainedInferredFlowerGroups': len(retained_flowers),
+        'farComponentRejections': far_count,
+        'maxAttachmentDistanceM': max_distance,
+        'maxObservedInferredParentGapM': max(parent_distances.values(), default=0.),
+        'attachmentLimitSourceHeightFraction': ATTACHMENT_LIMIT[kind],
+        'branchParentLimitSourceHeightFraction': BRANCH_PARENT_LIMIT[kind],
+        'rootLimitSourceHeightFraction': ROOT_LIMIT[kind], 'estimate': True,
+        'organIdentity': 'Inferred source component groups, not verified botanical organs',
+        'attachmentHeuristic': 'Nearest sampled source points and lower structural parent links; dense end stages retain original geometry',
+        'sourceComponents': component_counts(parts),
+        'retainedComponents': component_counts(keep),
+        'removedComponents': component_counts(discard),
+    }
+    return keep, discard, detail
+
+
+def generate_stage(source, growth, key, out, profile, include_usdz, include_preview):
+    """Generate a source-profile stage and return the standard growth receipt."""
+    kind = profile_for_source(source, profile)
+    if kind is None:
+        raise RuntimeError('No exact-source connected morphology profile selected.')
+    out = Path(out)
+    objects = reset_and_import(source)
+    if len(objects) != 1 or len(objects[0].data.materials) != 1:
+        raise RuntimeError('Unexpected source mesh layout for connected morphology.')
+    obj = objects[0]
+    original = snapshot(objects)
+    anchor = ground_anchor(objects, original)
+    if obj.data.users != 1:
+        obj.data = obj.data.copy()
+    if obj.data.shape_keys or obj.data.color_attributes:
+        raise RuntimeError('Connected morphology requires static atlas geometry.')
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    try:
+        parts = discover_parts(obj, bm, kind)
+        keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'])
+        if not keep:
+            raise RuntimeError('Connected morphology selected no source geometry.')
+        if discard:
+            bmesh.ops.delete(bm, geom=[vertex for part in discard for vertex in part['verts']],
+                             context='VERTS')
+            bm.to_mesh(obj.data)
+            obj.data.update()
+    finally:
+        bm.free()
+    milestone = growth[key]
+    transformation = transform_stage(objects, milestone, growth['mature'], anchor, original)
+    for scene_object in list(bpy.context.scene.objects):
+        if scene_object not in objects:
+            bpy.data.objects.remove(scene_object, do_unlink=True)
+    glb = out / (key + '.glb')
+    exported = bpy.ops.export_scene.gltf(filepath=str(glb), export_format='GLB',
+                                        export_texcoords=True, export_normals=True, export_extras=True)
+    if 'FINISHED' not in exported or not glb.is_file():
+        raise RuntimeError('Failed to export connected morphology stage ' + key)
+    actual = snapshot(reset_and_import(glb))
+    if not matches(actual, milestone):
+        raise RuntimeError('Roundtrip connected stage dimensions or grounding differ from target.')
+    if actual['triangles'] > original['triangles']:
+        raise RuntimeError('Connected morphology stage exceeded original triangle budget.')
+    detail.update({
+        'sourceSha256': file_hash(source), 'scriptSha256': file_hash(__file__),
+        'growthHelperSha256': file_hash(Path(__file__).with_name('growth_stages.py')),
+        'atlasHelperSha256': file_hash(Path(__file__).with_name('growth_component_profiles.py')),
+        'converterSha256': file_hash(Path(__file__).with_name('catalog_blender_glb2usdz.py')),
+        'candidateSha256': file_hash(glb), 'candidateBytes': glb.stat().st_size,
+    })
+    flower_changes = (
+        'Pre-flowering visual scenario; all inferred bloom components omitted. Age and season are unverified.'
+        if detail['variant'] == 'pre-flowering'
+        else 'Illustrative flowering-season component retention. Age, season and abundance are unverified.')
+    stage = {'key': key, 'target': milestone, 'source': original, 'actual': actual,
+             'transformation': transformation, 'estimate': True,
+             'foliage': {'eligibleFoliageComponents': detail['sourceComponents'].get('foliage', 0),
+                         'removedFoliageComponents': detail['removedComponents'].get('foliage', 0),
+                         'method': 'Experimental exact-source connected structural and foliage profile'},
+             'flowerChanges': flower_changes, 'componentMorphology': detail,
+             'previewGenerated': False, 'usdzPlacementVerified': False}
+    usd = out / (key + '.usdz') if include_usdz else None
+    preview = out / (key + '.png') if include_preview else None
+    if usd or preview:
+        try:
+            run_converter(glb, usd, preview)
+        except Exception as error:
+            stage['optionalExportError'] = str(error)
+        stage['previewGenerated'] = bool(preview and preview.is_file())
+        if usd and usd.is_file():
+            detail['usdzSha256'] = file_hash(usd)
+            detail['usdzBytes'] = usd.stat().st_size
+            try:
+                bpy.ops.wm.read_factory_settings(use_empty=True)
+                bpy.ops.wm.usd_import(filepath=str(usd))
+                bpy.context.view_layer.update()
+                bounds = snapshot(meshes())
+                stage['usdzBounds'] = bounds
+                stage['usdzPlacementVerified'] = matches(bounds, milestone)
+            except Exception as error:
+                stage['usdzError'] = str(error)
+        if stage['previewGenerated']:
+            detail['previewSha256'] = file_hash(preview)
+    return stage
