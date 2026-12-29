@@ -244,7 +244,7 @@ For the exact tested Douglas iris model, the optional seed-grown scenario uses v
 
 #### Local age-photo reference review
 
-Choose **Import age-photo references** in Growth Studio and select a schema-1 JSON manifest beside its original image files. Use a separate manifest for each catalog taxon. Images are copied into the private local workspace and verified by SHA-256; the original files are untouched. Choose a reference set before generation to compare relevant observations alongside the model estimates. The reference set and its stage assignments are saved in the job, and approval and export verify the copied bytes and exact source version. The export receipt contains attribution, rights and observation metadata, with no reference images embedded.
+Choose **Attach photos…** in Growth Studio and select a schema-1 JSON manifest beside its original image files. Use a separate manifest for each catalog taxon. Images are copied into the private local workspace and verified by SHA-256; the original files are untouched. Choose a reference set before generation, then use **Compare with real photo** to inspect the rendered stage beside the selected photograph. Record **Pass** or **Needs work** with review notes. A current appearance pass is required before you can approve the stage and export its master or derivatives. Every new verdict is saved in the review history and requires a fresh stage approval. The reference set and its stage assignments are saved in the job, and approval and export verify the copied bytes and exact source version. The export receipt contains attribution, rights and observation metadata, with no reference images embedded.
 
 A species-level observation may supply visual context for a cultivar of that same species, without establishing cultivar identity or exact age. Only an exact taxon observation with elapsed years since landscape planting matching a milestone is treated as exact landscape-age evidence. Juvenile, established and mature-like appearances provide contextual comparisons; flowering-only and unknown-age flowering observations remain unassigned context. Photographs support human review and do not drive geometry or assert photographic exact-age ground truth.
 
@@ -252,7 +252,7 @@ The same manifest can be validated independently:
 
 ```sh
 node scripts/validate-age-photos.cjs MANIFEST_JSON REFERENCE_DIRECTORY
-node --test scripts/validate-age-photos.test.cjs scripts/growth-photos.test.cjs
+node --test scripts/validate-age-photos.test.cjs scripts/growth-photos.test.cjs scripts/growth-appearance.test.cjs
 ```
 
 Schema 1 uses `references[]` with a local image filename, exact `taxon` (`grain`, `scientificName`, and `cultivar` when applicable), `sourceUrl`, `attribution`, `license`, `licenseEvidenceUrl`, `sha256`, and `observations[]`. Each observation records its age `convention`, `label`, `ageYears` (null for appearance-only), `appearance`, `ageSourceUrl`, and `context`. Biological age, age after landscape planting, and nursery stock age are distinct conventions. The validator checks local image hashes and metadata, rejects duplicate bytes and paths escaping the reference directory, and retains unconfirmed licenses for private visual review. Passing validation requires human review of photographic age, taxon and permissions. Species references cannot establish exact cultivar identity. Reference images are held locally for visual review under the stated source terms; the tool does not authorize further image use.

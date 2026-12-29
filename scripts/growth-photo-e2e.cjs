@@ -81,6 +81,13 @@ if(!output||!shots||!manifest)throw new Error('Provide scratch output, screensho
     assert.ok(await page.locator('#growth-export').isDisabled());
     await page.locator('#growth-timeline button').filter({hasText:'Year 3'}).click();
     await page.locator('#growth-scale:enabled').waitFor({timeout:60000});
+    assert.ok(await page.locator('#growth-approve').isDisabled());
+    await page.locator('#growth-photo-compare').click();
+    await page.locator('#growth-appearance-pass:enabled').waitFor({timeout:60000});
+    await page.locator('#growth-appearance-pass').click();
+    await page.locator('#growth-appearance-notes').fill('Isolated QA approval-path exercise only; botanical quality, age and catalog promotion remain unapproved.');
+    await page.locator('#growth-appearance-save').click();
+    await page.locator('#growth-appearance-status').getByText(/Appearance verdict saved/).waitFor({timeout:60000});
     await page.locator('#growth-approve').click();
     await page.locator('#growth-export:enabled').waitFor({timeout:30000});
     await app.evaluate(({dialog},root)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root+'/exports']});},root);
@@ -92,6 +99,8 @@ if(!output||!shots||!manifest)throw new Error('Provide scratch output, screensho
     const approved=updated.stages.find(s=>s.key==='year3');
     assert.equal(approved.decision,'approve');
     assert.equal(approved.decisionBinding.photoManifestSha256,updated.photoReferences.manifestSha256);
+    assert.equal(approved.appearanceReview.decision,'pass');
+    assert.equal(approved.decisionBinding.appearanceReviewSha256,approved.appearanceReviewSha256);
     const receiptPath=(await fs.readdir(path.join(root,'exports')))[0];
     const receipt=JSON.parse(await fs.readFile(path.join(root,'exports',receiptPath,'receipt.json'),'utf8'));
     assert.equal(receipt.photoReferences.manifestSha256,updated.photoReferences.manifestSha256);
