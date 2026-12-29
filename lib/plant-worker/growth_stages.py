@@ -12,6 +12,9 @@ import re
 import sys
 from pathlib import Path
 
+# Local profile imports must never create __pycache__ inside the signed app.
+sys.dont_write_bytecode = True
+
 import bmesh
 import bpy
 from mathutils import Matrix, Vector

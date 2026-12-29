@@ -3,6 +3,7 @@ const {_electron}=require('playwright-core');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
+const {execFileSync}=require('node:child_process');
 const [output,shots,manifest,resume]=process.argv.slice(2);
 if(!output||!shots||!manifest)throw new Error('Provide scratch output, screenshots, and actual local iris manifest.');
 (async()=>{
@@ -95,6 +96,10 @@ if(!output||!shots||!manifest)throw new Error('Provide scratch output, screensho
     const receipt=JSON.parse(await fs.readFile(path.join(root,'exports',receiptPath,'receipt.json'),'utf8'));
     assert.equal(receipt.photoReferences.manifestSha256,updated.photoReferences.manifestSha256);
     assert.deepEqual(errors,[]);
+    if(packaged){
+      const bundle=path.dirname(path.dirname(path.dirname(packaged)));
+      execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',bundle],{stdio:'inherit'});
+    }
     console.log('PHOTO E2E PASS',root,updated.jobId,approved.evidence.actual.triangles);
   }finally{await app.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
