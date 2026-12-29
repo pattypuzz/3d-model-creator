@@ -10,8 +10,10 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
   const root=await fs.mkdtemp(path.join(await fs.realpath(output),'ui-workflow-'));
   for(const name of ['userData','documents','exports'])await fs.mkdir(path.join(root,name));
   console.log('COMPONENT QA ROOT',root);
-  const app=await _electron.launch({executablePath:require('electron'),args:[path.resolve(__dirname,'..')],env:{...process.env,NODE_ENV:'test',ISCAPE_PLANT_E2E_ROOT:root},timeout:45000});
+  const packaged=process.env.ISCAPE_GROWTH_TEST_EXECUTABLE;
+  const app=await _electron.launch({executablePath:packaged||require('electron'),args:packaged?[]:[path.resolve(__dirname,'..')],env:{...process.env,NODE_ENV:'test',ISCAPE_PLANT_E2E_ROOT:root},timeout:45000});
   try{
+    if(packaged)assert.ok(await app.evaluate(({app})=>app.isPackaged),'Expected packaged build');
     const page=await app.firstWindow();
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     const first=[['wild-hydrangea','wild-hydrangea:model:1'],['flowerkisser-after-midnight-english-lavender','flowerkisser-after-midnight-english-lavender:model:2']];
