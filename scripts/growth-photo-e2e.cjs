@@ -12,9 +12,19 @@ if(!output||!shots||!manifest)throw new Error('Provide scratch output, screensho
   const root=resume?await fs.realpath(resume):await fs.mkdtemp(path.join(base,'ui-workflow-'));
   if(path.dirname(root)!==base||!path.basename(root).startsWith('ui-workflow-'))throw new Error('Invalid QA resume folder.');
   if(!resume)for(const name of ['userData','documents','exports'])await fs.mkdir(path.join(root,name));
-  const app=await _electron.launch({executablePath:require('electron'),args:[path.resolve(__dirname,'..')],env:{...process.env,NODE_ENV:'test',ISCAPE_PLANT_E2E_ROOT:root},timeout:45000});
+  let packaged=process.env.ISCAPE_GROWTH_TEST_EXECUTABLE;
+  if(packaged){
+    packaged=await fs.realpath(packaged);
+    const scratch=await fs.realpath(path.join(require('node:os').homedir(),'Developer','_out'));
+    const bundle=path.dirname(path.dirname(path.dirname(packaged)));
+    if(!bundle.startsWith(scratch+path.sep)||path.basename(bundle)!=='3D Model Creator.app'||
+        packaged!==path.join(bundle,'Contents','MacOS','3D Model Creator')||
+        !(await fs.stat(packaged)).isFile())throw new Error('Select the packaged executable in an isolated Developer/_out QA bundle.');
+  }
+  console.log('WORKFLOW ROOT',root);
+  const app=await _electron.launch({executablePath:packaged||require('electron'),args:packaged?[]:[path.resolve(__dirname,'..')],env:{...process.env,NODE_ENV:'test',ISCAPE_PLANT_E2E_ROOT:root},timeout:45000});
   try{
-    console.log('WORKFLOW ROOT',root);
+    if(packaged)assert.ok(await app.evaluate(({app})=>app.isPackaged),'Expected packaged build');
     const page=await app.firstWindow();
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     let asset;

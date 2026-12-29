@@ -256,3 +256,13 @@ node --test scripts/validate-age-photos.test.cjs scripts/growth-photos.test.cjs
 ```
 
 Schema 1 uses `references[]` with a local image filename, exact `taxon` (`grain`, `scientificName`, and `cultivar` when applicable), `sourceUrl`, `attribution`, `license`, `licenseEvidenceUrl`, `sha256`, and `observations[]`. Each observation records its age `convention`, `label`, `ageYears` (null for appearance-only), `appearance`, `ageSourceUrl`, and `context`. Biological age, age after landscape planting, and nursery stock age are distinct conventions. The validator checks local image hashes and metadata, rejects duplicate bytes and paths escaping the reference directory, and retains unconfirmed licenses for private visual review. Passing validation requires human review of photographic age, taxon and permissions. Species references cannot establish exact cultivar identity. Reference images are held locally for visual review under the stated source terms; the tool does not authorize further image use.
+
+#### Local packaged app QA
+
+For an isolated arm64 QA package, use `CSC_IDENTITY_AUTO_DISCOVERY=false ./node_modules/.bin/electron-builder --dir --mac --arm64`. Copy the resulting app bundle to a dedicated new directory under `~/Developer/_out/` before signing. Electron-builder 25.1.8 otherwise leaves an incomplete linker signature on this local unsigned package. Seal and verify the copied bundle with:
+
+```sh
+node scripts/sign-local-qa-package.cjs "/absolute/path/to/Developer/_out/QA_DIRECTORY/3D Model Creator.app"
+```
+
+The helper accepts only a packaged app under the local scratch directory. It applies an ad-hoc signature for local testing, with no signing identity or application installation. To exercise the packaged Growth Studio photo workflow, set `ISCAPE_GROWTH_TEST_EXECUTABLE` to that bundle's `Contents/MacOS/3D Model Creator` executable and run `scripts/growth-photo-e2e.cjs` with its ordinary output, screenshot and local reference-manifest arguments.
