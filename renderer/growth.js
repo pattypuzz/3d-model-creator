@@ -31,6 +31,15 @@ export function createGrowthController(api) {
   let photoEpoch = 0;
   let photoUrls = [];
   let selectedPhoto = '';
+  let captureInput = null;
+  let captureJob = null;
+  let captureActive = false;
+  let captureAvailable = false;
+  let fitAvailable=false;
+  let fitInput=null;
+  let fitActive=false;
+  let fitJob=null;
+  let fitUrls=[];
 
   const stage = () => job?.stages?.find(item => item.key === stageKey);
   const asset = () => assets.find(item => item.assetId === selectedAsset);
@@ -70,7 +79,48 @@ export function createGrowthController(api) {
     $('growth-approve').disabled = busy || !stageVisible || approved(stage());
     $('growth-reject').disabled = busy || !stageVisible || rejected(stage());
     $('growth-export').disabled = busy || !stageVisible || !approved(stage());
+    $('growth-metal-baseline').disabled=busy||!job||$('growth-metal-baseline').options.length<2;
+    $('growth-metal-run').disabled=busy||!stageVisible||!$('growth-metal-baseline').value;
+    const dated=$('growth-capture-age').value!=='appearance-only';
+    $('growth-capture-years').hidden=!dated;
+    for(const id of ['growth-capture-choose','growth-capture-rights','growth-capture-specimen','growth-capture-age','growth-capture-years','growth-capture-notes'])$(id).disabled=busy||!captureAvailable;
+    $('growth-capture-run').disabled=busy||!captureAvailable||!captureInput||!$('growth-capture-rights').value||!$('growth-capture-specimen').checked||!$('growth-capture-notes').value.trim()||(dated&&($('growth-capture-years').value===''||!Number.isFinite(Number($('growth-capture-years').value))||Number($('growth-capture-years').value)<0));
+    $('growth-capture-cancel').hidden=!captureActive;
+    $('growth-capture-progress').hidden=!captureActive;
+    $('growth-capture-reveal').hidden=!captureJob||typeof api.captureReveal!=='function';
+    for(const id of ['growth-fit-choose','growth-fit-rights','growth-fit-notes'])$(id).disabled=busy||!fitAvailable;
+    $('growth-fit-run').disabled=busy||!fitAvailable||!fitInput||!$('growth-fit-rights').value||!$('growth-fit-notes').value.trim();
+    $('growth-fit-cancel').hidden=!fitActive;
+    $('growth-fit-reveal').hidden=!fitJob;
     for (const button of $('growth-timeline').querySelectorAll('button')) button.disabled = busy || !button.dataset.available;
+  }
+
+  function renderMetalChoices() {
+    const picker=$('growth-metal-baseline');
+    const selected=picker.value;
+    const actual=stage()?.evidence;
+    const alternatives=jobs.filter(item=>job&&item.jobId!==job.jobId&&item.assetId===job.assetId&&item.catalogAssetId===job.catalogAssetId&&item.sourceSha256===job.sourceSha256&&item.stages.some(s=>s.key===stageKey&&s.evidence?.candidateSha256!==actual?.candidateSha256&&s.evidence?.sourceSha256===actual?.sourceSha256&&s.evidence?.ageSource?.assetId===actual?.ageSource?.assetId&&s.evidence?.ageSource?.catalogAssetId===actual?.ageSource?.catalogAssetId&&['heightFt','spreadFt'].every(k=>Number.isFinite(actual?.target?.[k])&&actual.target[k]>0&&s.evidence?.target?.[k]===actual.target[k])));
+    picker.replaceChildren(new Option('Choose comparison set',''),...alternatives.map(item=>new Option(new Date(item.createdAt).toLocaleString()+(item.photoReferences?' · Photos':''),item.jobId)));
+    if(alternatives.some(item=>item.jobId===selected))picker.value=selected;
+    $('growth-metal-results').replaceChildren();
+    status('growth-metal-status',alternatives.length?'Choose a comparison set for this stage.':'Generate two distinct sets to compare the same growth stage.');
+  }
+  function clearFitPreview(){
+    for(const u of fitUrls)URL.revokeObjectURL(u);
+    fitUrls=[];
+    $('growth-fit-preview').hidden=true;
+    $('growth-fit-before').removeAttribute('src');$('growth-fit-after').removeAttribute('src');
+  }
+  async function showFitPreview(jobId){
+    clearFitPreview();
+    const result=await api.growthFitPreview(jobId);
+    if(jobId!==fitJob)return;
+    for(const [key,id] of [['before','growth-fit-before'],['after','growth-fit-after']]){
+      const bytes=result[key]?.data||result[key];
+      const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:result.mimeType||'image/png'}));
+      fitUrls.push(url);$(id).src=url;
+    }
+    $('growth-fit-preview').hidden=false;
   }
 
   function clearPhotoViews() {
@@ -311,6 +361,7 @@ export function createGrowthController(api) {
     renderTimeline();
     renderEvidence(stage()?.evidence);
     renderPhotos();
+    renderMetalChoices();
     return showModels();
   }
 
@@ -384,6 +435,73 @@ export function createGrowthController(api) {
   };
   $('growth-photos-clear').onclick = () => {pendingPhotos=null;renderPhotos();setControls();};
   $('growth-photo-choice').onchange = () => {selectedPhoto=$('growth-photo-choice').value;renderPhotos();};
+  $('growth-metal-baseline').onchange=()=>{$('growth-metal-results').replaceChildren();status('growth-metal-status','Choose Measure overdraw to analyze this comparison.');setControls();};
+  $('growth-metal-run').onclick=async()=>{
+    if(busy||!job||!stageVisible||!$('growth-metal-baseline').value)return;
+    busy=true;setControls();status('growth-metal-status','Measuring three paired views locally…');
+    $('growth-metal-results').replaceChildren();
+    try{
+      const result=await api.growthAnalyzeMetal($('growth-metal-baseline').value,job.jobId,stageKey);
+      const a=result.metrics.baseline,b=result.metrics.candidate;
+      const list=$('growth-metal-results');
+      for(const [label,key] of [['Triangles','triangles'],['Projected fragments','submittedFragments'],['Alpha rejected','alphaRejected'],['GPU pass (ms)','gpuMedianMs']]){
+        const term=document.createElement('dt');term.textContent=label;
+        const value=document.createElement('dd');value.textContent=`${display(a[key])} → ${display(b[key])}`;list.append(term,value);
+      }
+      status('growth-metal-status',`${result.device} · offline projection proxy; actual phone FPS remains unmeasured.`);
+    }catch(error){status('growth-metal-status',error.message);}
+    finally{busy=false;setControls();}
+  };
+  for(const id of ['growth-capture-rights','growth-capture-specimen','growth-capture-age','growth-capture-years','growth-capture-notes'])$(id).addEventListener('input',setControls);
+  $('growth-capture-choose').onclick=async()=>{
+    if(busy||!captureAvailable)return;
+    busy=true;setControls();
+    try{
+      const result=await api.captureChooseInput();
+      if(!result.canceled){captureInput=result;captureJob=null;$('growth-capture-rights').value='';$('growth-capture-specimen').checked=false;$('growth-capture-age').value='appearance-only';$('growth-capture-years').value='';$('growth-capture-notes').value='';status('growth-capture-selection',`${plural(result.count,'photo')} selected.`);status('growth-capture-status','');}
+    }catch(error){status('growth-capture-status',error.message);}
+    finally{busy=false;setControls();}
+  };
+  $('growth-capture-run').onclick=async()=>{
+    if(busy||!captureInput)return;
+    const convention=$('growth-capture-age').value;
+    const provenance={rights:$('growth-capture-rights').value,sameSpecimen:$('growth-capture-specimen').checked,ageConvention:convention,ageYears:convention==='appearance-only'?null:Number($('growth-capture-years').value),notes:$('growth-capture-notes').value.trim()};
+    busy=true;captureActive=true;captureJob=null;setControls();status('growth-capture-status','Preparing local Object Capture…');
+    const poll=setInterval(async()=>{
+      try{const state=await api.captureStatus();if(captureActive){$('growth-capture-progress').value=Math.max(0,Math.min(1,state.progress||0));status('growth-capture-status',state.message||'Reconstructing…');}}catch{}
+    },850);
+    try{
+      const result=await api.captureRun(captureInput.path,provenance);
+      if(result.receipt?.validation?.status==='verified-structure'){
+        captureJob=result.jobId;status('growth-capture-status',`USDZ proposal saved to ${result.usdzPath}. Inspect the whole specimen before considering an asset change.`);
+      }else status('growth-capture-status','Reconstruction produced a diagnostic artifact but ARKit structure validation failed. No review-ready proposal.');
+    }catch(error){status('growth-capture-status',error.message);}
+    finally{clearInterval(poll);captureActive=false;busy=false;setControls();}
+  };
+  $('growth-capture-cancel').onclick=()=>api.captureCancel().catch(error=>status('growth-capture-status',error.message));
+  $('growth-capture-reveal').onclick=()=>{if(captureJob)api.captureReveal(captureJob).catch(error=>status('growth-capture-status',error.message));};
+  for(const id of ['growth-fit-rights','growth-fit-notes'])$(id).addEventListener('input',setControls);
+  $('growth-fit-choose').onclick=async()=>{
+    if(busy||!fitAvailable)return;
+    busy=true;setControls();
+    try{const result=await api.growthFitChooseInput();if(!result.canceled){fitInput=result;fitJob=null;clearFitPreview();$('growth-fit-rights').value='';$('growth-fit-notes').value='';status('growth-fit-selection',result.sourceName||'Prepared reference bundle selected.');status('growth-fit-status','');}}catch(error){status('growth-fit-status',error.message);}finally{busy=false;setControls();}
+  };
+  $('growth-fit-run').onclick=async()=>{
+    if(busy||!fitInput)return;
+    busy=true;fitActive=true;fitJob=null;clearFitPreview();setControls();status('growth-fit-status','Fitting the local source outline…');
+    const poll=setInterval(async()=>{try{const state=await api.growthFitStatus();if(fitActive)status('growth-fit-status',state.message||'Fitting…');}catch{}},850);
+    try{
+      const result=await api.growthFitRun(fitInput.path,{rights:$('growth-fit-rights').value,notes:$('growth-fit-notes').value.trim(),referenceSha256:fitInput.referenceSha256});
+      fitJob=result.jobId;
+      const before=result.receipt?.measured?.['prior-source.png']?.meanWidthMAE,after=result.receipt?.measured?.['fitted.png']?.meanWidthMAE;
+      const detail=Number.isFinite(before)&&Number.isFinite(after)?`Measured outline error ${display(before)} → ${display(after)}. `:'';
+      status('growth-fit-status',`${detail}Standalone fitted model saved to ${result.glbPath}. Inspect foliage and identity before considering a catalog change.`);
+      await showFitPreview(fitJob);
+    }catch(error){status('growth-fit-status',error.message);}
+    finally{clearInterval(poll);fitActive=false;busy=false;setControls();}
+  };
+  $('growth-fit-cancel').onclick=()=>api.growthFitCancel().catch(error=>status('growth-fit-status',error.message));
+  $('growth-fit-reveal').onclick=()=>{if(fitJob)api.growthFitReveal(fitJob).catch(error=>status('growth-fit-status',error.message));};
   $('growth-job').onchange = () => {
     job = jobs.find(item => item.jobId === $('growth-job').value) || null;
     selectedPhoto='';
@@ -468,6 +586,9 @@ export function createGrowthController(api) {
   return {
     show() {
       active = true;
+      if(typeof api.captureCapabilities==='function')api.captureCapabilities().then(value=>{captureAvailable=value.supportedPlatform;setControls();if(!captureAvailable)status('growth-capture-status','Object Capture requires a supported Apple Silicon Mac.');}).catch(error=>status('growth-capture-status',error.message));
+      if(typeof api.growthFitCapabilities==='function')api.growthFitCapabilities().then(value=>{fitAvailable=value.available;setControls();if(!fitAvailable)status('growth-fit-status','The local MLX Python and Blender are required.');}).catch(error=>status('growth-fit-status',error.message));
+      if(fitJob)showFitPreview(fitJob).catch(error=>status('growth-fit-status',error.message));
       if (busy) {
         renderJob();
         setControls();
@@ -479,6 +600,7 @@ export function createGrowthController(api) {
       active = false;
       clearViews();
       clearPhotoViews();
+      clearFitPreview();
     }
   };
 }

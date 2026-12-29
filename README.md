@@ -276,3 +276,13 @@ xcrun swift scripts/apple-vision-mask.swift REFERENCE_IMAGE NEW_OUTPUT_DIRECTORY
 ```
 
 Use the masks as coarse crown and trunk outline evidence for manual geometry fitting. Thin foliage, gaps, intertwined plants and background objects still require inspection. The diagnostic does not replace the catalog cutout matte, embed reference pixels in a mesh, or establish plant age.
+
+#### Advanced local growth tools
+
+Open **Growth Studio → Advanced local tools**. All three operations create local review evidence; they do not replace catalog assets or approve a normal growth stage.
+
+- **3D from photos:** choose 12–240 overlapping photographs of one individual specimen, confirm rights, age convention and source/identity notes. The native RealityKit worker checks hardware support and writes a separate USDZ proposal with input image hashes and validation receipt. A scan may include pots, soil, background or torn foliage; inspect the whole asset before using it.
+- **AR geometry analysis:** generate two distinct sets from the same catalog source and dimensions, select a stage and compare against the other set. The local Metal pass measures triangle and projected alpha-fragment work across three paired views. Currently supports the validated single static indexed mesh, embedded PNG alpha MASK subset. Offline raster metrics are not phone frame rate.
+- **Photo outline fit (experimental):** choose a prepared exact-source bundle as documented in `scripts/growth-photo-fit/README.md`. Set `ISCAPE_MLX_PYTHON` to an existing local MLX Python environment with Pillow and NumPy when needed. The current profile supports the specific validated normalized red maple and reference-render hash. It creates separate GLB/USDZ and matched before/after previews plus measured silhouette and provenance receipts. Exact cultivar, organ density, age and actual phone performance remain separate review criteria.
+
+The native workers use the installed macOS developer toolchain. No model download or installation is performed automatically.

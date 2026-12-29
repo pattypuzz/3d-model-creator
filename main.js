@@ -243,6 +243,22 @@ ipcMain.handle('growth:generate', async (_event, {assetId,youngAssetId,component
   finally {growthController=null;}
 });
 ipcMain.handle('growth:read', (_event, {jobId,key}) => getGrowthWorkspace().read(jobId,key,getPlantWorkspace()));
+ipcMain.handle('growth:analyze-metal', (_event, {baselineJobId,candidateJobId,key}) =>
+  runExclusive(() => require('./lib/growthAnalysis').analyzeGrowthStages(getGrowthWorkspace(),getPlantWorkspace(),path.join(app.getPath('userData'),'plant-analysis'),baselineJobId,candidateJobId,key)));
+let growthPhotoFit;
+function getGrowthPhotoFit(){
+  return growthPhotoFit ||= new (require('./lib/growthPhotoFit').GrowthPhotoFit)(path.join(app.getPath('userData'),'plant-photo-fit'));
+}
+ipcMain.handle('growth-fit:capabilities',()=>getGrowthPhotoFit().capabilities());
+ipcMain.handle('growth-fit:choose-input',async()=>{
+  const result=await dialog.showOpenDialog(mainWindow,{title:'Choose a prepared source and reference bundle',properties:['openDirectory']});
+  return result.canceled?{canceled:true}:getGrowthPhotoFit().select(result.filePaths[0]);
+});
+ipcMain.handle('growth-fit:run',(_event,{inputPath,provenance})=>getGrowthPhotoFit().run(inputPath,provenance,runExclusive));
+ipcMain.handle('growth-fit:status',()=>getGrowthPhotoFit().status());
+ipcMain.handle('growth-fit:cancel',()=>getGrowthPhotoFit().cancel());
+ipcMain.handle('growth-fit:reveal',async(_event,{jobId})=>shell.showItemInFolder(await getGrowthPhotoFit().reveal(jobId)));
+ipcMain.handle('growth-fit:preview',(_event,{jobId})=>getGrowthPhotoFit().preview(jobId));
 ipcMain.handle('growth:review', (_event, {jobId,key,decision}) => getGrowthWorkspace().review(jobId,key,decision,getPlantWorkspace()));
 ipcMain.handle('growth:export', async (_event, {jobId,key}) => {
   const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose growth stage export folder',properties:['openDirectory','createDirectory']});
@@ -511,6 +527,20 @@ async function checkForUpdate() {
   }
 }
 
+// Native Object Capture creates separate local proposals and never updates the catalog.
+const {PhotoCapture} = require('./lib/photoCapture');
+let photoCapture;
+const captureWorkspace = () => photoCapture ||= new PhotoCapture(path.join(app.getPath('userData'),'object-capture'));
+ipcMain.handle('capture:capabilities',()=>captureWorkspace().capabilities());
+ipcMain.handle('capture:choose-input',async()=>{
+  const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose overlapping photos of a single specimen',properties:['openDirectory']});
+  return selection.canceled?{canceled:true}:captureWorkspace().select(selection.filePaths[0]);
+});
+ipcMain.handle('capture:run',(_event,{inputPath,provenance})=>captureWorkspace().run(inputPath,provenance,runExclusive));
+ipcMain.handle('capture:status',()=>captureWorkspace().status());
+ipcMain.handle('capture:cancel',()=>captureWorkspace().cancel());
+ipcMain.handle('capture:reveal',async(_event,{jobId})=>shell.showItemInFolder(await captureWorkspace().reveal(jobId)));
+
 // ------------------------------- lifecycle -------------------------------
 
 // Use a fresh isolated profile for automated desktop workflow QA.
@@ -556,5 +586,7 @@ app.on('before-quit', event => {
   if (quitReady) return;
   event.preventDefault();
   growthController?.abort();
+  growthPhotoFit?.cancel();
+  photoCapture?.cancel();
   shutdownJobs().finally(() => { quitReady = true; app.quit(); });
 });

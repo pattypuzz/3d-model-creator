@@ -30,6 +30,9 @@
       "preload.js",
       "lib/**/*",
       "renderer/**/*",
+      "scripts/metal-overdraw/prepare.py",
+      "scripts/metal-overdraw/Probe.swift",
+      "scripts/growth-photo-fit/*.py",
       {
         "from": "node_modules/three/examples/jsm",
         "to": "node_modules/three/examples/jsm",
@@ -40,7 +43,9 @@
     ],
     "asarUnpack": [
       "lib/plant-worker/**",
-      "node_modules/three/examples/jsm/libs/draco/**"
+      "node_modules/three/examples/jsm/libs/draco/**",
+      "scripts/metal-overdraw/**",
+      "scripts/growth-photo-fit/**"
     ],
     "mac": {
       "category": "public.app-category.graphics-design",

@@ -178,6 +178,38 @@
         <label id="growth-component-label" class="growth-component-label" hidden><input type="checkbox" id="growth-component" /> Experimental component growth <small>Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.</small></label>
         <label id="growth-seed-label" class="growth-component-label" hidden><input type="checkbox" id="growth-seed" /> Seed-grown iris scenario <small>Show vegetative planting and Year 1, with later illustrative flowering. Catalog dimensions remain estimates.</small></label>
         <p id="growth-status" class="muted" role="status">Import a catalog GLB to begin.</p>
+        <details class="plant-card growth-advanced" id="growth-advanced">
+          <summary title="Local reconstruction from overlapping photos and offline GPU measurements">Advanced local tools</summary>
+          <div class="growth-advanced-grid">
+            <section class="growth-advanced-card" aria-labelledby="growth-capture-title">
+              <h3 id="growth-capture-title">3D from photos</h3><p class="muted">Reconstruct one photographed specimen locally as a separate USDZ proposal.</p>
+              <button id="growth-capture-choose" class="ghost" data-help="Select a local folder with 12–240 overlapping images of the same plant.">Choose photo folder…</button>
+              <p id="growth-capture-selection" class="muted" role="status">No folder selected.</p>
+              <label for="growth-capture-rights">Photo rights</label><select id="growth-capture-rights"><option value="">Choose rights</option><option value="owned">My own photographs</option><option value="authorized">Authorized reference photographs</option></select>
+              <label class="growth-component-label"><input type="checkbox" id="growth-capture-specimen"/> Photos show the same individual plant.</label>
+              <label for="growth-capture-age">Age evidence</label><select id="growth-capture-age"><option value="appearance-only">Appearance only</option><option value="biological-years">Biological age in years</option><option value="years-after-landscape-planting">Years after landscape planting</option><option value="nursery-stock-years">Nursery stock age</option></select>
+              <input id="growth-capture-years" type="number" min="0" step="0.1" placeholder="Age in years" aria-label="Age in years" hidden />
+              <label for="growth-capture-notes">Source, identity and license notes</label><textarea id="growth-capture-notes" rows="2" placeholder="Source or owner, taxon, capture date, license and any age evidence."></textarea>
+              <div class="row"><button id="growth-capture-run" class="primary" disabled>Reconstruct model</button><button id="growth-capture-cancel" class="ghost" hidden>Cancel</button></div>
+              <progress id="growth-capture-progress" max="1" value="0" hidden></progress><p id="growth-capture-status" class="muted" role="status"></p><button id="growth-capture-reveal" class="ghost" hidden>Show proposal in Finder</button>
+            </section>
+            <section class="growth-advanced-card" aria-labelledby="growth-metal-title">
+              <h3 id="growth-metal-title">AR geometry analysis</h3><p class="muted">Compare the selected stage with another saved set from the same source and dimensions.</p>
+              <label for="growth-metal-baseline">Comparison growth set</label><select id="growth-metal-baseline" disabled><option value="">Choose comparison set</option></select>
+              <button id="growth-metal-run" class="ghost" disabled data-help="Runs a calibrated local Metal raster diagnostic across three paired views. Measures projected fragment work and alpha rejection, not phone FPS.">Measure overdraw</button>
+              <p id="growth-metal-status" class="muted" role="status">Generate two distinct sets to compare the same growth stage.</p><dl id="growth-metal-results" class="growth-evidence"></dl>
+            </section>
+            <section class="growth-advanced-card growth-fit-card" aria-labelledby="growth-fit-title">
+              <h3 id="growth-fit-title">Photo outline fit · experimental</h3><p class="muted">Fit the exact tested red maple mesh to its prepared local photograph silhouette. Source identity and actual foliage detail still require review.</p>
+              <button id="growth-fit-choose" class="ghost" data-help="Select a prepared exact-source bundle with source GLB, source render, measured width profile and reference mask.">Choose reference bundle…</button><p id="growth-fit-selection" role="status" class="muted">No reference bundle selected.</p>
+              <label for="growth-fit-rights">Reference rights</label><select id="growth-fit-rights"><option value="">Choose rights</option><option value="owned">My own reference</option><option value="authorized">Authorized reference</option><option value="public-domain">Public domain</option><option value="creative-commons">Creative Commons</option></select>
+              <label for="growth-fit-notes">Reference source and identity notes</label><textarea id="growth-fit-notes" rows="2" placeholder="Document the original photograph, license and species/cultivar limits."></textarea>
+              <div class="row"><button id="growth-fit-run" class="primary" disabled>Fit model outline</button><button id="growth-fit-cancel" class="ghost" hidden>Cancel</button></div>
+              <p id="growth-fit-status" class="muted" role="status"></p><button id="growth-fit-reveal" class="ghost" hidden>Show fitted proposal in Finder</button>
+              <div id="growth-fit-preview" class="plant-compare growth-fit-preview" hidden><div><h3>Before · source</h3><img id="growth-fit-before" alt="Original catalog outline"></div><div><h3>After · fitted outline</h3><img id="growth-fit-after" alt="Fitted proposal outline"></div></div>
+            </section>
+          </div>
+        </details>
         <div class="growth-layout">
           <div class="plant-card">
             <div class="growth-preview-header"><h3 id="growth-name">Plant comparison</h3><div class="growth-view-controls"><button id="growth-scale" class="ghost" aria-pressed="false" data-help="Toggle between fitted details and true relative growth size." disabled>Same scale</button><button id="growth-reset-view" class="ghost" disabled>Reset views</button></div></div>
