@@ -250,6 +250,21 @@
               <button id="growth-ar-primary" class="primary" data-help="Create a separate AR-compatible version from this approved master.">Create AR version</button>
               <p id="growth-ar-status" class="muted" role="status"></p>
             </section>
+            <details id="growth-visual-version" class="growth-tech" hidden>
+              <summary>2D cutouts and distance billboards</summary>
+              <p id="growth-visual-help" class="muted">Render plant-only transparent views and a separate distance representation from the approved master.</p>
+              <label for="growth-visual-kind">Review representation</label>
+              <select id="growth-visual-kind"><option value="cutouts">2D cutouts</option><option value="billboard">Distance billboard</option></select>
+              <p id="growth-visual-metrics" class="muted"></p>
+              <label id="growth-visual-view-label" for="growth-visual-view" hidden>Compare views</label>
+              <select id="growth-visual-view" aria-label="Choose visual comparison views" hidden></select>
+              <div class="row">
+                <button id="growth-visual-return" class="ghost" hidden>Return to 3D</button>
+                <button id="growth-visual-keep" class="ghost" hidden data-help="Reject this representation. Keep the approved master and any independently accepted exports.">Keep master</button>
+              </div>
+              <button id="growth-visual-primary" class="primary" data-help="Generate or review separately saved cutouts and a distance billboard.">Create visual exports</button>
+              <p id="growth-visual-status" class="muted" role="status"></p>
+            </details>
           </aside>
         </div>
       </div>

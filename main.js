@@ -25,10 +25,16 @@ const { exportAccepted } = require('./lib/plantExport.js');
 const { GrowthWorkspace } = require('./lib/growthWorkspace.js');
 const { componentProfileForHash } = require('./lib/plantGrowth.js');
 let growthWorkspace;
+let growthVisualWorkspace;
 let growthController;
 function getGrowthWorkspace() {
   growthWorkspace ||= new GrowthWorkspace(path.join(app.getPath('userData'), 'plant-growth'));
   return growthWorkspace;
+}
+
+function getGrowthVisualWorkspace() {
+  growthVisualWorkspace ||= new (require('./lib/growthVisualWorkspace').GrowthVisualWorkspace)(getGrowthWorkspace());
+  return growthVisualWorkspace;
 }
 
 let plantWorkspace;
@@ -273,6 +279,15 @@ ipcMain.handle('growth:ar-export', async (_event, {jobId,key,derivativeId}) => {
   const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose AR version export folder',properties:['openDirectory','createDirectory']});
   if(selection.canceled)return {canceled:true};
   return getGrowthWorkspace().exportArDerivative(jobId,key,derivativeId,selection.filePaths[0],getPlantWorkspace());
+});
+ipcMain.handle('growth:visual-list', (_event, {jobId,key}) => getGrowthVisualWorkspace().list(jobId,key,getPlantWorkspace()));
+ipcMain.handle('growth:visual-create', (_event, {jobId,key}) => runExclusive(() => getGrowthVisualWorkspace().generate(jobId,key,getPlantWorkspace())));
+ipcMain.handle('growth:visual-read', (_event, {jobId,key,derivativeId,artifactName}) => getGrowthVisualWorkspace().read(jobId,key,derivativeId,artifactName,getPlantWorkspace()));
+ipcMain.handle('growth:visual-review', (_event, {jobId,key,derivativeId,kind,decision}) => getGrowthVisualWorkspace().review(jobId,key,derivativeId,kind,decision,getPlantWorkspace()));
+ipcMain.handle('growth:visual-export', async (_event, {jobId,key,derivativeId,kind}) => {
+  const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose visual export folder',properties:['openDirectory','createDirectory']});
+  if(selection.canceled)return {canceled:true};
+  return getGrowthVisualWorkspace().export(jobId,key,derivativeId,kind,selection.filePaths[0],getPlantWorkspace());
 });
 ipcMain.handle('plant:decision', (_event, { assetId, versionId, action }) =>
   getPlantWorkspace().decide(assetId, versionId, action));

@@ -19,7 +19,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
     const first=[['wild-hydrangea','wild-hydrangea:model:1'],['flowerkisser-after-midnight-english-lavender','flowerkisser-after-midnight-english-lavender:model:2']];
     const extra=[['silver-bush-lupine','silver-bush-lupine:model:1'],['douglas-iris','douglas-iris:model:1'],['pineapple-guava','pineapple-guava:model:0']];
     const maple=['japanese-laceleaf-maple','japanese-laceleaf-maple:model:1'];
-    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:['maple','maple-ar'].includes(cohort)?[maple]:first;
+    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:['maple','maple-ar','maple-visual'].includes(cohort)?[maple]:first;
     for(const [slug,id] of specimens){
       const imported=await page.evaluate(([slug,id])=>window.gen3d.catalogImport(slug,[id]),[slug,id]);
       assert.ok(imported[0].asset?.growth,JSON.stringify(imported));
@@ -114,6 +114,51 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.equal(receipt.derivative.masterSha256,early.candidateSha256);
         await page.screenshot({path:path.join(shots,slug+'-ar-approved.png')});
         console.log('AR DERIVATIVE PASS',approvedDerivative.derivativeId);
+      }
+      if(cohort==='maple-visual'){
+        const list=()=>page.evaluate(({jobId,key})=>window.gen3d.growthVisualList(jobId,key),{jobId:job.jobId,key:'atPlanting'});
+        await page.locator('#growth-visual-version summary').click();
+        const primary=page.locator('#growth-visual-primary');
+        await primary.click();
+        await page.getByRole('button',{name:'Review cutouts',exact:true}).waitFor({timeout:180000});
+        const generated=(await list())[0];
+        assert.equal(generated.masterSha256,early.candidateSha256);
+        assert.deepEqual(generated.decisions,{cutouts:null,billboard:null});
+        const loadPair=async(index)=>{
+          if(index!==0)await page.locator('#growth-visual-view').selectOption(String(index));
+          await page.locator('#growth-visual-left').waitFor({state:'visible',timeout:60000});
+          for(const id of ['#growth-visual-left','#growth-visual-right'])assert.equal(await page.locator(id).evaluate(img=>img.decode().then(()=>img.naturalWidth>0)),true);
+          await page.locator('#growth-visual-status').getByText(new RegExp((index+1)+' of')).waitFor({timeout:60000});
+        };
+        await primary.click();await loadPair(0);await loadPair(1);
+        await page.screenshot({path:path.join(shots,slug+'-cutout-review.png')});
+        await page.getByRole('button',{name:'Approve cutouts',exact:true}).click();
+        await page.getByRole('button',{name:'Export cutouts',exact:true}).click();
+        await page.locator('#growth-visual-status').getByText(/Exported to/).waitFor({timeout:60000});
+        await page.locator('#growth-visual-return').click();
+        await page.locator('#growth-visual-kind').selectOption('billboard');
+        await page.getByRole('button',{name:'Review billboard',exact:true}).click();
+        await loadPair(0);await loadPair(1);await loadPair(2);
+        await page.screenshot({path:path.join(shots,slug+'-billboard-review.png')});
+        await page.locator('#growth-visual-keep').click();
+        await page.getByRole('button',{name:'Review billboard',exact:true}).waitFor({timeout:60000});
+        const rejected=(await list())[0];
+        assert.deepEqual(rejected.decisions,{cutouts:'approve',billboard:'reject'});
+        await page.getByRole('button',{name:'Review billboard',exact:true}).click();
+        await loadPair(0);await loadPair(1);await loadPair(2);
+        await page.getByRole('button',{name:'Approve billboard',exact:true}).click();
+        await page.getByRole('button',{name:'Export billboard',exact:true}).click();
+        await page.locator('#growth-visual-status').getByText(/Exported to/).waitFor({timeout:60000});
+        const record=(await list())[0];
+        assert.deepEqual(record.decisions,{cutouts:'approve',billboard:'approve'});
+        const dirs=await fs.readdir(path.join(root,'exports'));
+        const cutouts=dirs.find(name=>name.includes(record.derivativeId+'-cutouts-'));
+        const billboard=dirs.find(name=>name.includes(record.derivativeId+'-billboard-'));
+        assert.ok(cutouts&&billboard);
+        const cutoutFiles=await fs.readdir(path.join(root,'exports',cutouts));
+        assert.deepEqual(cutoutFiles.filter(name=>name.endsWith('.png')).sort(),['view-000.png','view-090.png','view-180.png','view-270.png']);
+        assert.ok((await fs.readdir(path.join(root,'exports',billboard))).includes('crossed-billboard.usdz'));
+        console.log('VISUAL DERIVATIVE PASS',record.derivativeId);
       }
       console.log('PROFILE PASS',slug,early.actual.triangles,early.componentMorphology.retainedInferredFlowerGroups);
     }
