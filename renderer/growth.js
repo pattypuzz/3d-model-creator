@@ -630,6 +630,13 @@ export function createGrowthController(api) {
     }
     append('Stage', stage() ? stageCaption() : null);
     append('Scientific age verification', 'Unverified · exact ages require identity, site and age-specific plant evidence.');
+    for(const issue of evidence.ageSource?.growthReviewIssues??job?.growthReviewIssues??[]){
+      if(issue.assetId && issue.assetId!==(evidence.ageSource?.catalogAssetId??job?.catalogAssetId))continue;
+      const stageField='growth.'+stage()?.key;
+      if(/^growth\.(atPlanting|year1|year3|year5|year10|year20|mature)(\.|$)/.test(issue.field) && issue.field!==stageField && !issue.field.startsWith(stageField+'.'))continue;
+      append('Catalog science review · '+issue.status,issue.field+' · '+issue.reason);
+      append('Review sources',issue.sourceUrls?.join(' · '),true);
+    }
     append('Mature envelope', evidence.matureEnvelopeRepeated ? 'Catalog repeats its mature target for this stage. Plant survival, renewal and seasonal appearance are unverified.' : null);
     append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · pre-flowering early stages' : null);
     append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
