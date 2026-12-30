@@ -103,10 +103,19 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
     await walk('growth',async()=>{
       await loc('growth-asset').selectOption(maple.assetId);await loc('growth-generate:enabled').waitFor({timeout:60000});
       await loc('growth-advanced').locator('summary').click();await loc('growth-capture-choose').waitFor();await loc('growth-advanced').locator('summary').click();
-      await loc('growth-generate').click();await loc('growth-scale:enabled').waitFor({timeout:360000});
+      await loc('growth-component').check();
+      await loc('growth-generate').click();await wait('growth-status',/Saved growth set|Error invoking remote method|failed/i,360000);assert.match(await loc('growth-status').innerText(),/Saved growth set/);
+      await loc('growth-scale:enabled').waitFor({timeout:60000});
       const growth=(await page.evaluate(()=>window.gen3d.growthList())).find(job=>job.assetId===maple.assetId);
       assert.equal(growth.sourceSha256,candidate.sha256);assert.equal(growth.stages.length,7);
-      for(const stage of growth.stages)assert.equal(stage.evidence.arStatus,'verified-structure-and-bounds');
+      for(const stage of growth.stages){
+        assert.equal(stage.evidence.arStatus,'verified-structure-and-bounds');
+        assert.equal(stage.evidence.componentMorphology.sourceApplicability,'verified direct PBR derivative');
+        assert.equal(stage.evidence.componentMorphology.sourceCardComponents,2784);
+      }
+      assert.ok(growth.stages[0].evidence.componentMorphology.removedCardComponents>0);
+      assert.equal(growth.stages.at(-1).evidence.componentMorphology.removedCardComponents,0);
+      await wait('growth-evidence','Target canopy density');await wait('growth-evidence','age-specific foliage counts are unmeasured');
       await loc('growth-timeline').getByRole('button',{name:/Year 5/}).click();await loc('growth-scale:enabled').waitFor();await loc('growth-scale').click();await loc('growth-scale:enabled').waitFor();await shot('growth');
       await loc('growth-approve:enabled').waitFor();await loc('growth-approve').click();await loc('growth-export:enabled').waitFor();await loc('growth-export').click();await wait('growth-export-status',/Exported to|Approved stage exported\./,120000);
       console.log('GROWTH 7 GLB + USDZ STAGES AND MASTER EXPORT PASS');

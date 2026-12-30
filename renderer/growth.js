@@ -646,8 +646,10 @@ export function createGrowthController(api) {
     const target = evidence.target || evidence.catalogStage || evidence.stage || evidence;
     append('Height estimate (ft)', target.heightFt ?? target.estimatedHeightFt);
     append('Spread estimate (ft)', target.spreadFt ?? target.estimatedSpreadFt);
-    append('Growth form', target.form);
-    append('Canopy density', target.canopyDensity);
+    append('Target growth form', target.form);
+    append('Target canopy density', target.canopyDensity);
+    append('Density evidence', evidence.componentMorphology?.densityEstimate ||
+      (evidence.foliage?.eligibleFoliageComponents === 0 ? 'Source density retained; target unverified.' : null));
     const geometry = evidence.actual || evidence.geometry || evidence.output || evidence;
     append('Measured model height (m)', geometry.heightM, true);
     append('Measured model spread (m)', geometry.spreadM, true);
@@ -660,7 +662,7 @@ export function createGrowthController(api) {
     append('Bloom changes', evidence.flowerChanges, true);
     append('AR validation', evidence.arStatus);
     append('On-device performance', evidence.mobileBudget?.onDevicePerformance, true);
-    append('Source', asset()?.growthSource && typeof asset().growthSource === 'string' ? asset().growthSource : 'Catalog projection', true);
+    append('Growth source at generation', job?.growthSource || 'Unspecified', true);
   }
 
   function linkCameras() {
