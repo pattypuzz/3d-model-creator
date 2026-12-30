@@ -10,6 +10,7 @@ import json
 import math
 import re
 import sys
+import struct
 from pathlib import Path
 
 # Local profile imports must never create __pycache__ inside the signed app.
@@ -17,7 +18,7 @@ sys.dont_write_bytecode = True
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Vector, Quaternion
 
 DENSITY = {'sparse': 0.45, 'moderate': 0.72, 'dense': 1.0}
 # Visual envelope weights, relative to neutral source morphology. These are
@@ -275,6 +276,80 @@ def transform_stage(objects, growth, mature, anchor, original):
     return {'spreadScale': sx, 'heightScale': sz, 'crownProfileAdjusted': difference, 'baseAnchorSourceM': list(anchor)}
 
 
+def vertex_color_stage(source, destination, milestone, mature):
+    # Preserve topology, UVs, authored colors, material and image payloads by
+    # rewriting only exclusive POSITION and NORMAL ranges in the source GLB.
+    original = source.read_bytes()
+    json_length = struct.unpack_from('<I', original, 12)[0]
+    document = json.loads(original[20:20+json_length])
+    remaining = bytearray(original[20+json_length:])
+    primitive = document['meshes'][0]['primitives'][0]
+    node = document['nodes'][0]
+    rotation = node.get('rotation', [0,0,0,1])
+    q = Quaternion((rotation[3],rotation[0],rotation[1],rotation[2])).normalized()
+    translation = Vector(node.get('translation', [0,0,0]))
+    # glTF Y-up to Blender Z-up world coordinates.
+    axis = Matrix(((1,0,0),(0,0,-1),(0,1,0)))
+    world_rotation = axis @ q.to_matrix()
+    inverse = world_rotation.transposed()
+    offset = axis @ translation
+
+    def geometry(name):
+        accessor = document['accessors'][primitive['attributes'][name]]
+        view = document['bufferViews'][accessor['bufferView']]
+        start = 8 + view.get('byteOffset',0)
+        count = accessor['count']
+        end = start + count*12
+        if end > len(remaining):
+            raise RuntimeError('Vertex-colored geometry lies outside GLB binary data.')
+        return accessor, start, [Vector(values) for values in struct.iter_unpack('<fff',remaining[start:end])]
+
+    position_accessor, position_start, positions = geometry('POSITION')
+    normal_accessor, normal_start, normals = geometry('NORMAL')
+    points = [world_rotation @ value + offset for value in positions]
+    base = min(point.z for point in points)
+    height = max(point.z for point in points) - base
+    if height <= 1e-7:
+        raise RuntimeError('Vertex-colored geometry must have positive height.')
+    basal = [point for point in points if point.z <= base + height*0.03]
+    anchor = Vector((sum(point.x for point in basal)/len(basal),sum(point.y for point in basal)/len(basal),base))
+
+    def envelope(z):
+        t = min(1,max(0,z/height))
+        return 1.0 + (profile(milestone['form'],t)-profile(mature['form'],t))*min(1,t*5)
+
+    centered = [point-anchor for point in points]
+    deformed = [Vector((point.x*envelope(point.z),point.y*envelope(point.z),point.z)) for point in centered]
+    spread = max(max(point[i] for point in deformed)-min(point[i] for point in deformed) for i in (0,1))
+    if spread <= 1e-7:
+        raise RuntimeError('Vertex-colored geometry must have positive spread.')
+    sx = milestone['spreadFt']*0.3048/spread
+    sz = milestone['heightFt']*0.3048/height
+    transformed = [inverse @ (Vector((point.x*sx,point.y*sx,point.z*sz))-offset) for point in deformed]
+    transformed_normals = []
+    epsilon = height*1e-5
+    for point, normal in zip(centered,normals):
+        normal = world_rotation @ normal
+        factor = envelope(point.z)
+        derivative = (envelope(point.z+epsilon)-envelope(point.z-epsilon))/(2*epsilon)
+        normal = Vector((normal.x/(factor*sx),normal.y/(factor*sx),
+                         (normal.z-derivative*(point.x*normal.x+point.y*normal.y)/factor)/sz))
+        transformed_normals.append(inverse @ normal.normalized())
+
+    for accessor, start, values in ((position_accessor,position_start,transformed),(normal_accessor,normal_start,transformed_normals)):
+        for i,value in enumerate(values):
+            struct.pack_into('<fff',remaining,start+i*12,*value)
+        stored = list(struct.iter_unpack('<fff',remaining[start:start+len(values)*12]))
+        for key, measure in (('min',min),('max',max)):
+            if key in accessor:
+                accessor[key] = [measure(value[axis] for value in stored) for axis in range(3)]
+    encoded = json.dumps(document,separators=(',',':'),ensure_ascii=False).encode()
+    encoded += b' ' * (-len(encoded)%4)
+    destination.write_bytes(struct.pack('<IIIII',0x46546c67,2,20+len(encoded)+len(remaining),len(encoded),0x4e4f534a)+encoded+remaining)
+    return {'spreadScale':sx,'heightScale':sz,'crownProfileAdjusted':milestone['form'] != mature['form'],
+            'baseAnchorSourceM':list(anchor),'vertexColorHandling':'source-topology-and-color-bytes-retained'}
+
+
 def matches(actual, milestone):
     tolerance = max(0.0001,milestone['heightFt']*0.3048*0.001)
     return max(abs(actual['heightM']-milestone['heightFt']*0.3048),
@@ -302,6 +377,10 @@ def main():
     source, config_path, output, receipt_path = map(Path,sys.argv[sys.argv.index('--')+1:])
     config = json.loads(config_path.read_text())
     growth = config['growth']
+    source_bytes = source.read_bytes()
+    json_length = struct.unpack_from('<I', source_bytes, 12)[0]
+    source_document = json.loads(source_bytes[20:20+json_length])
+    vertex_colors = any(name.startswith('COLOR_') for mesh in source_document['meshes'] for primitive in mesh['primitives'] for name in primitive['attributes'])
     source_bounds = snapshot(reset_and_import(source))
     results = []
     selected_profile = config.get('profile')
@@ -326,23 +405,31 @@ def main():
             else:
                 results.append(generate_stage(*args))
             continue
-        objects = reset_and_import(source)
-        for obj in objects:
-            if obj.data.users != 1:
-                obj.data = obj.data.copy()
-            if obj.data.shape_keys:
-                raise RuntimeError('Shape keys are not supported.')
         milestone = growth[key]
-        anchor = ground_anchor(objects,source_bounds)
-        thinning = thin_foliage(objects,DENSITY[milestone['canopyDensity']],anchor,source_bounds)
-        transform = transform_stage(objects,milestone,growth['mature'],anchor,source_bounds)
-        for obj in list(bpy.context.scene.objects):
-            if obj not in objects:
-                bpy.data.objects.remove(obj,do_unlink=True)
         glb = output/(key+'.glb')
-        result = bpy.ops.export_scene.gltf(filepath=str(glb),export_format='GLB',export_texcoords=True,export_normals=True,export_extras=True)
-        if 'FINISHED' not in result or not glb.is_file():
-            raise RuntimeError('Failed to export '+key)
+        if vertex_colors:
+            transform = vertex_color_stage(source,glb,milestone,growth['mature'])
+            thinning = {'eligibleFoliageComponents':0,'removedFoliageComponents':0,
+                        'densityTargetFraction':DENSITY[milestone['canopyDensity']],
+                        'method':'Authored vertex colors require original topology; source density retained'}
+        else:
+            objects = reset_and_import(source)
+            for obj in objects:
+                if obj.data.users != 1:
+                    obj.data = obj.data.copy()
+                if obj.data.shape_keys:
+                    raise RuntimeError('Shape keys are not supported.')
+            milestone = growth[key]
+            anchor = ground_anchor(objects,source_bounds)
+            thinning = thin_foliage(objects,DENSITY[milestone['canopyDensity']],anchor,source_bounds)
+            transform = transform_stage(objects,milestone,growth['mature'],anchor,source_bounds)
+            for obj in list(bpy.context.scene.objects):
+                if obj not in objects:
+                    bpy.data.objects.remove(obj,do_unlink=True)
+            glb = output/(key+'.glb')
+            result = bpy.ops.export_scene.gltf(filepath=str(glb),export_format='GLB',export_texcoords=True,export_normals=True,export_extras=True)
+            if 'FINISHED' not in result or not glb.is_file():
+                raise RuntimeError('Failed to export '+key)
         actual = snapshot(reset_and_import(glb))
         if not matches(actual,milestone):
             raise RuntimeError('Roundtrip stage dimensions or grounding differ from target at '+key)
@@ -350,7 +437,9 @@ def main():
             raise RuntimeError('Growth stage increased original triangle budget.')
         stage = {'key':key,'target':milestone,'source':source_bounds,'actual':actual,'transformation':transform,'foliage':thinning,
                  'estimate':True,'flowerChanges':'None; projection does not validate bloom abundance or bloom age.'}
-        usd = output/(key+'.usdz') if config.get('includeUsdz') else None
+        usd = output/(key+'.usdz') if config.get('includeUsdz') and (not vertex_colors or config.get('vertexColorNeutral')) else None
+        if vertex_colors and config.get('includeUsdz') and not config.get('vertexColorNeutral'):
+            stage['usdzError'] = 'Authored vertex color parity requires separate validated USDZ conversion.'
         preview = output/(key+'.png') if config.get('includePreview') else None
         if usd or preview:
             try:
