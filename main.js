@@ -234,6 +234,20 @@ ipcMain.handle('plant:export', async (_event, { assetId }) => {
   const accepted = manifest.versions.find(version => version.versionId === manifest.acceptedVersionId);
   return runExclusive(() => exportAccepted(workspace, assetId, selection.filePaths[0], { includeUsdz: Boolean((referenceUsdzPath || manifest.provenance?.arSourceUri || manifest.provenance?.arReferenceError) && accepted?.fileName.endsWith('.glb')), referenceUsdzPath }));
 });
+let animationWorkspace;
+function getAnimationWorkspace(){
+  animationWorkspace ||= new (require('./lib/animationWorkspace').AnimationWorkspace)(path.join(app.getPath('userData'),'plant-animation'));
+  return animationWorkspace;
+}
+ipcMain.handle('animation:list',(_event,{assetId})=>getAnimationWorkspace().list(assetId));
+ipcMain.handle('animation:generate',(_event,{assetId,mode,options})=>runExclusive(()=>getAnimationWorkspace().generate(getPlantWorkspace(),assetId,mode,options)));
+ipcMain.handle('animation:read',(_event,{jobId})=>getAnimationWorkspace().read(getPlantWorkspace(),jobId));
+ipcMain.handle('animation:review',(_event,{jobId,decision})=>runExclusive(()=>getAnimationWorkspace().review(getPlantWorkspace(),jobId,decision)));
+ipcMain.handle('animation:export',async(_event,{jobId,format})=>{
+  const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose animation export folder',properties:['openDirectory','createDirectory']});
+  if(selection.canceled)return {canceled:true};
+  return runExclusive(()=>getAnimationWorkspace().export(getPlantWorkspace(),jobId,format,selection.filePaths[0]));
+});
 ipcMain.handle('growth:list', () => getGrowthWorkspace().list());
 ipcMain.handle('growth:import-photos', async (_event, {assetId}) => {
   const selection=await dialog.showOpenDialog(mainWindow,{title:'Import age photo reference manifest',properties:['openFile'],filters:[{name:'Reference manifest',extensions:['json']}]});

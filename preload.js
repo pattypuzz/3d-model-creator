@@ -23,6 +23,11 @@ contextBridge.exposeInMainWorld('gen3d', {
     ipcRenderer.invoke('plant:material-candidate', { assetId, parentVersionId, recipe }),
   plantDecision: (assetId, versionId, action) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action }),
 
+  animationList: assetId => ipcRenderer.invoke('animation:list',{assetId}),
+  animationGenerate:(assetId,mode,options)=>ipcRenderer.invoke('animation:generate',{assetId,mode,options}),
+  animationRead:jobId=>ipcRenderer.invoke('animation:read',{jobId}),
+  animationReview:(jobId,decision)=>ipcRenderer.invoke('animation:review',{jobId,decision}),
+  animationExport:(jobId,format)=>ipcRenderer.invoke('animation:export',{jobId,format}),
   growthList: () => ipcRenderer.invoke('growth:list'),
   growthImportPhotos: assetId => ipcRenderer.invoke('growth:import-photos', {assetId}),
   growthReadPhoto: (jobId,sha256) => ipcRenderer.invoke('growth:read-photo', {jobId,sha256}),
