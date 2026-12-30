@@ -3,8 +3,10 @@
 The two early vegetative illustrations preserve each retained source leaf
 shape and ground its base in a shared basal cluster. Upper source groups with
 unproven anatomical attachments are excluded from these illustrations.
-Later stages retain the full source geometry. Cultivar identity, individual
-plant age, flowering timing and anatomical attachments remain unverified.
+Later stages retain the full source triangle inventory and ground the exact
+atlas-identified leaf blades; original rooted stalks and upper flower groups
+stay in their original relative positions. Cultivar identity, individual plant
+age, flowering timing and anatomical attachments remain unverified.
 """
 import collections
 import hashlib
@@ -16,7 +18,7 @@ import bpy
 from mathutils import Vector
 
 from growth_component_profiles import file_hash
-from growth_maple_profile import world_triangles
+from growth_maple_profile import source_components, world_triangles
 from triangle_roundtrip import match_triangles
 from growth_stages import (
     component_groups, ground_anchor, matches, meshes, reset_and_import,
@@ -28,6 +30,8 @@ SOURCE_HASH = '25f42918032947fd8c1a847daed6d1fd9a859dede65baab81c591b56c40668e9'
 EARLY_PROFILES = {'atPlanting': (.18, .12), 'year1': (.60, .52)}
 SOURCE_EXPECTED_TRIANGLES = 7206
 SOURCE_EXPECTED_FANS = 162
+SOURCE_EXPECTED_LEAF_BLADES = 143
+SOURCE_EXPECTED_BASE_STALKS = 19
 
 
 def profile_for_source(source, requested):
@@ -115,6 +119,62 @@ def compact_fans(obj, selected, anchor, key):
             'method': 'Whole source leaf groups translated to a shared basal cluster and ground plane; unproven upper attachments omitted; no new organs'}
 
 
+def ground_full_leaf_blades(obj, anchor, height):
+    """Ground whole atlas-identified leaf blades without moving flowering stalks.
+
+    The exact source UV inventory has 143 independent green leaf cards with
+    some tips above ground, 19 already grounded stem-strip stalks, and 228
+    upper components. Only leaf cards translate; the intact reproductive
+    arrangement and original stalk-to-upper placement remain untouched.
+    """
+    mesh = obj.data
+    matrix = obj.matrix_world.copy()
+    inverse = matrix.inverted()
+    uv_layer = mesh.uv_layers.active
+    if uv_layer is None:
+        raise RuntimeError('Siberian iris source atlas UVs are missing.')
+    leaves, stalks, upper = [], [], []
+    for indices, faces in source_components(mesh):
+        points = [matrix @ mesh.vertices[index].co for index in indices]
+        low, high = min(point.z for point in points), max(point.z for point in points)
+        if low <= anchor.z + .23 * height and high - low > .20 * height:
+            corners = [loop for face in faces for loop in mesh.loop_triangles[face].loops]
+            us = [uv_layer.data[loop].uv.x for loop in corners]
+            if .42 <= min(us) and max(us) <= .54:
+                leaves.append((indices, low))
+            elif 0. <= min(us) and max(us) <= .13:
+                stalks.append((indices, low))
+            else:
+                raise RuntimeError('Siberian iris basal group does not match the exact calibrated atlas.')
+        else:
+            upper.append(indices)
+    if (len(leaves),len(stalks),len(upper)) != (SOURCE_EXPECTED_LEAF_BLADES,SOURCE_EXPECTED_BASE_STALKS,228):
+        raise RuntimeError('Siberian iris full-source atlas and basal inventory mismatch.')
+    max_root_stalk_gap = max(abs(low-anchor.z) for _,low in stalks)
+    if max_root_stalk_gap > 5e-6:
+        raise RuntimeError('Source flowering stalks are not grounded; their upper assembly cannot be translated safely.')
+    max_correction = 0.
+    for indices, low in leaves:
+        offset = anchor.z - low
+        max_correction = max(max_correction, abs(offset))
+        for index in indices:
+            point = matrix @ mesh.vertices[index].co
+            point.z += offset
+            mesh.vertices[index].co = inverse @ point
+    mesh.update()
+    bases = [indices for indices,_ in leaves+stalks]
+    max_base_gap = max(abs(min((matrix @ mesh.vertices[index].co).z for index in indices)-anchor.z) for indices in bases)
+    if max_base_gap > 5e-6:
+        raise RuntimeError('Siberian iris full-stage basal geometry did not reach the shared ground plane.')
+    return ({'variant':'grounded-source-clump','retainedFanCount':len(bases),
+             'groundedFanCount':len(bases),'groundedIndependentLeafBlades':len(leaves),
+             'originalGroundedFlowerStalks':len(stalks),'originalUpperGroupsUnmoved':len(upper),
+             'maxLeafVerticalCorrectionSourceM':max_correction,
+             'maxFanBaseGapPreResizeM':max_base_gap,
+             'sourceAttachmentStatus':'Rooted original stalks and upper relative positions preserved; exact flower anatomy remains unverified.',
+             'method':'Translate whole independent source atlas leaf cards to the common ground plane; preserve original stalk and upper geometry'},bases)
+
+
 def generate_stage(source, growth, key, out, profile, include_usdz, include_preview):
     profile_for_source(source, profile)
     objects = reset_and_import(source)
@@ -132,6 +192,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     detail = {'kind': PROFILE, 'estimate': True,
               'organIdentity': 'Inferred basal fans and upper mesh components; anatomical attachments and cultivar identity unverified',
               'sourceFanCount': SOURCE_EXPECTED_FANS}
+    grounded_bases = None
     if key in EARLY_PROFILES:
         bm = bmesh.new()
         bm.from_mesh(obj.data)
@@ -157,16 +218,19 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         flower_changes = 'Vegetative illustration with unproven upper reproductive-or-foliage attachments omitted. Actual flowering depends on season and establishment; this is not a no-bloom prediction for the stage year.'
     else:
         expected_triangles = original['triangles']
-        detail.update({'variant': 'full-source-geometry', 'retainedFanCount': SOURCE_EXPECTED_FANS,
-                       'sourceAttachmentStatus': 'Original full source retained; upper anatomical contacts and base grounding are unverified.',
-                       'visualHold': 'The original flowering source has visually separated leaf bases. A botanically coherent grounded mature clump requires a verified source model.',
-                       'method': 'Retain complete original source geometry at catalog stage dimensions'})
+        grounded_detail, grounded_bases = ground_full_leaf_blades(obj, anchor, height)
+        detail.update(grounded_detail)
+        detail['visualHold'] = 'Grounded mature source correction requires independent actual visual review.'
         flower_changes = 'Full source morphology, including source flower appearance; actual season, age and cultivar unverified.'
     # The refined scenario already defines morphology; final fit is affine, so
     # the same transformation applies to each fan and its attached components.
     transformation = transform_stage(objects, milestone, milestone, anchor, original)
     if key in EARLY_PROFILES and detail['maxFanBaseGapPreResizeM'] * transformation['heightScale'] > 2e-6:
         raise RuntimeError('Siberian iris final resized leaf base is outside the ground tolerance.')
+    if grounded_bases is not None:
+        detail['maxFinalFanBaseGapM'] = max(abs(min((obj.matrix_world @ obj.data.vertices[index].co).z for index in indices)) for indices in grounded_bases)
+        if detail['maxFinalFanBaseGapM'] > 5e-6:
+            raise RuntimeError('Siberian iris mature stage failed final grounded leaf and stalk base check.')
     original_geometry = world_triangles(objects)
     for scene_object in list(bpy.context.scene.objects):
         if scene_object not in objects:
@@ -185,6 +249,10 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         detail['maxSerializedFanBaseGapBoundM'] = detail['maxFanBaseGapPreResizeM'] * transformation['heightScale'] + serialization_error
         if detail['maxSerializedFanBaseGapBoundM'] > 2e-6:
             raise RuntimeError('Siberian iris serialized leaf bases failed ground-plane verification.')
+    elif grounded_bases is not None:
+        detail['maxSerializedFanBaseGapBoundM'] = detail['maxFinalFanBaseGapM'] + serialization_error
+        if detail['maxSerializedFanBaseGapBoundM'] > 5e-6:
+            raise RuntimeError('Siberian iris mature serialized bases failed ground-plane verification.')
     detail.update({'serializedGeometryTrianglesVerified': len(original_geometry),
                    'maxLiveToSerializedTriangleCornerErrorM': serialization_error,
                    'serializedGeometryToleranceM': geometry_tolerance})
