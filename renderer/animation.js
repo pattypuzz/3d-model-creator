@@ -5,8 +5,8 @@ const $ = id => document.getElementById(id);
 const modes = {
   wind: 'Preview repeating movement from a grounded plant.',
   growth: 'Preview an illustrative change in plant size or form.',
-  season: 'Preview a seasonal transition.',
-  flower: 'Preview an illustrative flowering transition.',
+  season: 'Preview illustrative changes in seasonal foliage density.',
+  flower: 'Preview an illustrative flowering component transition.'
 };
 
 export function createAnimationController(api) {
@@ -16,6 +16,7 @@ export function createAnimationController(api) {
   let pane = null;
   let mixer = null;
   let clip = null;
+  let action = null;
   let playing = false;
   let active = false;
   let busy = false;
@@ -26,7 +27,7 @@ export function createAnimationController(api) {
   const status = (id, value) => { $(id).textContent = value; };
   const approved = () => ['approve', 'approved'].includes(job?.decision);
   const rejected = () => ['reject', 'rejected'].includes(job?.decision);
-  const availableUSDZ = () => ['ready', 'available', 'validated', 'supported', 'success'].includes(job?.usdzStatus);
+  const availableUSDZ = () => job?.usdzStatus === 'validated';
   function sync() {
     $('animation-asset').disabled = busy;
     $('animation-mode').disabled = busy;
@@ -34,10 +35,10 @@ export function createAnimationController(api) {
     $('animation-generate').disabled = busy || !$('animation-asset').value;
     $('animation-play').disabled = !clip;
     $('animation-scrub').disabled = !clip;
-    $('animation-approve').disabled = busy || !viewed || approved() || rejected();
-    $('animation-reject').disabled = busy || !viewed || approved() || rejected();
-    $('animation-glb').disabled = busy || !approved();
-    $('animation-usdz').disabled = busy || !approved() || !availableUSDZ();
+    $('animation-approve').disabled = busy || !clip || !viewed || approved() || rejected();
+    $('animation-reject').disabled = busy || !clip || !viewed || approved() || rejected();
+    $('animation-glb').disabled = busy || !clip || !approved();
+    $('animation-usdz').disabled = busy || !clip || !approved() || !availableUSDZ();
     status('animation-review-status', approved() ? 'Approved locally.' : rejected() ? 'Original retained.' : viewed ? 'Candidate inspected. Save your decision.' : 'Inspect the animation before deciding.');
     status('animation-usdz-status', job ? `Native USDZ: ${job.usdzStatus || 'unavailable'}${job.usdzError ? ' — ' + job.usdzError : ''}` : 'Native USDZ availability pending.');
     const evidence = $('animation-evidence');
@@ -64,7 +65,7 @@ export function createAnimationController(api) {
     viewed = false;
     mixer?.stopAllAction();
     pane?.dispose();
-    pane = mixer = clip = null;
+    pane = mixer = clip = action = null;
     $('animation-preview').replaceChildren();
     $('animation-scrub').value = 0;
     status('animation-time', '0.00 s');
@@ -73,7 +74,8 @@ export function createAnimationController(api) {
 
   function scrub(time) {
     if (!clip || !mixer) return;
-    mixer.setTime(Math.min(time, Math.max(0, clip.duration - 0.000001)));
+    action.reset().play();
+    mixer.setTime(Math.min(time, job?.mode === 'growth' ? clip.duration : Math.max(0, clip.duration - 0.000001)));
     $('animation-scrub').value = time;
     status('animation-time', time.toFixed(2) + ' s');
     pane.draw();
@@ -84,15 +86,16 @@ export function createAnimationController(api) {
     const interval = Math.min((now - previousTime) / 1000, 0.1);
     previousTime = now;
     mixer.update(interval);
-    const t = mixer.time % clip.duration;
+    const t = job?.mode === 'growth' ? Math.min(mixer.time, clip.duration) : mixer.time % clip.duration;
     $('animation-scrub').value = t;
     status('animation-time', t.toFixed(2) + ' s');
-    if (!viewed) {
+    if (!viewed && t > 0.05) {
       viewed = true;
       sync();
     }
     pane.draw();
-    frame = requestAnimationFrame(tick);
+    if (job?.mode === 'growth' && t >= clip.duration) stop();
+    else frame = requestAnimationFrame(tick);
   }
 
   async function read(id) {
@@ -110,21 +113,37 @@ export function createAnimationController(api) {
       }
       job = result.job;
       const model = gltf.scene;
-      const box = new THREE.Box3().setFromObject(model);
+      clip = gltf.animations[0];
+      const box = new THREE.Box3();
+      if (clip && clip.duration > 0) {
+        mixer = new THREE.AnimationMixer(model);
+        action = mixer.clipAction(clip);
+        if (job.mode === 'growth') {
+          action.setLoop(THREE.LoopOnce, 1);
+          action.clampWhenFinished = true;
+        }
+        action.play();
+        for (const sample of [0, clip.duration * 0.5, clip.duration - 0.000001]) {
+          action.reset().play();
+          mixer.setTime(sample);
+          model.updateMatrixWorld(true);
+          box.union(new THREE.Box3().setFromObject(model, true));
+        }
+        action.reset().play();
+        mixer.setTime(0);
+      } else {
+        clip = null;
+        box.setFromObject(model);
+      }
       const center = box.getCenter(new THREE.Vector3());
       const span = Math.max(...box.getSize(new THREE.Vector3()).toArray()) || 1;
       // A separate wrapper keeps the animation root's authored transform intact while framing.
       const wrapper = new THREE.Group();
       wrapper.add(model);
       pane = pairedModelPane($('animation-preview'), wrapper, center, span, false);
-      clip = gltf.animations[0];
-      if (clip && clip.duration > 0) {
-        mixer = new THREE.AnimationMixer(model);
-        mixer.clipAction(clip).play();
+      if (clip) {
         $('animation-scrub').max = clip.duration;
         scrub(0);
-      } else {
-        clip = null;
       }
       status('animation-preview-label', clip ? `${job.mode} · ${clip.duration.toFixed(2)} s` : 'No playable animation clip');
     } catch (error) {
@@ -193,7 +212,11 @@ export function createAnimationController(api) {
       status('animation-preview-label', 'Select a saved animation');
     }
   };
-  $('animation-mode').onchange = () => status('animation-mode-help', modes[$('animation-mode').value]);
+  $('animation-mode').onchange = () => {
+    const mode = $('animation-mode').value;
+    status('animation-mode-help', modes[mode]);
+    $('animation-autumn-label').hidden = mode !== 'season';
+  };
   $('animation-mode').onchange();
   $('animation-intensity').oninput = () => status('animation-intensity-value', Math.round(Number($('animation-intensity').value) * 100) + '%');
   $('animation-generate').onclick = async () => {
@@ -204,12 +227,13 @@ export function createAnimationController(api) {
     }
     status('animation-generation-status', 'Generating local candidate…');
     const result = await run(() => api.animationGenerate($('animation-asset').value, $('animation-mode').value,
-      { duration, intensity: Number($('animation-intensity').value) }), true);
+      { duration, intensity: Number($('animation-intensity').value), autumnColor: $('animation-autumn').checked }), true);
     if (result) status('animation-generation-status', 'Candidate saved.');
   };
   $('animation-play').onclick = () => {
     if (playing) return stop();
     if (!mixer) return;
+    if (job?.mode === 'growth' && mixer.time >= clip.duration) scrub(0);
     playing = true;
     previousTime = performance.now();
     status('animation-play', 'Pause');
@@ -217,8 +241,9 @@ export function createAnimationController(api) {
   };
   $('animation-scrub').oninput = () => {
     stop();
-    viewed = true;
-    scrub(Number($('animation-scrub').value));
+    const time = Number($('animation-scrub').value);
+    if (clip && time > 0.05) viewed = true;
+    scrub(time);
     sync();
   };
   for (const decision of ['approve', 'reject']) {

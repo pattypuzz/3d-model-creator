@@ -304,9 +304,10 @@
             <select id="animation-mode"><option value="wind">Wind</option><option value="growth">Growth</option><option value="season">Season</option><option value="flower">Flower</option></select>
             <p id="animation-mode-help" class="muted note"></p>
             <label for="animation-duration">Duration (seconds)</label>
-            <input type="number" id="animation-duration" min="1" max="30" step="1" value="4">
+            <input type="number" id="animation-duration" min="1" max="60" step="1" value="4">
             <label for="animation-intensity">Intensity <output id="animation-intensity-value">50%</output></label>
-            <input type="range" id="animation-intensity" min="0" max="1" step="0.05" value="0.5">
+            <input type="range" id="animation-intensity" min="0.05" max="1" step="0.05" value="0.5">
+            <label id="animation-autumn-label" class="check" hidden><input type="checkbox" id="animation-autumn"> Apply optional autumn tint</label>
             <button class="primary" id="animation-generate">Generate candidate</button>
             <p class="muted" id="animation-generation-status" role="status"></p>
             <hr><h3>Evidence</h3>
@@ -316,7 +317,7 @@
             <div class="growth-preview-header"><h3>Animation preview</h3><span class="muted" id="animation-preview-label">Select a saved animation</span></div>
             <div id="animation-preview" class="plant-media animation-media" aria-label="Interactive animation preview"><p>Select or generate an animation to inspect it.</p></div>
             <div class="animation-playback"><button id="animation-play" class="ghost" disabled>Play</button><input id="animation-scrub" type="range" min="0" max="1" step="0.01" value="0" disabled aria-label="Playback time"><output id="animation-time">0.00 s</output></div>
-            <p class="muted note">Drag to rotate, scroll to zoom. Scrub the clip to inspect motion throughout its duration.</p>
+            <p class="muted note">Drag to rotate, scroll to zoom. Scrub the clip to inspect motion throughout its duration. Growth plays once; other clips loop.</p>
             <hr>
             <div class="animation-review">
               <div><h3>Review candidate</h3><p id="animation-review-status" class="muted" role="status">Inspect a candidate before deciding.</p></div>
