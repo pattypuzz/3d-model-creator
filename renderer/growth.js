@@ -629,8 +629,8 @@ export function createGrowthController(api) {
       (technical?detailList:list).append(dt, dd);
     }
     append('Stage', stage() ? stageCaption() : null);
-    append('Scientific age verification', 'Unverified · exact ages require identity, site and age-specific plant evidence.', true);
-    append('Mature envelope', evidence.matureEnvelopeRepeated ? 'Catalog repeats its mature target for this stage. Plant survival, renewal and seasonal appearance are unverified.' : null, true);
+    append('Scientific age verification', 'Unverified · exact ages require identity, site and age-specific plant evidence.');
+    append('Mature envelope', evidence.matureEnvelopeRepeated ? 'Catalog repeats its mature target for this stage. Plant survival, renewal and seasonal appearance are unverified.' : null);
     append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · pre-flowering early stages' : null);
     append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
     append('Stage source', evidence.ageSource?.sourceName);
@@ -643,7 +643,7 @@ export function createGrowthController(api) {
     append('Source leaf fans retained', evidence.componentMorphology?.retainedFanCount);
     append('Grounded early leaf groups', evidence.componentMorphology?.groundedFanCount);
     append('Growth evidence hold', evidence.componentMorphology?.scienceHold, true);
-    append('Visual review hold', evidence.componentMorphology?.visualHold, true);
+    append('Visual review hold', evidence.componentMorphology?.visualHold);
     append('Visual review note', evidence.componentMorphology?.visualReviewNote, true);
     append('Source basal cluster radius (m)', evidence.componentMorphology?.sourceBaseRadiusM, true);
     append('Adjusted basal radius before scaling (m)', evidence.componentMorphology?.candidateBaseRadiusPreResizeM, true);
