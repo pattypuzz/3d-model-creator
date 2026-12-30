@@ -12,6 +12,8 @@ import bmesh
 import bpy
 from mathutils import Vector
 from mathutils.kdtree import KDTree
+from mathutils.bvhtree import BVHTree
+from triangle_roundtrip import match_triangles
 
 from growth_component_profiles import file_hash, get_atlas
 from growth_stages import (
@@ -25,12 +27,12 @@ SOURCE_HASHES = {
 }
 STAGES = ('atPlanting', 'year1', 'year3', 'year5', 'year10', 'year20', 'mature')
 PROFILES = {
-    'douglas-iris': ((.13, 0), (.68, .50), (.96, .95), (1, 1), (1, 1), (1, 1), (1, 1)),
-    'pineapple-guava': ((.16, 0), (.45, .35), (.77, .65), (.95, .95), (1, 1), (1, 1), (1, 1)),
+    'douglas-iris': ((.13, 0), (.68, .50), (1, 1), (1, 1), (1, 1), (1, 1), (1, 1)),
+    'pineapple-guava': ((.12, 0), (.25, 0), (.42, 0), (.60, 0), (.78, 0), (.92, 0), (1, 1)),
 }
-ROOT_LIMIT = {'douglas-iris': .18, 'pineapple-guava': .055}
-BRANCH_PARENT_LIMIT = {'douglas-iris': .10, 'pineapple-guava': .07}
-ATTACHMENT_LIMIT = {'douglas-iris': .075, 'pineapple-guava': .050}
+ROOT_LIMIT = {'douglas-iris': .18, 'pineapple-guava': .015}
+BRANCH_PARENT_LIMIT = {'douglas-iris': .10, 'pineapple-guava': .008}
+ATTACHMENT_LIMIT = {'douglas-iris': .075, 'pineapple-guava': .008}
 
 
 def profile_for_source(source, requested='auto'):
@@ -98,7 +100,7 @@ def discover_parts(obj, bm, kind):
         dominant = max(counts, key=counts.get) if counts else 'other'
         label = classify_part(kind, dominant, len(faces))
         parts.append({'index': index, 'verts': vertices, 'points': points,
-                      'center': center, 'lo': low, 'label': label})
+                      'center': center, 'lo': low, 'label': label, 'faces': faces})
     return parts
 
 
@@ -169,16 +171,21 @@ def choose_stems(stems, rooted, root_ids, parents, kind, anchor, height, fractio
     if fraction == 1:
         return {stem['index'] for stem in stems}
     if kind == 'pineapple-guava':
-        ranked = sorted(rooted, key=lambda stem: (
-            rank_key(stem, anchor, height) + .15 * (stem['center'].z - anchor.z) / height,
-            stem['index']))
-        chosen = {stem['index'] for stem in ranked[:max(3, round(fraction * len(stems)))]}
-        chosen |= root_ids
-        for index in list(chosen):
-            while index in parents:
-                index = parents[index]
-                chosen.add(index)
-        return chosen
+        # A parent-before-child breadth-first prefix gives nested scaffold levels.
+        children = collections.defaultdict(list)
+        for stem in rooted:
+            if stem['index'] in parents:
+                children[parents[stem['index']]].append(stem)
+        by_id = {stem['index']: stem for stem in rooted}
+        queue = sorted(root_ids, key=lambda index: (rank_key(by_id[index],anchor,height),index))
+        ordered = []
+        while queue:
+            index = queue.pop(0)
+            ordered.append(index)
+            queue.extend(part['index'] for part in sorted(children[index],
+                         key=lambda part: (rank_key(part,anchor,height),part['index'])))
+        count = max(len(root_ids), math.ceil(fraction*len(ordered)))
+        return set(ordered[:count])
     ranked = sorted((stem for stem in stems if stem['index'] in root_ids),
                     key=lambda stem: rank_key(stem, anchor, height))
     selected_roots = {stem['index'] for stem in ranked[:max(2, round(fraction * len(root_ids)))]}
@@ -239,7 +246,7 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
     component_counts = lambda subset: dict(collections.Counter(part['label'] for part in subset))
     retained_flowers = {part['attachment'] for part in keep if part['label'] == 'flower'}
     detail = {
-        'kind': kind, 'variant': 'pre-flowering' if key == 'atPlanting' or preflowering else 'stage-profile',
+        'kind': kind, 'variant': 'pre-flowering' if preflowering else 'stage-profile',
         'stemFraction': fraction, 'bloomGroupFraction': bloom_fraction,
         'sourceStemSegments': len(stems), 'sourceRootGroups': len(root_ids),
         'inferredRootedStemSegments': len(rooted),
@@ -258,6 +265,11 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
         'retainedComponents': component_counts(keep),
         'removedComponents': component_counts(discard),
     }
+    detail.update({'ageValidation': 'Unverified; catalog dimensions do not establish age.',
+                   'floweringValidation': 'Separate visual scenario; no plant-age flowering claim.',
+                   'maturePlateau': kind == 'douglas-iris' and key in STAGES[2:]})
+    if kind == 'pineapple-guava':
+        detail['scienceHold'] = 'Catalog year1 7.4 ft / mature 15 ft trajectory requires source review; envelope matching is not growth-rate validation.'
     if seed_grown:
         detail.update({
             'growthScenario': 'seed-grown-iris',
@@ -265,6 +277,59 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
             'scenarioBasis': 'USDA Plant Guide describes seed-grown propagation with flowering by the second year under its conditions. Early-stage vegetative fan choice is illustrative; dimensions and component proportions remain catalog-based estimates.',
         })
     return keep, discard, detail
+
+
+
+def guava_contacts(parts, keep, obj, anchor, height):
+    """Translate whole selected pieces onto source-near support; never cut faces."""
+    stems = [part for part in parts if part['label']=='stem']
+    roots, parents, _ = find_parent_links(stems,'pineapple-guava',anchor,height)
+    kept = {part['index']:part for part in keep}
+    offsets = {index:Vector() for index in roots}
+    inverse = obj.matrix_world.inverted()
+    surfaces = {}
+    maximum = 0.
+    def surface(part):
+        vertices = list(part['verts']); mapping = {v:i for i,v in enumerate(vertices)}
+        return BVHTree.FromPolygons([obj.matrix_world@v.co for v in vertices],
+               [tuple(mapping[v] for v in face.verts) for face in part['faces']], all_triangles=True)
+    for part in sorted((p for p in keep if p['label']=='stem'),key=lambda p:p['lo'].z):
+        index = part['index']
+        if index in roots:
+            continue
+        parent = parents.get(index)
+        if parent not in offsets or parent not in kept:
+            raise RuntimeError('Guava retained branch lacks a rooted retained parent.')
+        parent_surface = surfaces.setdefault(parent,surface(kept[parent]))
+        point = part['lo']+offsets[parent]
+        nearest_point,_,_,gap = parent_surface.find_nearest(point)
+        if nearest_point is None or gap>BRANCH_PARENT_LIMIT['pineapple-guava']*height:
+            raise RuntimeError('Guava branch requires unsupported contact displacement.')
+        offsets[index] = offsets[parent]+nearest_point-point
+        maximum = max(maximum,gap)
+        for vertex in part['verts']:
+            vertex.co = inverse@(obj.matrix_world@vertex.co+offsets[index])
+    for part in keep:
+        if part['label']=='stem':
+            continue
+        support = part['attachment']
+        if support not in kept:
+            raise RuntimeError('Guava foliage lacks retained support.')
+        offset = offsets[support]
+        for vertex in part['verts']:
+            vertex.co = inverse@(obj.matrix_world@vertex.co+offset)
+    return {'wholeBranchContactSnapped':len(offsets)-len(roots),
+            'maxLocalBranchContactSnapM':maximum,'newWoodCuts':0,
+            'contactLimit': 'Branch base points contact retained parent surfaces; foliage retains bounded source gaps, not welded attachment.'}
+
+
+def world_triangles(objects):
+    result=[]
+    for obj in objects:
+        obj.data.calc_loop_triangles()
+        points=[tuple(obj.matrix_world@v.co) for v in obj.data.vertices]
+        result.extend(tuple(points[i] for i in face.vertices) for face in obj.data.loop_triangles)
+    return result
 
 
 def generate_stage(source, growth, key, out, profile, include_usdz, include_preview, seed_grown=False):
@@ -292,6 +357,8 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'], seed_grown=seed_grown)
         if not keep:
             raise RuntimeError('Connected morphology selected no source geometry.')
+        if kind=='pineapple-guava' and key!='mature':
+            detail.update(guava_contacts(parts,keep,obj,anchor,original['heightM']))
         if discard:
             bmesh.ops.delete(bm, geom=[vertex for part in discard for vertex in part['verts']],
                              context='VERTS')
@@ -304,12 +371,17 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     for scene_object in list(bpy.context.scene.objects):
         if scene_object not in objects:
             bpy.data.objects.remove(scene_object, do_unlink=True)
+    before_export = world_triangles(objects)
     glb = out / (key + '.glb')
     exported = bpy.ops.export_scene.gltf(filepath=str(glb), export_format='GLB',
                                         export_texcoords=True, export_normals=True, export_extras=True)
     if 'FINISHED' not in exported or not glb.is_file():
         raise RuntimeError('Failed to export connected morphology stage ' + key)
-    actual = snapshot(reset_and_import(glb))
+    imported = reset_and_import(glb)
+    actual = snapshot(imported)
+    tolerance=max(3e-7,actual['heightM']*5e-7)
+    detail['maxSerializedTriangleCornerErrorM']=match_triangles(before_export,world_triangles(imported),tolerance)
+    detail['serializedGeometryTrianglesVerified']=len(before_export)
     if not matches(actual, milestone):
         raise RuntimeError('Roundtrip connected stage dimensions or grounding differ from target.')
     if actual['triangles'] > original['triangles']:
