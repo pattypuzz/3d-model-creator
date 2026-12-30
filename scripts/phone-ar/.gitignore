@@ -1,0 +1,8 @@
+# Caller-owned test samples and their local evidence
+Assets/
+assets.sha256
+CreatorPhoneAR.xcodeproj/
+*.jsonl
+latest-receipt.txt
+build/
+__pycache__/

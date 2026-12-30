@@ -1,0 +1,29 @@
+name: CreatorPhoneAR
+options:
+  deploymentTarget:
+    iOS: '18.0'
+targets:
+  CreatorPhoneAR:
+    type: application
+    platform: iOS
+    sources:
+      - path: ViewController.swift
+      - path: Assets
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CREATOR_AR_BUNDLE_ID)
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: 'Place two local Creator plant samples in your surroundings for AR testing.'
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: NO
+        DEVELOPMENT_TEAM: $(CREATOR_AR_TEAM_ID)
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: '5.0'
+schemes:
+  CreatorPhoneAR:
+    build:
+      targets:
+        CreatorPhoneAR: all
+    run:
+      config: Debug
