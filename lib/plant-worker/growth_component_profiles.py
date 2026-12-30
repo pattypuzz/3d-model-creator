@@ -309,28 +309,60 @@ def surface_contact(geometry, surface, boundary_only=False):
     return best
 
 
-def support_face_indices(geometry, surface):
-    """Identify actual parent surface triangles touched by a dependent organ."""
-    points,polygons,boundary,adjacent=geometry
-    edges=adjacent or [(a,b) for face in polygons for a,b in zip(face,face[1:]+face[:1])]
-    found=set()
-    for a,b in edges:
-        start,end=points[a],points[b]
-        vector=end-start
+def lowest_contact_height(geometry, surface):
+    """Witness a retained organ or child contact on the original stem surface."""
+    points, polygons, boundary, adjacent = geometry
+    edges = adjacent or [(a, b) for face in polygons for a, b in zip(face, face[1:] + face[:1])]
+    contacts = []
+    for a, b in edges:
+        start, end = points[a], points[b]
+        vector = end - start
         if vector.length:
-            hit,_,face,_=surface.ray_cast(start,vector.normalized(),vector.length)
-            if hit is not None:found.add(face)
-        for point in (start,(start+end)*.5,end):
-            nearest,_,face,distance=surface.find_nearest(point)
-            if nearest is not None and distance<=CONTACT_EPSILON:found.add(face)
-    return found
+            hit, _, _, _ = surface.ray_cast(start, vector.normalized(), vector.length)
+            if hit is not None:
+                contacts.append(hit.z)
+        for point in (start, (start + end) * .5, end):
+            nearest, _, _, distance = surface.find_nearest(point)
+            if nearest is not None and distance <= CONTACT_EPSILON:
+                contacts.append(nearest.z)
+    if not contacts:
+        raise RuntimeError('Unable to locate a retained dependent contact before stem trimming.')
+    return min(contacts)
+
+
+def trim_stem_tip(obj, bm, part, cutoff):
+    """Omit source geometry beyond a witnessed support plane, retaining source UVs."""
+    verts = list(part['verts'])
+    faces = list(part['faces'])
+    if max((obj.matrix_world @ vertex.co).z for vertex in verts) <= cutoff + CONTACT_EPSILON:
+        return False
+    edges = {edge for vertex in verts for edge in vertex.link_edges}
+    inverse = obj.matrix_world.inverted()
+    result = bmesh.ops.bisect_plane(
+        bm, geom=verts + list(edges) + faces,
+        dist=CONTACT_EPSILON * .1,
+        plane_co=inverse @ Vector((0., 0., cutoff)),
+        plane_no=(obj.matrix_world.to_3x3().transposed() @ Vector((0., 0., 1.))).normalized(),
+        clear_outer=True, clear_inner=False,
+    )
+    remaining = {vertex for vertex in verts if vertex.is_valid}
+    remaining.update(item for item in result['geom_cut'] if isinstance(item, bmesh.types.BMVert) and item.is_valid)
+    if not remaining:
+        raise RuntimeError('Stem trimming removed an entire supported source component.')
+    remaining_faces = {face for vertex in remaining for face in vertex.link_faces}
+    bmesh.ops.triangulate(bm, faces=list(remaining_faces))
+    part['verts'] = list(remaining)
+    part['faces'] = tuple({face for vertex in remaining for face in vertex.link_faces})
+    if not part['faces']:
+        raise RuntimeError('Stem trimming removed all supported source faces.')
+    return True
 
 
 def translated_geometry(geometry, offset):
     return ([point+offset for point in geometry[0]],*geometry[1:])
 
 
-def rooted_stage_parts(obj, parts, kind, key, anchor, height):
+def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height):
     fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
     stems=[part for part in parts if part['label']=='stem']
     by_id={part['index']:part for part in stems}
@@ -465,6 +497,9 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         keep_by_stem[index].extend(candidates[card_id] for card_id in sorted(links))
         flower_omissions+=len(candidates)-len(links)
     keep_bloom={index for index in keep_bloom if index in flower_offsets}
+    if kind=='silver-bush-lupine':
+        for index in chosen-keep_bloom:
+            keep_by_stem[index]=[part for part in keep_by_stem[index] if part['label']!='support-detail']
     # Eliminate unsupported naked terminal stems; preserve any stem needed to
     # support a retained descendant, independently of its own foliage.
     initial_chosen=set(chosen)
@@ -500,89 +535,50 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
     if any(gap>CONTACT_EPSILON for gap in stem_gaps+organ_gaps):
         raise RuntimeError('Rooted source cohort failed its post-translation surface contact check.')
     inverse=obj.matrix_world.inverted()
-    lavender_affines={}
-    if kind=='lavender':
-        for index in chosen:
-            foliage=[point.z for part in keep_by_stem[index] if part['label']=='foliage' for point in part['points']]
-            stem=by_id[index]
-            base=stem['lo'].z+offsets[index].z
-            span=max(point.z for point in stem['points'])-stem['lo'].z
-            leafy_ratio=min(1.,max(0.,(max(foliage,default=stem['lo'].z)-stem['lo'].z)/max(span,1e-6)))
-            if index in keep_bloom:
-                factor={'atPlanting':.62,'year1':.65,'year3':.85}[key]
-            else:
-                # Reduce long, sparsely leafy shoots most strongly. A single
-                # affine transform preserves contact for every attached organ.
-                floor,weight={'atPlanting':(.16,.50),'year1':(.34,.50),'year3':(.63,.32)}[key]
-                factor=floor+weight*leafy_ratio
-            lavender_affines[index]=(base,factor)
     for part in keep:
         index=part['attachment'];offset=offsets[index]
         if part['label']=='flower':offset=offset+flower_offsets[index]
         elif part['label']!='stem':offset=offset+part['snap']
         for vertex in part['verts']:
-            point=obj.matrix_world @ vertex.co+offset
-            if kind=='lavender':
-                base,factor=lavender_affines[index]
-                point.z=base+(point.z-base)*factor
-            vertex.co=inverse @ point
-    if kind=='lavender':
-        # The common shoot affine preserves attachment in principle; verify
-        # the actual BMesh contacts and reject any unsupported displacement.
+            vertex.co=inverse @ (obj.matrix_world @ vertex.co+offset)
+    stem_tips_trimmed=0
+    if kind in ('lavender','silver-bush-lupine'):
+        # Preserve the native dimensions of leaves and supporting axes. A
+        # leafless reproductive extension must be removed, not compressed into
+        # a broad green spike. Every retained descendant contributes a support
+        # witness, including directly attached child stems.
         actual_geometry={part['index']:part_geometry(obj,part) for part in keep}
         actual_surfaces={index:surface_for(actual_geometry[index]) for index in chosen}
-        reseat=[]
+        children=collections.defaultdict(list)
         for index in chosen:
+            if parents[index] is not None:
+                children[parents[index]].append(index)
+        for index in sorted(chosen-keep_bloom):
+            support=actual_surfaces[index]
+            dependent_ids=[part['index'] for part in keep_by_stem[index]] + children[index]
+            if not dependent_ids:
+                raise RuntimeError('Selected stem lacks a retained dependent organ or branch.')
+            last_contact=max(lowest_contact_height(actual_geometry[dependent],support) for dependent in dependent_ids)
+            cutoff=max(last_contact,by_id[index]['lo'].z+offsets[index].z)+cap
+            stem_tips_trimmed+=trim_stem_tip(obj,bm,by_id[index],cutoff)
+        # Recompute against the actual cut BMesh triangles. Any loss of a
+        # retained native contact rejects this stage rather than hiding drift.
+        actual_geometry={part['index']:part_geometry(obj,part) for part in keep}
+        actual_surfaces={index:surface_for(actual_geometry[index]) for index in chosen}
+        stem_gaps=[]
+        organ_gaps=[]
+        for index in chosen:
+            if parents[index] is not None:
+                gap,_=surface_contact(actual_geometry[index],actual_surfaces[parents[index]],True)
+                stem_gaps.append(gap)
             for part in keep_by_stem[index]:
-                if part['label']=='flower':continue
-                geometry_now=actual_geometry[part['index']]
-                gap,delta=surface_contact(geometry_now,actual_surfaces[index])
-                if gap>2*cap:raise RuntimeError('Lavender juvenile shoot compression would detach source foliage.')
-                for vertex in part['verts']:
-                    vertex.co=inverse @ (obj.matrix_world @ vertex.co+delta)
-                measured,_=surface_contact(part_geometry(obj,part),actual_surfaces[index])
-                if measured>CONTACT_EPSILON:raise RuntimeError('Lavender deformed foliage failed surface contact check.')
-                reseat.append(measured)
-        # In the vegetative illustration, shorten only the naked green stem
-        # beyond all actual contacted support triangle vertices. Every
-        # supporting triangle remains geometrically unchanged.
-        stem_tips_shortened=0
-        for index in chosen:
-            stem_geometry=part_geometry(obj,by_id[index])
-            support_surface=surface_for(stem_geometry)
-            face_ids=set()
-            foliage=[part for part in keep_by_stem[index] if part['label']=='foliage']
-            for part in foliage:
-                face_ids.update(support_face_indices(part_geometry(obj,part),support_surface))
-            if not face_ids:
-                raise RuntimeError('Lavender vegetative shoot lacks identifiable support triangles.')
-            cutoff=max(stem_geometry[0][vertex].z for face_id in face_ids for vertex in stem_geometry[1][face_id])
-            factor={'atPlanting':.04,'year1':.12,'year3':.28}[key]
-            changed=False
-            for vertex in by_id[index]['verts']:
-                point=obj.matrix_world @ vertex.co
-                if point.z>cutoff+CONTACT_EPSILON:
-                    point.z=cutoff+(point.z-cutoff)*factor
-                    vertex.co=inverse @ point
-                    changed=True
-            if changed:stem_tips_shortened+=1
-            deformed_surface=surface_for(part_geometry(obj,by_id[index]))
-            for part in foliage:
-                measured,_=surface_contact(part_geometry(obj,part),deformed_surface)
-                if measured>CONTACT_EPSILON:
-                    raise RuntimeError('Lavender protected support triangles lost foliage contact.')
-                reseat.append(measured)
-        # The current exact lavender early-stage source is illustrated in a
-        # vegetative season; later full source is a separate flowering state.
-        for index in chosen & keep_bloom:
-            cards={part['index']:part for part in keep_by_stem[index] if part['label']=='flower'}
-            for card_id,part in cards.items():
-                link=flower_links[card_id]
-                support=actual_surfaces[index] if link is None else surface_for(actual_geometry[link])
-                measured,_=surface_contact(actual_geometry[card_id],support)
-                if measured>CONTACT_EPSILON:raise RuntimeError('Lavender compressed bloom cohort failed contact; visual review required.')
-                reseat.append(measured)
-        organ_gaps=reseat
+                support=actual_surfaces[index]
+                if part['label']=='flower' and flower_links[part['index']] is not None:
+                    support=surface_for(actual_geometry[flower_links[part['index']]])
+                gap,_=surface_contact(actual_geometry[part['index']],support)
+                organ_gaps.append(gap)
+        if any(gap>CONTACT_EPSILON for gap in stem_gaps+organ_gaps):
+            raise RuntimeError('Terminal source trimming failed final native surface contact verification.')
     return keep,discard,{
         'kind':kind,'variant':variant,'stemFraction':fraction,'bloomGroupFraction':bloom_fraction,
         'sourceStemSegments':len(stems),'sourceRootGroups':len(roots),'retainedStemSegments':len(chosen),
@@ -603,9 +599,9 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
         **({'visualHold':'Independent actual visual review found blunt compressed spikes and bare rods in young lavender.'} if kind=='lavender' and key in ('atPlanting','year1','year3') else {}),
         **({'visualHold':'Independent actual visual review found unsupported-looking naked terminal rods in young silver bush lupine.'} if kind=='silver-bush-lupine' and key in ('atPlanting','year1') else {}),
-        'juvenileShootCompression':kind=='lavender',
-        **({'vegetativeStemTipsShortened':stem_tips_shortened,'vegetativeTipMethod':'Compress only stem vertices above all measured foliage support triangles; lower contact triangles unchanged.'} if kind=='lavender' else {}),
-        **({'juvenileShootTransform':'Whole-shoot affine shared by stem and foliage, followed by shortening only unsupported upper stem tips; leafy short source shoots ranked first.'} if kind=='lavender' else {}),
+        'juvenileShootCompression':False,
+        **({'vegetativeStemTipsShortened':stem_tips_trimmed,'vegetativeTipMethod':'Cut nonflowering terminal stem geometry above measured retained dependent contacts with one source ring allowance; remeasure all contacts.'} if kind in ('lavender','silver-bush-lupine') else {}),
+        **({'juvenileShootTransform':'Whole leafy source shoots translated to ground, with unsupported terminal extensions cut; native leaf card dimensions retained before final crown fit.'} if kind=='lavender' else {}),
         **({'sourceReproductiveAtlasBound':True,'reproductiveScenario':'Source gray bud tiles and purple petals both classified as reproductive; stem-strip details alone do not justify retaining unsupported terminal stems.'} if kind=='silver-bush-lupine' else {}),
         **({'visualReviewNote':'Source has angular lower wood; actual lower-crown leaf-bearing rooted branches are prioritized while preserving the intact woody scaffold. Exact cultivar and juvenile naturalism require visual review.'} if kind=='hydrangea' and key in ('atPlanting','year1') else {}),
         'seasonScenario':'Illustrative vegetative season; independent of landscape age' if not chosen & keep_bloom else 'Illustrative flowering-season source cohorts; independent of landscape age',
@@ -663,7 +659,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
         rooted=kind in SOURCE_RING_CAP and (fraction<1 or bloom_fraction<1)
         if rooted:
-            keep,discard,detail=rooted_stage_parts(obj,parts,kind,key,anchor,height)
+            keep,discard,detail=rooted_stage_parts(obj,bm,parts,kind,key,anchor,height)
             compact=True
         else:
             stems, parents = assign_attachments(parts, kind, height)
