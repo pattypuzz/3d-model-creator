@@ -209,6 +209,11 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
     root_ids, parents, parent_distances = find_parent_links(stems, kind, anchor, height)
     rooted = [stem for stem in stems if root_of(stem['index'], parents) in root_ids]
     chosen = choose_stems(stems, rooted, root_ids, parents, kind, anchor, height, fraction)
+    if kind == 'pineapple-guava' and key != 'mature':
+        counts = [len(choose_stems(stems,rooted,root_ids,parents,kind,anchor,height,f))
+                  for f,_ in PROFILES[kind][:-1]]
+        if len(chosen-root_ids)<2 or any(later<=earlier for earlier,later in zip(counts,counts[1:])):
+            raise RuntimeError('Pineapple guava source held: supported rooted graph cannot produce distinct developing scaffolds; refusing lone-trunk or repeated juvenile geometry.')
 
     flowers = collections.defaultdict(list)
     max_distance = ATTACHMENT_LIMIT[kind] * height
@@ -248,6 +253,8 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
                 retain = False
         (keep if retain else discard).append(part)
 
+    if kind == 'pineapple-guava' and key != 'mature' and not any(part['label']=='foliage' for part in keep):
+        raise RuntimeError('Pineapple guava source held: no safely supported foliage remains on the juvenile scaffold.')
     component_counts = lambda subset: dict(collections.Counter(part['label'] for part in subset))
     retained_flowers = {part['attachment'] for part in keep if part['label'] == 'flower'}
     detail = {
