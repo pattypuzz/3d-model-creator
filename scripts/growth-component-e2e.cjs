@@ -39,10 +39,11 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         await page.getByText(/photos attached for the next growth set/).waitFor({timeout:30000});
       }
       await page.locator('#growth-generate').click();
-      if(slug==='pineapple-guava'){
-        await page.locator('#growth-status').filter({hasText:/Pineapple guava source held/}).waitFor({timeout:180000});
+      if(slug==='pineapple-guava'||slug==='flowerkisser-after-midnight-english-lavender'){
+        const message=slug==='pineapple-guava'?/Pineapple guava source held/:/Lavender.*(?:detach|contact)/i;
+        await page.locator('#growth-status').filter({hasText:message}).waitFor({timeout:180000});
         assert.equal((await page.evaluate(()=>window.gen3d.growthList())).some(item=>item.assetId===asset.assetId),false);
-        console.log('EXPECTED SOURCE HOLD pineapple-guava');
+        console.log('EXPECTED SOURCE HOLD',slug);
         continue;
       }
       const deadline=Date.now()+600000;
