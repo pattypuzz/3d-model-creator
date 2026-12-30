@@ -1,0 +1,123 @@
+/** Live read-only catalog and Material Studio smoke in an isolated packaged profile. */
+const { _electron } = require('playwright-core');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { parseGlb } = require('../lib/plantEnhancement');
+const [executable, output, shots] = process.argv.slice(2);
+if (!executable || !output || !shots) throw new Error('Provide packaged executable, output directory and screenshot directory.');
+
+(async () => {
+  const root = await fs.mkdtemp(path.join(await fs.realpath(output), 'ui-workflow-catalog-'));
+  for (const dir of ['userData','documents']) await fs.mkdir(path.join(root, dir));
+  await fs.mkdir(shots, {recursive:true});
+  const app = await _electron.launch({executablePath:executable,args:[],env:{...process.env,NODE_ENV:'test',ISCAPE_PLANT_E2E_ROOT:root},timeout:60000});
+  const receipt = {root,searches:[],imports:[]};
+  try {
+    const page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error' && /Shader Error|VALIDATE_STATUS/.test(message.text())) errors.push(message.text()); });
+    const identity = await app.evaluate(({app}) => ({packaged:app.isPackaged,profile:app.getPath('userData'),package:app.getAppPath()}));
+    assert.ok(identity.packaged); assert.equal(identity.profile,path.join(root,'userData'));
+    const loc = id => page.locator('#'+id);
+    const tab = name => page.locator(`[data-tab="${name}"]`).click();
+    const rows = () => loc('catalog-results').locator('.plant-record');
+    const status = () => loc('catalog-status');
+    const done = () => status().filter({hasText:/plant records|No plants found|Catalog read failed/}).waitFor({timeout:120000});
+    async function search(query) {
+      await loc('catalog-search').fill(query);
+      await page.getByRole('button',{name:'Find plant',exact:true}).click();
+      await done();
+      const names = await rows().allTextContents();
+      const record = {query,count:names.length,next:await loc('catalog-next').isEnabled(),status:await status().innerText(),names};
+      receipt.searches.push(record);
+      console.log('SEARCH',query,record.count,record.status,'next',record.next);
+      return names;
+    }
+    async function importOne(slug,id) {
+      await rows().filter({has:page.getByText(new RegExp(`^${slug} ·`))}).getByRole('button',{name:'Select',exact:true}).click();
+      const boxes = await loc('catalog-detail').locator('input[type=checkbox]').all();
+      for (const box of boxes) if (await box.isChecked()) await box.uncheck();
+      await page.locator(`input[value="${id}"]`).check();
+      await page.getByRole('button',{name:'Import selected assets'}).click();
+      await loc('plant-enhance').waitFor({timeout:120000});
+      const asset = (await page.evaluate(()=>window.gen3d.plantList())).find(item=>item.catalogAssetId===id);
+      assert.ok(asset,await status().innerText());
+      receipt.imports.push({catalogAssetId:id,kind:asset.kind,sha256:asset.versions[0].sha256,arReference:!!asset.arReference});
+      console.log('IMPORT',id,asset.kind,asset.versions[0].sha256);
+      return asset;
+    }
+    await tab('catalog');
+    assert.ok((await search('hydrangea')).some(name=>name.includes('climbing-hydrangea')));
+    assert.ok((await search('climbing hydrangea')).some(name=>name.includes('climbing-hydrangea')));
+    await page.screenshot({path:path.join(shots,'climbing-hydrangea.png')});
+    await importOne('climbing-hydrangea','climbing-hydrangea:cutout:0');
+    await tab('catalog');
+    assert.ok((await search('HYDRAN')).length > 0);
+    assert.ok((await search('Hydrangea petiolaris')).some(name=>name.includes('climbing-hydrangea')));
+    assert.equal((await search('zzq-no-plant-999')).length,0);
+    assert.equal(await status().innerText(),'No plants found');
+    assert.equal(await loc('catalog-next').isEnabled(),false);
+    const first = await search('map');
+    assert.ok(first.some(name=>name.includes('maple')));
+    const broad = await search('a');
+    assert.equal(broad.length,50); assert.ok(await loc('catalog-next').isEnabled());
+    await loc('catalog-next').click(); await done();
+    const second = await rows().allTextContents();
+    assert.ok(second.length > 0 && second.every(name=>!broad.includes(name)));
+    await app.evaluate(() => {
+      const original = globalThis.fetch;
+      globalThis.fetch = async (url,options) => {
+        if (String(url).startsWith('https://firestore.googleapis.com/')) return new Response('',{status:503});
+        return original(url,options);
+      };
+      globalThis.restoreCatalogFetch = () => { globalThis.fetch = original; };
+    });
+    await loc('catalog-next').click(); await done();
+    assert.match(await status().innerText(),/HTTP 503/);
+    assert.equal(await loc('catalog-next').isEnabled(),false);
+    assert.equal(await loc('catalog-next').isVisible(),false);
+    console.log('SEARCH PAGINATION AND ERROR RESET PASS');
+    await app.evaluate(()=>globalThis.restoreCatalogFetch());
+    assert.ok((await search('maple')).some(name=>name.includes('japanese-laceleaf-maple')));
+    const model = await importOne('japanese-laceleaf-maple','japanese-laceleaf-maple:model:1');
+    assert.equal(model.kind,'model3d');
+    await tab('material');
+    const mat = id => loc('material-'+id);
+    await mat('asset').selectOption(model.assetId);
+    await mat('index:enabled').waitFor({timeout:60000});
+    await mat('generate-albedo').check();
+    await mat('generate').click();
+    await mat('map-status').filter({hasText:'Candidate created'}).waitFor({timeout:90000});
+    await mat('status').filter({hasText:'pbr-maps'}).waitFor({timeout:60000});
+    const manifest = (await page.evaluate(()=>window.gen3d.plantList())).find(item=>item.assetId===model.assetId);
+    const candidate = manifest.versions.findLast(version=>version.recipe==='pbr-maps');
+    assert.ok(candidate?.evidence.maps.albedo && candidate.evidence.maps.normal && candidate.evidence.maps.roughness);
+    assert.equal(candidate.evidence.originalGeometryAndUVsPreserved,true);
+    assert.equal(candidate.evidence.originalAlphaPreserved,true);
+    assert.equal(candidate.evidence.calibration.name,'japanese-laceleaf-maple');
+    const current = await page.evaluate(({assetId,versionId})=>window.gen3d.plantReadVersion(assetId,versionId),{assetId:model.assetId,versionId:candidate.versionId});
+    const source = await page.evaluate(({assetId,versionId})=>window.gen3d.plantReadVersion(assetId,versionId),{assetId:model.assetId,versionId:model.originalVersionId});
+    const sourceBytes = Buffer.from(source.bytes), resultBytes = Buffer.from(current.bytes);
+    const original = parseGlb(sourceBytes), result = parseGlb(resultBytes);
+    assert.ok(result.remaining.subarray(8,original.remaining.length).equals(original.remaining.subarray(8)));
+    assert.equal(createHash('sha256').update(resultBytes).digest('hex'),candidate.sha256);
+    await fs.writeFile(path.join(root,'maple-original.glb'),sourceBytes);
+    await fs.writeFile(path.join(root,'maple-candidate.glb'),resultBytes);
+    receipt.material = candidate.evidence;
+    await mat('preset').selectOption('daylight');
+    await page.screenshot({path:path.join(shots,'maple-pbr.png')});
+    await mat('season').selectOption('autumn');
+    await mat('leaf-light').check();
+    await mat('sun-angle').fill('220');
+    await page.screenshot({path:path.join(shots,'maple-autumn-backlight.png')});
+    await mat('season').selectOption('spring');
+    await page.screenshot({path:path.join(shots,'maple-spring.png')});
+    assert.deepEqual(errors,[]);
+    console.log('PBR PASS',JSON.stringify({maps:Object.keys(candidate.evidence.maps),regions:Object.keys(candidate.evidence.profileEvidence),sourceAlpha:candidate.evidence.sourceAlphaSha256,candidate:candidate.sha256}));
+    console.log('PACKAGED APP PASS',identity.package,root);
+    await fs.writeFile(path.join(root,'receipt.json'),JSON.stringify(receipt,null,2));
+  } finally { await app.close(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});

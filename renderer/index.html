@@ -158,8 +158,8 @@
     <section id="plant-workspace" class="view plant-workspace" aria-label="Plant Enhancement">
       <div id="plant-catalog" class="plant-page" hidden>
         <div class="plant-heading"><div><h2>Catalog</h2><p>iScape catalog platform · playground · read-only</p></div><button id="catalog-refresh" class="ghost" data-help="Reload plant records from the clean Firebase hub.">Refresh catalog</button></div>
-        <form id="catalog-search-form" class="plant-toolbar"><input id="catalog-search" aria-label="Exact catalog plant slug" placeholder="Exact plant slug (e.g. birds-nest-fern)" /><button class="primary" data-help="Fetch this exact record ID from the clean hub.">Find plant</button><button id="catalog-browse" type="button" class="ghost">Browse</button></form>
-        <div class="plant-columns"><div class="plant-card plant-scroll"><p id="catalog-status" role="status">Connect to browse owned catalog assets.</p><div id="catalog-results"></div><button id="catalog-next" class="ghost" hidden>Next page</button></div><aside id="catalog-detail" class="plant-card plant-scroll"><p class="muted">Select a plant to inspect exact cutout and model variants.</p></aside></div>
+        <form id="catalog-search-form" class="plant-toolbar"><input id="catalog-search" aria-label="Search plants by name or ID" placeholder="Search by common name, botanical name or ID" /><button class="primary" data-help="Find matching plants in the clean catalog hub.">Find plant</button><button id="catalog-browse" type="button" class="ghost">Browse</button></form>
+        <div class="plant-columns"><div class="plant-card plant-scroll"><p id="catalog-status" role="status">Connect to browse owned catalog assets.</p><div id="catalog-results"></div><button id="catalog-next" class="ghost" hidden disabled>Next page</button></div><aside id="catalog-detail" class="plant-card plant-scroll"><p class="muted">Select a plant to inspect exact cutout and model variants.</p></aside></div>
       </div>
       <div id="plant-enhance" class="plant-page" hidden>
         <div class="plant-heading"><div><h2>Enhance</h2><p id="plant-identity">Choose a local or catalog asset.</p></div><button id="plant-import" class="ghost" data-help="Copy local assets into immutable workspace versions.">Import local assets</button></div>
@@ -314,7 +314,7 @@
             <label for="material-backdrop">Landscape photo · backdrop</label><input id="material-backdrop" type="file" accept="image/*" title="Local background photo, independent of lighting"><button id="material-clear-backdrop" class="ghost">Clear backdrop</button>
             <label for="material-hdri">HDRI environment · lighting</label><input id="material-hdri" type="file" accept=".hdr" title="Local Radiance HDR environment for reflections and illumination"><button id="material-clear-hdri" class="ghost">Clear HDRI</button>
             <label for="material-season">Seasonal appearance</label><select id="material-season"><option value="source">Source appearance</option><option value="spring">Spring</option><option value="summer">Summer</option><option value="autumn">Autumn</option><option value="winter">Winter</option></select>
-            <p id="material-season-note" class="muted"></p><button id="material-open-animation" class="ghost">Open Animation Studio</button>
+            <label><input id="material-leaf-light" type="checkbox" disabled> Preview leaf backlighting (after)</label><p id="material-season-note" class="muted"></p><button id="material-open-animation" class="ghost">Open Animation Studio</button>
           </aside>
           <div class="plant-card material-edit-controls">
             <h3>Material maps</h3>
@@ -322,8 +322,8 @@
               <label>Material<select id="material-index" aria-label="Material index"></select></label>
               <label>Surface profile<select id="material-profile" title="Controls conservative map inference; inspect the source atlas first"><option value="mixed">Mixed botanical atlas</option><option value="leaf">Leaf / foliage</option><option value="bark">Bark / woody surface</option></select></label>
             </div>
-            <div class="material-map-options"><label><input id="material-generate-normal" type="checkbox" checked> Normal detail</label><label><input id="material-generate-roughness" type="checkbox" checked> Roughness</label></div>
-            <button id="material-generate" class="primary" title="Infer missing maps locally while preserving the source atlas, alpha and geometry">Generate missing maps</button>
+            <div class="material-map-options"><label><input id="material-generate-normal" type="checkbox" checked> Normal detail</label><label><input id="material-generate-roughness" type="checkbox" checked> Roughness</label><label><input id="material-generate-albedo" type="checkbox"> Reduce baked contrast (albedo)</label></div>
+            <button id="material-generate" class="primary" title="Infer local maps and optionally correct albedo while preserving source alpha and geometry">Generate material candidate</button>
             <p class="muted">Generated detail is inferred from the source texture. Review against a real photograph before approval.</p>
             <div class="material-form-grid">
               <label>Roughness <input id="material-roughness" type="number" min="0" max="1" step=".05" placeholder="Keep"></label>

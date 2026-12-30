@@ -27,6 +27,7 @@ export function pairedModelPane(host,model,center,span,light){
 export function createPlantController(api, navigate){
   let assets=[],selected=null,versionId=null,choice=null,fromQueue=false,light=false,previews=[],urls=[],epoch=0,pageToken=null,plants=[],busy=false;
   let activePage=null, activeJob=null, savingDecision=false, exporting=false;
+  let catalogQuery = "", catalogRequest = 0;
   const status=(id,message)=>{$(id).textContent=message;};
 
   function clearPreview(){
@@ -241,7 +242,36 @@ export function createPlantController(api, navigate){
     }
     if(!pending)list.append(element('p','No pending candidates. Create one in Enhance.','muted'));
   }
-  async function catalog(query='',next=''){status('catalog-status','Reading the clean catalog hub…');$('catalog-detail').replaceChildren(element('p','Select a plant record.','muted'));try{const result=await api.catalogList({query,pageToken:next});plants=result.plants;pageToken=result.nextPageToken;$('catalog-next').hidden=!pageToken;const list=$('catalog-results');list.replaceChildren();for(const p of plants){const row=element('div',undefined,'plant-record'),detail=element('div');detail.append(element('strong',p.name),element('small',`${p.slug} · ${p.botanicalName}`),element('small',`2D ${p.quality2d?.tier||'unscored'} · 3D ${p.quality3d?.tier||'unscored'}`));row.append(detail,action('Select',()=>selectRecord(p),'Inspect exact asset IDs, license and source variants.'));list.append(row);}status('catalog-status',`${plants.length} plant records · playground hub · read-only`);}catch(e){status('catalog-status',e.message);$('catalog-results').replaceChildren();}}
+  async function catalog(query='',next='') {
+    const request = ++catalogRequest;
+    catalogQuery = query;
+    pageToken = null;
+    $('catalog-next').disabled = true;
+    $('catalog-next').hidden = true;
+    $('catalog-results').replaceChildren();
+    $('catalog-detail').replaceChildren(element('p','Select a plant record.','muted'));
+    status('catalog-status','Reading the clean catalog hub…');
+    try {
+      const result = await api.catalogList({query,pageToken:next});
+      if (request !== catalogRequest) return;
+      plants = result.plants;
+      pageToken = result.nextPageToken;
+      $('catalog-next').hidden = !pageToken;
+      $('catalog-next').disabled = !pageToken;
+      const list = $('catalog-results');
+      for (const p of plants) {
+        const row = element('div',undefined,'plant-record'), detail = element('div');
+        detail.append(element('strong',p.name),element('small',`${p.slug} · ${p.botanicalName}`),element('small',`2D ${p.quality2d?.tier||'unscored'} · 3D ${p.quality3d?.tier||'unscored'}`));
+        row.append(detail,action('Select',()=>selectRecord(p),'Inspect exact asset IDs, license and source variants.'));
+        list.append(row);
+      }
+      status('catalog-status',plants.length ? `${plants.length} plant records · playground hub · read-only` : 'No plants found');
+    } catch (error) {
+      if (request !== catalogRequest) return;
+      plants = [];
+      status('catalog-status',error.message);
+    }
+  }
   function selectRecord(p){const detail=$('catalog-detail');detail.replaceChildren(element('h3',p.name),element('p',p.slug,'muted'),element('p',p.botanicalName));const form=element('form');for(const a of p.assets){const row=element('label',undefined,'plant-record'),cb=element('input');cb.type='checkbox';cb.value=a.assetId;cb.disabled=!a.available;cb.checked=a.available&&a.primary;const text=element('div');text.append(element('strong',`${a.kind==='cutout'?'2D cutout':'3D model'}${a.variant?' · '+a.variant:''}`),element('small',a.assetId),element('small',`${a.license||'unknown license'} · ${a.quality?.tier||'unscored'}${a.available?'':' · unavailable'}`));row.append(cb,text);form.append(row);}const importButton=element('button','Import selected assets','primary');importButton.type='submit';form.append(importButton);form.addEventListener('submit',async e=>{e.preventDefault();const assetIds=[...form.querySelectorAll('input:checked')].map(x=>x.value);if(!assetIds.length)return;importButton.disabled=true;status('catalog-status','Copying exact catalog assets to the local workspace…');try{const results=await api.catalogImport(p.slug,assetIds);const ok=results.filter(r=>r.asset);const failed=results.filter(r=>r.error);status('catalog-status',`${ok.length} imported${failed.length?`; ${failed.map(r=>r.error).join(' • ')}`:''}`);if(ok.length&&!failed.length&&activePage==='catalog'){selected=ok[0].asset;versionId=selected.originalVersionId;fromQueue=false;navigate('enhance');}}catch(e){status('catalog-status',e.message);}finally{importButton.disabled=false;}});detail.append(form);}
   async function pollJob(job){
     if(typeof api.plantJobStatus!=='function'||activeJob!==job)return;
@@ -302,9 +332,9 @@ export function createPlantController(api, navigate){
   };
 
   $('catalog-search-form').addEventListener('submit',e=>{e.preventDefault();catalog($('catalog-search').value.trim());});
-  $('catalog-refresh').onclick=()=>catalog();
+  $('catalog-refresh').onclick=()=>catalog(catalogQuery);
   $('catalog-browse').onclick=()=>{$('catalog-search').value='';catalog();};
-  $('catalog-next').onclick=()=>catalog('',pageToken);
+  $('catalog-next').onclick=()=>{ if (pageToken) catalog(catalogQuery,pageToken); };
   $('plant-import').onclick=async()=>{
     try{
       const result=await api.plantImport();

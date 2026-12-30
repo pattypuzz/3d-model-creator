@@ -1,4 +1,4 @@
-"""Local alpha-safe PBR inference V2 pilot. Same binary pipe protocol as pbr_maps.py."""
+"""Local alpha-safe PBR inference with calibrated botanical atlas regions."""
 import hashlib
 import io
 import json
@@ -12,6 +12,10 @@ Image.MAX_IMAGE_PIXELS = 32_000_000
 MAX_SIDE = 2048
 FERN_SOURCE = "7685319cf74b29f36c413e9a6ffbdff09903ccfbbf52349c0765a6016aab8d63"
 FERN_ATLAS = "b337286c12121f7e9cf790a326598214af396231626c89efe4fc1fc3e1b2f804"
+TREE_ATLASES = {
+    "english-oak": "6d3edea8496898fc18ce25fbeca2453e70263f62bf24e3420f40c076dc1d2bed",
+    "japanese-laceleaf-maple": "70c6002189b6a44bb68cf077424415d9fd2c5a091321b62976e18ac8efe7ab95",
+}
 
 # Roughness baseline, roughness-detail amplitude, p95 tangent-gradient target.
 # Leaf waxy cuticle and modest midrib relief; dry fibrous fern base uses more relief.
@@ -22,9 +26,9 @@ PROFILES = {
 }
 
 
-def png(rgb):
+def png(rgb, mode="RGB"):
     output = io.BytesIO()
-    Image.fromarray(rgb, "RGB").save(output, format="PNG")
+    Image.fromarray(rgb, mode).save(output, format="PNG")
     return output.getvalue()
 
 
@@ -39,25 +43,43 @@ def gradient(detail):
             (padded[2:, 1:-1] - padded[:-2, 1:-1]) * 0.5)
 
 
+def corrected_albedo(rgba):
+    # A bounded tonal correction is illustrative: one photograph cannot distinguish
+    # pigment from illumination. Keep all alpha and transparent-edge RGB exactly.
+    pixels = np.array(rgba)
+    alpha = pixels[:, :, 3]
+    solid = Image.fromarray(np.where(alpha == 255, 255, 0).astype(np.uint8))
+    weight = np.asarray(solid.filter(ImageFilter.MinFilter(9)).filter(ImageFilter.GaussianBlur(2)), dtype=np.float32) / 255
+    weight[alpha != 255] = 0
+    luminance = np.asarray(rgba.convert("L"), dtype=np.float32) / 255
+    gain = 1 + weight * np.clip((0.45 - luminance) * 0.35, -0.10, 0.15)
+    pixels[:, :, :3] = np.rint(np.clip(pixels[:, :, :3] * gain[:, :, None], 0, 255)).astype(np.uint8)
+    if not np.array_equal(pixels[:, :, 3], alpha):
+        raise ValueError("Albedo alpha changed")
+    return png(pixels, "RGBA")
+
+
 def main():
     profile = sys.argv[1]
     maps = sys.argv[2].split(",")
     calibration = sys.argv[3] if len(sys.argv) > 3 else ""
-    if profile not in PROFILES or any(item not in {"normal", "roughness"} for item in maps):
+    if profile not in PROFILES or any(item not in {"normal", "roughness", "albedo"} for item in maps):
         raise ValueError("Unsupported profile or maps")
     source = sys.stdin.buffer.read(128 * 1024 * 1024 + 1)
     if len(source) > 128 * 1024 * 1024:
         raise ValueError("Source image exceeds 128 MB")
     source_hash = hashlib.sha256(source).hexdigest()
     fern = source_hash == FERN_ATLAS and profile == "mixed"
-    if calibration and (calibration != "bird-nest-fern" or not fern):
-        raise ValueError("Calibration requires the exact source fern atlas and mixed profile")
+    tree = profile == "mixed" and TREE_ATLASES.get(calibration) == source_hash
+    if calibration and not ((calibration == "bird-nest-fern" and fern) or tree):
+        raise ValueError("Calibration requires the exact source atlas and mixed profile")
     with Image.open(io.BytesIO(source)) as image:
         if image.width * image.height > Image.MAX_IMAGE_PIXELS:
             raise ValueError("Source atlas exceeds 32 megapixels")
         rgba = image.convert("RGBA")
     source_size = rgba.size
     source_alpha = hashlib.sha256(rgba.getchannel("A").tobytes()).hexdigest()
+    albedo_bytes = corrected_albedo(rgba) if "albedo" in maps else b""
     rgba.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
 
     pixels = np.asarray(rgba)
@@ -89,6 +111,15 @@ def main():
                      "name": "bird-nest-fern", "baseTileUUpper": 0.44,
                      "baseTileImageYUpper": 0.82, "partitionGuardPixels": 8,
                      "reference": "Fern reference viewed for waxy fronds and fibrous base; reference pixels not incorporated."}
+
+    elif tree:
+        x = np.arange(width, dtype=np.float32)[None, :] + 0.5
+        boundary = 0.48 * width
+        wood = np.broadcast_to(x < boundary, (height, width))
+        interior &= np.abs(x - boundary) >= 8
+        profiles = [("bark", wood), ("leaf", ~wood)]
+        partition = {"atlasSha256": source_hash, "name": calibration,
+                     "foliageStartsAtU": 0.48, "partitionGuardPixels": 8}
 
     baseline = np.full((height, width), PROFILES[profile][0], dtype=np.float32)
     detail_modifier = np.zeros((height, width), dtype=np.float32)
@@ -130,11 +161,12 @@ def main():
         "sourceDimensions": list(source_size), "mapDimensions": list(rgba.size),
         "sourceAlphaSha256": source_alpha, "sourceAtlasSha256": source_hash,
         "calibration": partition, "profileEvidence": quality,
-        "alphaBoundaryNeutralized": True, "opaqueInteriorGuardPixels": 12,
+        "alphaBoundaryNeutralized": True,
+        "albedoCorrection": "Bounded interior-only tonal compression; full-resolution alpha retained" if albedo_bytes else None, "opaqueInteriorGuardPixels": 12,
         "normalTangentMagnitudeLimit": 0.5, "aoGenerated": False,
         "limitations": "Albedo-derived relief and roughness are estimates. Baked lighting, color patterns, and real plant relief cannot be separated reliably from one photograph; validate on the original geometry in neutral lighting.",
     }).encode()
-    sys.stdout.buffer.write(struct.pack("<III", len(normal_bytes), len(roughness_bytes), len(evidence)) + normal_bytes + roughness_bytes + evidence)
+    sys.stdout.buffer.write(struct.pack("<IIII", len(normal_bytes), len(roughness_bytes), len(albedo_bytes), len(evidence)) + normal_bytes + roughness_bytes + albedo_bytes + evidence)
 
 
 if __name__ == "__main__":

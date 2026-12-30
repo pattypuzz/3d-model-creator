@@ -103,7 +103,7 @@ def main():
         "aoGenerated": False,
         "limitations": "Albedo may contain baked illumination. Inferred maps require visual review and cannot measure physical roughness, true surface relief, or occlusion.",
     }).encode()
-    sys.stdout.buffer.write(struct.pack("<III", len(normal_bytes), len(roughness_bytes), len(evidence)) + normal_bytes + roughness_bytes + evidence)
+    sys.stdout.buffer.write(struct.pack("<IIII", len(normal_bytes), len(roughness_bytes), 0, len(evidence)) + normal_bytes + roughness_bytes + evidence)
 
 
 if __name__ == "__main__":

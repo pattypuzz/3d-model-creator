@@ -200,6 +200,8 @@ export function createMaterialStudioController(api, navigate) {
     if (!before || !candidate) { status('Choose a local GLB asset and version.'); return; }
     status('Loading local versions…');
     $('material-season').disabled = true;
+    $('material-leaf-light').checked = false;
+    $('material-leaf-light').disabled = true;
     mapInventory = []; clearAdjustmentFields(); syncControls();
     const pair = [before, candidate];
     const results = await Promise.allSettled(pair.map(async version => {
@@ -226,8 +228,9 @@ export function createMaterialStudioController(api, navigate) {
       seasonal = models.map((model, index) => prepareMapleSeason(model, pair[index]));
       const supported = seasonal.every(Boolean);
       $('material-season').disabled = !supported;
+      $('material-leaf-light').disabled = !supported;
       $('material-season').value = 'source';
-      $('material-season-note').textContent = supported ? 'Spring and autumn are illustrative foliage-only colors. Use Animation Studio for winter leaf shedding.' : 'Seasonal preview requires the calibrated maple source or a preserved derivative. Use Animation Studio for supported seasonal animations.';
+      $('material-season-note').textContent = supported ? 'Spring and autumn are illustrative foliage-only colors. Backlighting is a preview of light scattering through leaves. Use Animation Studio for winter leaf shedding.' : 'Seasonal preview requires the calibrated maple source or a preserved derivative. Use Animation Studio for supported seasonal animations.';
       const inspected = await api.plantPbrInventory(current.assetId, candidate.versionId);
       if (!active || token !== request) return;
       mapInventory = inspected.materials || [];
@@ -295,8 +298,9 @@ export function createMaterialStudioController(api, navigate) {
     const usable = comparisonReady && !!item && !!selectedVersion() && !busy;
     $('material-generate-normal').disabled = !usable || item.normal.present;
     $('material-generate-roughness').disabled = !usable || item.metallicRoughness.present;
+    $('material-generate-albedo').disabled = !usable || !item.baseColor.supported || item.unlit;
     $('material-generate').disabled = !usable || !item.baseColor.supported || item.unlit ||
-        ($('material-generate-normal').disabled && $('material-generate-roughness').disabled);
+        !['material-generate-normal','material-generate-roughness','material-generate-albedo'].some(id => !$(id).disabled && $(id).checked);
     $('material-adjust').disabled = !usable;
     $('material-attach').disabled = !usable || !item.baseColor.supported;
     $('material-index').disabled = busy || !mapInventory.length;
@@ -358,10 +362,16 @@ export function createMaterialStudioController(api, navigate) {
     for (const controller of seasonal) controller?.apply(season);
     for (const pane of panes) pane.draw();
   };
+  for (const id of ['material-generate-normal','material-generate-roughness','material-generate-albedo']) $(id).onchange = syncControls;
+  $('material-leaf-light').onchange = () => {
+    seasonal[1]?.setBacklight($('material-leaf-light').checked);
+    panes[1]?.draw();
+  };
   $('material-generate').onclick = () => {
     const maps = [];
     if (!$('material-generate-normal').disabled && $('material-generate-normal').checked) maps.push('normal');
     if (!$('material-generate-roughness').disabled && $('material-generate-roughness').checked) maps.push('roughness');
+    if (!$('material-generate-albedo').disabled && $('material-generate-albedo').checked) maps.push('albedo');
     const recipe = {materialIndex:Number($('material-index').value),profile:$('material-profile').value,maps};
     candidateOperation((current,parent) => api.plantPbrCandidate(current.assetId,parent.versionId,recipe));
   };

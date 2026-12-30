@@ -14,7 +14,8 @@ const FACTORS = {
 export function isSeasonProfileVersion(version) {
   return version?.sha256 === SOURCE_SHA || (version?.recipe === 'pbr-maps' &&
     version.parentSha256 === SOURCE_SHA && version.evidence?.sourceSha256 === SOURCE_SHA &&
-    version.evidence?.candidateSha256 === version.sha256 && version.evidence?.originalBaseColorAndGeometryPreserved === true);
+    version.evidence?.candidateSha256 === version.sha256 && (version.evidence?.originalBaseColorAndGeometryPreserved === true ||
+      (version.evidence?.originalGeometryAndUVsPreserved === true && version.evidence?.originalAlphaPreserved === true)));
 }
 
 export function prepareMapleSeason(model, version) {
@@ -52,9 +53,27 @@ export function prepareMapleSeason(model, version) {
   });
   // Refuse any unexpected atlas or geometric arrangement. No source data is edited.
   if (ambiguous || leafTriangles !== LEAF_TRIANGLES || woodTriangles === 0) return null;
+  const backlight = { value: 0 };
+  let currentSeason = 'source';
+  for (const entry of staged) {
+    if (!entry.material.isMeshStandardMaterial) return null;
+  }
   for (const entry of staged) {
     entry.foliage = entry.material.clone();
     entry.foliage.name = 'Illustrative seasonal foliage';
+    // Preview-only diffuse backlighting, confined to the verified leaf triangles.
+    // Preserve alpha masking, original UVs, and bark material.
+    entry.foliage.customProgramCacheKey = () => 'maple-leaf-backlight-v1';
+    entry.foliage.onBeforeCompile = shader => {
+      shader.uniforms.leafBacklight = backlight;
+      shader.fragmentShader = 'uniform float leafBacklight;\n' + shader.fragmentShader.replace(
+        '#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+          float leafOpposite = max(dot(directionalLights[0].direction, -geometryViewDir), 0.0);
+          float leafIncidence = abs(dot(geometryNormal, directionalLights[0].direction));
+          reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * leafBacklight * leafOpposite * leafOpposite * leafIncidence;
+        #endif`);
+    };
     entry.originalColor = entry.material.color.clone();
   }
   function reset() {
@@ -68,8 +87,9 @@ export function prepareMapleSeason(model, version) {
     apply(season) {
       const factor = FACTORS[season];
       if (!factor) return false;
+      currentSeason = season;
       reset();
-      if (season === 'source' || season === 'summer') return true;
+      if ((season === 'source' || season === 'summer') && !backlight.value) return true;
       for (const entry of staged) {
         entry.foliage.color.setRGB(entry.originalColor.r * factor[0], entry.originalColor.g * factor[1], entry.originalColor.b * factor[2]);
         // Keep all vertices, indices, UVs, and original triangle order. Only material groups differ.
@@ -77,6 +97,10 @@ export function prepareMapleSeason(model, version) {
         entry.mesh.material = [entry.material, entry.foliage];
       }
       return true;
+    },
+    setBacklight(enabled) {
+      backlight.value = enabled ? 0.25 : 0;
+      this.apply(currentSeason);
     },
     dispose() {
       reset();
