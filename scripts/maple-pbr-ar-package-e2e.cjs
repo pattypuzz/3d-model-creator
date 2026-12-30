@@ -104,7 +104,16 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
       await loc('growth-asset').selectOption(maple.assetId);await loc('growth-generate:enabled').waitFor({timeout:60000});
       await loc('growth-advanced').locator('summary').click();await loc('growth-capture-choose').waitFor();await loc('growth-advanced').locator('summary').click();
       await loc('growth-component').check();
-      await loc('growth-generate').click();await wait('growth-status',/Saved growth set|Error invoking remote method|failed/i,360000);assert.match(await loc('growth-status').innerText(),/Saved growth set/);
+      let growthStatus;
+      for(let attempt=0;attempt<10;attempt++){
+        await loc('growth-generate:enabled').click();
+        await wait('growth-status',/Saved growth set|Error invoking remote method|failed/i,360000);
+        growthStatus=await loc('growth-status').innerText();
+        if(!/The Mac is busy/.test(growthStatus))break;
+        console.log('RESOURCE GUARD RETRY maple',attempt+1);
+        await new Promise(resolve=>setTimeout(resolve,5000));
+      }
+      assert.match(growthStatus,/Saved growth set/);
       await loc('growth-scale:enabled').waitFor({timeout:60000});
       const growth=(await page.evaluate(()=>window.gen3d.growthList())).find(job=>job.assetId===maple.assetId);
       assert.equal(growth.sourceSha256,candidate.sha256);assert.equal(growth.stages.length,7);

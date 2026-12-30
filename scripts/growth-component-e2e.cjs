@@ -31,7 +31,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.locator('#growth-asset').selectOption(asset.assetId);
       await page.locator('#growth-component').check();
       if(slug===maple[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops inferred rooted branch groups/);
-      if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Clusters early leaf fans/);
+      if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Clusters and grounds early leaf fans/);
       if(cohort==='siberian-photo'){
         if(!photoManifest)throw new Error('Provide actual local photo manifest for appearance review.');
         await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},path.resolve(photoManifest));
@@ -41,8 +41,15 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.locator('#growth-generate').click();
       const deadline=Date.now()+600000;
       let job;
+      let busyRetries=0;
       while(Date.now()<deadline){
         const state=await page.locator('#growth-status').innerText();
+        if(/The Mac is busy/.test(state) && busyRetries<10){
+          busyRetries++;console.log('RESOURCE GUARD RETRY',slug,busyRetries);
+          await new Promise(resolve=>setTimeout(resolve,5000));
+          await page.locator('#growth-generate:enabled').click();
+          continue;
+        }
         if(/Error invoking|Cannot|failed|busy|requires|invalid/i.test(state)&&!state.includes('Generating'))throw new Error(state);
         job=(await page.evaluate(()=>window.gen3d.growthList())).find(item=>item.assetId===asset.assetId);
         if(job?.stages?.length===7)break;

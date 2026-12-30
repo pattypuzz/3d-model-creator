@@ -450,6 +450,8 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
             keep,discard,detail=guava_rooted_stage(parts,obj,anchor,original['heightM'],key)
         else:
             keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'], seed_grown=seed_grown)
+        if kind == 'pineapple-guava':
+            detail['visualHold'] = 'Owner identified the trained single-stem source, implausible age/size jump and age-linked flowering as unacceptable for species-accurate growth. Documented planting-age and natural or trained habit evidence is required.'
         if not keep:
             raise RuntimeError('Connected morphology selected no source geometry.')
         if discard:
