@@ -56,6 +56,26 @@ test('retains restricted rights and unknown age without promotion', async t => {
   await assert.rejects(validateReferenceManifest(manifest, refs), /cannot assert/);
 });
 
+test('preserves ShareAlike provenance and limits both versions to private review', async t => {
+  const { refs, record, manifest } = await fixture(t);
+  record.usage = 'review-eligible-under-source-terms';
+  for (const license of ['CC-BY-SA-3.0', 'CC-BY-SA-4.0']) {
+    record.license = license;
+    const { references: [photo] } = await validateReferenceManifest(manifest, refs);
+    assert.equal(photo.license, license);
+    assert.equal(photo.attribution, record.attribution);
+    assert.equal(photo.licenseEvidenceUrl, record.licenseEvidenceUrl);
+    assert.equal(photo.usage, 'private-visual-review-only');
+  }
+  record.license = 'CC-BY-SA';
+  await assert.rejects(validateReferenceManifest(manifest, refs), /Unknown reference license/);
+  for (const license of ['public-domain', 'CC0-1.0', 'CC-BY-2.0', 'CC-BY-4.0', 'owned']) {
+    record.license = license;
+    const { references: [photo] } = await validateReferenceManifest(manifest, refs);
+    assert.equal(photo.usage, 'review-eligible-under-source-terms');
+  }
+});
+
 test('rejects unsupported age/rights, invalid source URL and missing exact cultivar', async t => {
   const { refs, record, manifest } = await fixture(t);
   record.observations = [{ ...observation, convention: 'guess' }];

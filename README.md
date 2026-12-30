@@ -255,6 +255,8 @@ node scripts/validate-age-photos.cjs MANIFEST_JSON REFERENCE_DIRECTORY
 node --test scripts/validate-age-photos.test.cjs scripts/growth-photos.test.cjs scripts/growth-appearance.test.cjs
 ```
 
+For ShareAlike photos, record the exact license as `CC-BY-SA-3.0` or `CC-BY-SA-4.0`. Growth Studio retains the license, attribution and evidence URL and marks these images `private-visual-review-only`. Importing a photo does not authorize redistribution.
+
 Schema 1 uses `references[]` with a local image filename, exact `taxon` (`grain`, `scientificName`, and `cultivar` when applicable), `sourceUrl`, `attribution`, `license`, `licenseEvidenceUrl`, `sha256`, and `observations[]`. Each observation records its age `convention`, `label`, `ageYears` (null for appearance-only), `appearance`, `ageSourceUrl`, and `context`. Biological age, age after landscape planting, and nursery stock age are distinct conventions. The validator checks local image hashes and metadata, rejects duplicate bytes and paths escaping the reference directory, and retains unconfirmed licenses for private visual review. Passing validation requires human review of photographic age, taxon and permissions. Species references cannot establish exact cultivar identity. Reference images are held locally for visual review under the stated source terms; the tool does not authorize further image use.
 
 #### Local packaged app QA
