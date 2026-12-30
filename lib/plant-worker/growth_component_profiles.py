@@ -7,12 +7,16 @@ import array
 import collections
 import hashlib
 import math
+import statistics
 from pathlib import Path
 
 import bmesh
 import bpy
 from mathutils import Vector
 from mathutils.kdtree import KDTree
+from mathutils.bvhtree import BVHTree
+from triangle_roundtrip import match_triangles
+from rooted_component_selection import productive_closure
 
 from growth_stages import (
     component_groups, ground_anchor, matches, meshes, reset_and_import,
@@ -30,8 +34,8 @@ SOURCE_HASHES = {
 STAGES = ('atPlanting', 'year1', 'year3', 'year5', 'year10', 'year20', 'mature')
 # Stem and inferred bloom-group retention fractions are visual design assumptions.
 PROFILES = {
-    'hydrangea': ((.30, .10), (.48, .35), (.78, .75), (.94, .95), (1, 1), (1, 1), (1, 1)),
-    'lavender': ((.20, .015), (.42, .20), (.76, .72), (1, 1), (1, 1), (1, 1), (1, 1)),
+    'hydrangea': ((.16, .10), (.34, .45), (.62, .75), (.86, .95), (1, 1), (1, 1), (1, 1)),
+    'lavender': ((.20, 1), (.42, 1), (.76, 1), (1, 1), (1, 1), (1, 1), (1, 1)),
     'pineapple-sage': ((.25, .10), (.60, .50), (.85, .80), (.96, .96), (1, 1), (1, 1), (1, 1)),
     'silver-bush-lupine': ((.25, .10), (.48, .42), (.78, .75), (.94, .95), (1, 1), (1, 1), (1, 1)),
 }
@@ -129,7 +133,7 @@ def discover_parts(obj, bm, kind, height):
         else:
             label = 'other'
         parts.append({'index': index, 'verts': group, 'points': points,
-                      'center': center, 'lo': low, 'label': label})
+                      'center': center, 'lo': low, 'label': label, 'faces': tuple(faces)})
     return parts
 
 
@@ -246,6 +250,206 @@ def select_parts(parts, stems, parents, kind, key, anchor, height):
     }
 
 
+# Measured source-specific welded stem boundary scales (hydrangea/lavender p95,
+# lupine median, because the upper quartile includes broad ambiguous geometry).
+SOURCE_RING_CAP = {'hydrangea': .00482, 'lavender': .00273, 'silver-bush-lupine': .00640}
+SOURCE_BASAL_LIMIT = {'hydrangea': .04, 'lavender': .10, 'silver-bush-lupine': .04}
+CONTACT_EPSILON = .000003
+
+
+def part_geometry(obj, part):
+    vertices = list(part['verts'])
+    lookup = {vertex:index for index,vertex in enumerate(vertices)}
+    polygons = [tuple(lookup[vertex] for vertex in face.verts) for face in part['faces']]
+    points = [obj.matrix_world @ vertex.co for vertex in vertices]
+    edges = {tuple(sorted((lookup[edge.verts[0]],lookup[edge.verts[1]])))
+             for vertex in vertices for edge in vertex.link_edges if edge.is_boundary}
+    base = {index for edge in edges for index in edge}
+    adjacent = {tuple(sorted((a,b))) for polygon in polygons if any(index in base for index in polygon)
+                for a,b in zip(polygon,polygon[1:]+polygon[:1])}
+    return points, polygons, sorted(edges), sorted(adjacent)
+
+
+def surface_for(geometry):
+    return BVHTree.FromPolygons(geometry[0],geometry[1],all_triangles=True)
+
+
+def surface_contact(geometry, surface, boundary_only=False):
+    points, _, boundary, adjacent = geometry
+    edges = boundary if boundary_only and boundary else adjacent
+    if not edges:
+        edges = [(a,b) for face in geometry[1] for a,b in zip(face,face[1:]+face[:1])]
+    best = None
+    for a,b in edges:
+        start,end = points[a],points[b]
+        vector = end-start
+        if vector.length:
+            hit,_,_,_=surface.ray_cast(start,vector.normalized(),vector.length)
+            if hit is not None:
+                return 0.,Vector()
+        for point in (start,(start+end)*.5,end):
+            nearest,_,_,distance=surface.find_nearest(point)
+            if nearest is not None and (best is None or distance<best[0]):
+                best=(distance,nearest-point)
+    if boundary_only:
+        # A buried basal ring may contact the parent on a neighboring side face.
+        for a,b in adjacent:
+            start,end=points[a],points[b]
+            vector=end-start
+            if vector.length and surface.ray_cast(start,vector.normalized(),vector.length)[0] is not None:
+                return 0.,Vector()
+    if best is None:
+        raise RuntimeError('Unable to measure source component surface attachment.')
+    return best
+
+
+def translated_geometry(geometry, offset):
+    return ([point+offset for point in geometry[0]],*geometry[1:])
+
+
+def rooted_stage_parts(obj, parts, kind, key, anchor, height):
+    fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
+    stems=[part for part in parts if part['label']=='stem']
+    by_id={part['index']:part for part in stems}
+    geometry={part['index']:part_geometry(obj,part) for part in parts}
+    surfaces={index:surface_for(geometry[index]) for index in by_id}
+    cap=SOURCE_RING_CAP[kind]
+    roots={part['index'] for part in stems if part['lo'].z-anchor.z<SOURCE_BASAL_LIMIT[kind]*height}
+    if not roots:
+        raise RuntimeError('No source basal stems eligible for rooted morphology.')
+    parents={index:None for index in sorted(roots)}
+    offsets={index:Vector((0.,0.,anchor.z-by_id[index]['lo'].z)) for index in roots}
+    parent_gaps={}
+    tree=KDTree(sum(len(part['points']) for part in stems))
+    owner=[]
+    for part in stems:
+        for point in part['points']:
+            tree.insert(point,len(owner));owner.append(part['index'])
+    tree.balance()
+    if kind in BRANCHED:
+        remaining=sorted((part for part in stems if part['index'] not in roots),key=lambda part:(part['lo'].z,part['index']))
+        for _ in range(8):
+            deferred=[]
+            for part in remaining:
+                index=part['index'];geom=geometry[index]
+                # Narrow ring-scale limit and source surface evidence, not an age/height proxy.
+                ring_lengths=[(geom[0][a]-geom[0][b]).length for a,b in geom[2]]
+                limit=min(cap,statistics.median(ring_lengths)) if ring_lengths else cap
+                candidates={owner[hit[1]] for hit in tree.find_n(part['lo'],64)} & parents.keys()
+                matches=[]
+                for parent in candidates:
+                    distance,delta=surface_contact(geom,surfaces[parent],True)
+                    if distance<=limit:
+                        matches.append((distance,parent,delta))
+                if not matches:
+                    deferred.append(part);continue
+                distance,parent,delta=min(matches,key=lambda row:row[:2])
+                parents[index]=parent;parent_gaps[index]=distance
+                offsets[index]=offsets[parent]+delta
+            if len(deferred)==len(remaining):break
+            remaining=deferred
+    # Select a smaller source-grounded scaffold, then retain the full ancestry.
+    ranked=sorted((by_id[index] for index in parents),key=lambda part:(rank_key(part,anchor,height),part['index']))
+    chosen={part['index'] for part in ranked[:max(2,round(fraction*len(ranked)))]}
+    for index in tuple(chosen):
+        while parents[index] is not None:
+            index=parents[index];chosen.add(index)
+    cohorts=collections.defaultdict(list)
+    for part in parts:
+        index=part['index']
+        if part['label']=='stem':
+            part['attachment']=index;part['distance']=0.;continue
+        geom=geometry[index]
+        samples=part['points'][::max(1,len(part['points'])//8)] + [part['lo'],part['center']]
+        candidates={owner[hit[1]] for point in samples for hit in tree.find_n(point,4)}
+        if not candidates:
+            continue
+        best=min(((surface_contact(geom,surfaces[parent]),parent) for parent in candidates),key=lambda row:(row[0][0],row[1]))
+        (distance,delta),parent=best
+        part['attachment']=parent;part['distance']=distance;part['snap']=delta
+        cohorts[parent].append(part)
+    supported_flower={index for index in chosen if any(part['label']=='flower' and part['distance']<=2*cap for part in cohorts[index])}
+    variant='rooted-source-cohorts'
+    if kind=='hydrangea' and key=='atPlanting':
+        bloom_fraction=0.;variant='pre-flowering'
+    flowers=sorted(supported_flower,key=lambda index:(rank_key(by_id[index],anchor,height),index))
+    keep_bloom=set(flowers[:round(bloom_fraction*len(flowers))])
+    keep_by_stem=collections.defaultdict(list)
+    for index in chosen:
+        for part in cohorts[index]:
+            if part['label']=='flower':
+                if index in keep_bloom:keep_by_stem[index].append(part)
+            elif part['distance']<=2*cap:
+                keep_by_stem[index].append(part)
+    # Eliminate unsupported naked terminal stems; preserve any stem needed to
+    # support a retained descendant, independently of its own foliage.
+    initial_chosen=set(chosen)
+    productive=productive_closure(parents,chosen,{index:len(items) for index,items in keep_by_stem.items()})
+    if not productive:
+        raise RuntimeError('No rooted source cohorts with supported foliage or blooms.')
+    chosen=productive
+    keep=[by_id[index] for index in sorted(chosen)]
+    keep.extend(part for index in sorted(chosen) for part in keep_by_stem[index])
+    kept={part['index'] for part in keep}
+    discard=[part for part in parts if part['index'] not in kept]
+    # Whole flowering cohorts use a single contact adjustment; preserve internal
+    # source flower-card placement instead of snapping petals independently.
+    flower_offsets={index:min((part for part in keep_by_stem[index] if part['label']=='flower'),
+                    key=lambda part:part['distance'])['snap'] for index in chosen & keep_bloom}
+    translated_surfaces={index:surface_for(translated_geometry(geometry[index],offsets[index])) for index in chosen}
+    stem_gaps=[]
+    organ_gaps=[]
+    for index in chosen:
+        parent=parents[index]
+        if parent is not None:
+            gap,_=surface_contact(translated_geometry(geometry[index],offsets[index]),translated_surfaces[parent],True)
+            stem_gaps.append(gap)
+        flower_anchor=min((part for part in keep_by_stem[index] if part['label']=='flower'),key=lambda part:part['distance'],default=None)
+        for part in keep_by_stem[index]:
+            if part['label']=='flower' and part is not flower_anchor:
+                continue
+            adjustment=flower_offsets[index] if part['label']=='flower' else part['snap']
+            gap,_=surface_contact(translated_geometry(geometry[part['index']],offsets[index]+adjustment),translated_surfaces[index])
+            organ_gaps.append(gap)
+    if any(gap>CONTACT_EPSILON for gap in stem_gaps+organ_gaps):
+        raise RuntimeError('Rooted source cohort failed its post-translation surface contact check.')
+    inverse=obj.matrix_world.inverted()
+    for part in keep:
+        index=part['attachment'];offset=offsets[index]
+        if part['label']=='flower':offset=offset+flower_offsets[index]
+        elif part['label']!='stem':offset=offset+part['snap']
+        for vertex in part['verts']:
+            vertex.co=inverse @ (obj.matrix_world @ vertex.co+offset)
+    return keep,discard,{
+        'kind':kind,'variant':variant,'stemFraction':fraction,'bloomGroupFraction':bloom_fraction,
+        'sourceStemSegments':len(stems),'sourceRootGroups':len(roots),'retainedStemSegments':len(chosen),
+        'sourceInferredRootedStemSegments':len(parents),'retainedRootGroups':sum(index in roots for index in chosen),
+        'retainedOrphanStemSegments':sum(parents[index] is not None and parents[index] not in chosen for index in chosen),
+        'maxRetainedSourceParentGapM':max((parent_gaps.get(index,0.) for index in chosen),default=0.),
+        'maxPostTranslationStemContactGapM':max(stem_gaps,default=0.),
+        'retainedParentContactsMeasured':len(stem_gaps),
+        'maxPostTranslationOrganAnchorGapM':max(organ_gaps,default=0.),
+        'retainedOrganAnchorsMeasured':len(organ_gaps),
+        'preResizeContactToleranceM':CONTACT_EPSILON,
+        'sourceInferredFlowerGroups':sum(any(part['label']=='flower' for part in items) for items in cohorts.values()),
+        'retainedInferredFlowerGroups':len(chosen & keep_bloom),
+        'sourceAttachmentRingCapM':cap,'maxDependentSourceSnapM':max((part['distance'] for part in keep if part['label']!='stem' and part['label']!='flower'),default=0.),
+        'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
+        'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
+        'seasonScenario':'Illustrative vegetative season' if variant=='pre-flowering' else 'Illustrative flowering-season source cohorts; independent of landscape age',
+        'attachmentHeuristic':'Source boundary and neighboring face-surface contacts, root-cohort ground translations and inherited offsets; flowers retained in supported source cohorts',
+    }
+
+
+def world_triangles(objects):
+    triangles=[]
+    for obj in objects:
+        obj.data.calc_loop_triangles()
+        points=[tuple(obj.matrix_world @ vertex.co) for vertex in obj.data.vertices]
+        triangles.extend(tuple(points[index] for index in triangle.vertices) for triangle in obj.data.loop_triangles)
+    return triangles
+
+
 def compact_lavender(obj, keep, stems, bloom, key, anchor, height):
     inverse = obj.matrix_world.inverted()
     matrix = obj.matrix_world.copy()
@@ -284,15 +488,20 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     bm.from_mesh(obj.data)
     try:
         parts = discover_parts(obj, bm, kind, height)
-        stems, parents = assign_attachments(parts, kind, height)
-        keep, discard, stem_map, retained_bloom, detail = select_parts(
-            parts, stems, parents, kind, key, anchor, height)
-        compact = detail['variant'] == 'connected-juvenile'
+        fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
+        rooted=kind in SOURCE_RING_CAP and (fraction<1 or bloom_fraction<1)
+        if rooted:
+            keep,discard,detail=rooted_stage_parts(obj,parts,kind,key,anchor,height)
+            compact=True
+        else:
+            stems, parents = assign_attachments(parts, kind, height)
+            keep, discard, stem_map, retained_bloom, detail = select_parts(parts, stems, parents, kind, key, anchor, height)
+            compact = detail['variant'] == 'connected-juvenile'
+            if compact:
+                compact_lavender(obj, keep, stem_map, retained_bloom, key, anchor, height)
         for label, subset in (('sourceComponents', parts), ('retainedComponents', keep),
                               ('removedComponents', discard)):
             detail[label] = dict(collections.Counter(part['label'] for part in subset))
-        if compact:
-            compact_lavender(obj, keep, stem_map, retained_bloom, key, anchor, height)
         if discard:
             bmesh.ops.delete(bm, geom=[vertex for part in discard for vertex in part['verts']],
                              context='VERTS')
@@ -302,7 +511,9 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     finally:
         bm.free()
     milestone = growth[key]
-    transformation = transform_stage(objects, milestone, growth['mature'], anchor, original)
+    transformation = transform_stage(objects, milestone, milestone if rooted else growth['mature'], anchor, original)
+    before_geometry = world_triangles(objects)
+    expected_triangles = len(before_geometry)
     for scene_object in list(bpy.context.scene.objects):
         if scene_object not in objects:
             bpy.data.objects.remove(scene_object, do_unlink=True)
@@ -311,7 +522,12 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
                                         export_texcoords=True, export_normals=True, export_extras=True)
     if 'FINISHED' not in exported or not glb.is_file():
         raise RuntimeError('Failed to export morphology growth stage ' + key)
-    actual = snapshot(reset_and_import(glb))
+    actual_objects=reset_and_import(glb)
+    actual = snapshot(actual_objects)
+    geometry_tolerance=max(3e-7,max(milestone['heightFt'],milestone['spreadFt'])*.3048*5e-7)
+    detail['maxLiveToSerializedTriangleCornerErrorM']=match_triangles(before_geometry,world_triangles(actual_objects),geometry_tolerance)
+    detail['serializedGeometryTrianglesVerified']=expected_triangles
+    detail['serializedGeometryToleranceM']=geometry_tolerance
     if not matches(actual, milestone):
         raise RuntimeError('Roundtrip morphology stage dimensions or grounding differ from target.')
     if actual['triangles'] > original['triangles']:
@@ -323,7 +539,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     flower_changes = (
         'Pre-flowering visual scenario; all inferred bloom groups omitted. Plant age and season are unverified.'
         if detail['variant'] == 'pre-flowering'
-        else 'Inferred bloom components retained by an illustrative fraction. Age, bloom season and abundance are unverified.')
+        else 'Illustrative flowering-season source groups retained; landscape age does not establish flowering season or abundance.')
     stage = {'key': key, 'target': milestone, 'source': original, 'actual': actual,
              'transformation': transformation, 'estimate': True,
              'foliage': {'eligibleFoliageComponents': detail['sourceComponents'].get('foliage', 0),
