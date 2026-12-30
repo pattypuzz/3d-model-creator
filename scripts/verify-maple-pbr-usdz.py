@@ -48,6 +48,41 @@ def exact(a,b):
     return a.size == b.size and np.array_equal(np.asarray(a),np.asarray(b))
 
 
+def native_geometry(doc,binary,text):
+    """Check actual local GLB-to-USD basis conversion, every face corner and UV."""
+    primitive=doc['meshes'][0]['primitives'][0]
+    def access(index):
+        a=doc['accessors'][index]; view=doc['bufferViews'][a['bufferView']]
+        dtype=np.dtype({5121:'u1',5123:'<u2',5125:'<u4',5126:'<f4'}[a['componentType']])
+        width={'SCALAR':1,'VEC2':2,'VEC3':3}[a['type']]
+        return np.ndarray((a['count'],width),dtype,buffer=binary,
+                          offset=view.get('byteOffset',0)+a.get('byteOffset',0),
+                          strides=(view.get('byteStride',width*dtype.itemsize),dtype.itemsize))
+    def usd(name,width):
+        encoded=re.search(name+r'\s*=\s*\[(.*?)\]',text,re.S)[1]
+        return np.fromstring(encoded.replace('(','').replace(')','').replace('\n',''),sep=',').reshape(-1,width)
+    def basis(values):return values[:,[0,2,1]]*[1,-1,1]
+
+    indices=access(primitive['indices']).ravel()
+    points=basis(access(primitive['attributes']['POSITION']))
+    normals=basis(access(primitive['attributes']['NORMAL']))[indices]
+    uv=access(primitive['attributes']['TEXCOORD_0'])[indices].copy();uv[:,1]=1-uv[:,1]
+    native_indices=usd(r'int\[\] faceVertexIndices',1).ravel().astype(int)
+    native_points=usd(r'point3f\[\] points',3)
+    native_normals=usd(r'normal3f\[\] normals',3)
+    native_uv=usd(r'texCoord2f\[\] primvars:st',2)
+    assert np.array_equal(indices,native_indices)
+    assert points.shape==native_points.shape and normals.shape==native_normals.shape and uv.shape==native_uv.shape
+    assert np.all(np.isfinite(native_normals)) and np.all(np.linalg.norm(native_normals,axis=1)>1e-6)
+    cosines=np.sum(normals*native_normals,axis=1)/(np.linalg.norm(normals,axis=1)*np.linalg.norm(native_normals,axis=1))
+    result={'triangles':len(indices)//3,'faceIndicesIdentical':True,'vertices':len(points),'faceCorners':len(normals),
+            'invalidNativeNormals':0,'positionErrorMaxLocal':float(np.max(np.abs(points-native_points))),
+            'normalAngleErrorMaxDegrees':float(np.max(np.degrees(np.arccos(np.clip(cosines,-1,1))))),
+            'uvErrorMax':float(np.max(np.abs(uv-native_uv)))}
+    assert result['positionErrorMaxLocal']<1e-5 and result['uvErrorMax']<1e-5 and result['normalAngleErrorMaxDegrees']<.5
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('original', type=Path)
@@ -69,6 +104,7 @@ def main():
     assert np.any(source_pixels[:,:,:3]!=candidate_pixels[:,:,:3])
 
     text = subprocess.run(['/usr/bin/usdcat',str(args.native)],check=True,capture_output=True,text=True).stdout
+    geometry = native_geometry(candidate,candidate_bin,text)
     assert 'info:id = "UsdPreviewSurface"' in text
     assert 'material:binding = ' in text
     assert re.search(r'inputs:opacityThreshold\s*=\s*0\.5\b',text)
@@ -112,7 +148,7 @@ def main():
             measurements[region][name]={'normalSlopeP95':float(np.percentile(slopes[mask],95)),'roughnessMean':float(np.mean(rough[mask])),'roughnessStdDev':float(np.std(rough[mask]))}
         assert measurements[region]['updated']['normalSlopeP95'] > measurements[region]['previous']['normalSlopeP95']
     assert np.all(np.asarray(maps['roughness'])[:,:,2]==0)
-    result={'sourceGeometryAndUVsIdentical':True,'sourceAlphaAndNonopaqueRGBAIdentical':True,'usdMaterialBindings':bindings,
+    result={'sourceGeometryAndUVsIdentical':True,'sourceAlphaAndNonopaqueRGBAIdentical':True,'nativeGeometry':geometry,'usdMaterialBindings':bindings,
             'metallicZero':True,'measurements':measurements,'usdSha256':hashlib.sha256(args.native.read_bytes()).hexdigest(),
             'candidateSha256':hashlib.sha256(args.candidate.read_bytes()).hexdigest()}
     args.output.write_text(json.dumps(result,indent=2)+'\n')

@@ -84,6 +84,8 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
     const exportName=(await fs.readdir(path.join(root,'exports'))).find(name=>name.startsWith('plant-japanese-laceleaf-maple-'));
     assert.ok(exportName);const exportRoot=path.join(root,'exports',exportName);const receipt=JSON.parse(await fs.readFile(path.join(exportRoot,'receipt.json'),'utf8'));
     assert.equal(receipt.acceptedVersion.sha256,candidate.sha256);assert.equal(receipt.files.ar.status,'verified');
+    const repair=receipt.files.ar.placement.nativeNormalRepair;
+    assert.equal(repair.status,'verified-repaired');assert.equal(repair.repairedCorners,135);assert.equal(repair.textureBytesPreserved,true);
     result.exportRoot=exportRoot;result.export=receipt.files.ar;console.log('NATIVE EXPORT PASS',exportRoot,receipt.files.ar.placement.maximumBoundsErrorM);
     await shot('material-export');
     await walk('animation',async()=>{
