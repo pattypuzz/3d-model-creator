@@ -382,7 +382,12 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
     if kind=='lavender':
         # Favor genuinely leaf-bearing source shoots over isolated adult
         # flower stalks. The ordering remains fixed for nested stage cohorts.
-        leaf_rich=sorted(roots,key=lambda index:(-sum(part['label']=='foliage' and part['distance']<=2*cap for part in cohorts[index]),rank_key(by_id[index],anchor,height),index))
+        def leafy_shoot_order(index):
+            stem=by_id[index]
+            span=max(point.z for point in stem['points'])-stem['lo'].z
+            leaves=sum(part['label']=='foliage' and part['distance']<=2*cap for part in cohorts[index])
+            return (-leaves/max(span,.01*height),-leaves,rank_key(stem,anchor,height),index)
+        leaf_rich=sorted(roots,key=leafy_shoot_order)
         chosen=set(leaf_rich[:max(2,round(fraction*len(leaf_rich)))])
     supported_flower={index for index in chosen if any(part['label']=='flower' and part['distance']<=2*cap for part in cohorts[index])}
     variant='rooted-source-cohorts'
@@ -459,21 +464,22 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
     if any(gap>CONTACT_EPSILON for gap in stem_gaps+organ_gaps):
         raise RuntimeError('Rooted source cohort failed its post-translation surface contact check.')
     inverse=obj.matrix_world.inverted()
-    lavender_cutoffs={}
+    lavender_affines={}
     if kind=='lavender':
         for index in chosen:
-            foliage=[point.z+offsets[index].z for part in keep_by_stem[index] if part['label']=='foliage' for point in part['points']]
+            foliage=[point.z for part in keep_by_stem[index] if part['label']=='foliage' for point in part['points']]
             stem=by_id[index]
             base=stem['lo'].z+offsets[index].z
-            top=max(point.z for point in stem['points'])+offsets[index].z
-            span=top-base
-            if not foliage:
-                cutoff=base+.22*span
+            span=max(point.z for point in stem['points'])-stem['lo'].z
+            leafy_ratio=min(1.,max(0.,(max(foliage,default=stem['lo'].z)-stem['lo'].z)/max(span,1e-6)))
+            if index in keep_bloom:
+                factor={'atPlanting':.62,'year1':.65,'year3':.85}[key]
             else:
-                foliage.sort();cutoff=max(base+.12*span,min(base+.58*span,foliage[int(.90*(len(foliage)-1))]))
-            flowering=index in keep_bloom
-            factor=({'atPlanting':.06,'year1':.15,'year3':.42}[key] if not flowering else {'atPlanting':.50,'year1':.55,'year3':.78}[key])
-            lavender_cutoffs[index]=(cutoff,factor)
+                # Reduce long, sparsely leafy shoots most strongly. A single
+                # affine transform preserves contact for every attached organ.
+                floor,weight={'atPlanting':(.16,.50),'year1':(.34,.50),'year3':(.63,.32)}[key]
+                factor=floor+weight*leafy_ratio
+            lavender_affines[index]=(base,factor)
     for part in keep:
         index=part['attachment'];offset=offsets[index]
         if part['label']=='flower':offset=offset+flower_offsets[index]
@@ -481,13 +487,12 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         for vertex in part['verts']:
             point=obj.matrix_world @ vertex.co+offset
             if kind=='lavender':
-                cutoff,factor=lavender_cutoffs[index]
-                point.z=cutoff+(point.z-cutoff)*factor if point.z>cutoff else point.z
+                base,factor=lavender_affines[index]
+                point.z=base+(point.z-base)*factor
             vertex.co=inverse @ point
     if kind=='lavender':
-        # A piecewise stalk compression can shift triangle interpolants. Check
-        # actual deformed BMesh surfaces and reseat the entire dependent leaf
-        # (or blossom cohort) only within the original local source cap.
+        # The common shoot affine preserves attachment in principle; verify
+        # the actual BMesh contacts and reject any unsupported displacement.
         actual_geometry={part['index']:part_geometry(obj,part) for part in keep}
         actual_surfaces={index:surface_for(actual_geometry[index]) for index in chosen}
         reseat=[]
@@ -532,6 +537,7 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
         'juvenileShootCompression':kind=='lavender',
+        **({'juvenileShootTransform':'Single whole-shoot affine shared by stem, foliage and connected flowering cards; leafy short source shoots ranked first.'} if kind=='lavender' else {}),
         **({'visualHold':'Early source retains gray-brown upper raceme-like geometry. Exact atlas evidence cannot distinguish its botanical role; juvenile visual fidelity remains unapproved.'} if kind=='silver-bush-lupine' and key in ('atPlanting','year1') else {}),
         **({'visualReviewNote':'Source has exposed angular lower wood. Its intact source branching is retained; exact cultivar and juvenile naturalism require visual review.'} if kind=='hydrangea' and key in ('atPlanting','year1') else {}),
         'seasonScenario':'Illustrative vegetative season' if variant=='pre-flowering' else 'Illustrative flowering-season source cohorts; independent of landscape age',
