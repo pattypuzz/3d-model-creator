@@ -15,6 +15,7 @@ from pathlib import Path
 
 # Local profile imports must never create __pycache__ inside the signed app.
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parent))
 
 import bmesh
 import bpy
@@ -437,9 +438,7 @@ def main():
             raise RuntimeError('Growth stage increased original triangle budget.')
         stage = {'key':key,'target':milestone,'source':source_bounds,'actual':actual,'transformation':transform,'foliage':thinning,
                  'estimate':True,'flowerChanges':'None; projection does not validate bloom abundance or bloom age.'}
-        usd = output/(key+'.usdz') if config.get('includeUsdz') and (not vertex_colors or config.get('vertexColorNeutral')) else None
-        if vertex_colors and config.get('includeUsdz') and not config.get('vertexColorNeutral'):
-            stage['usdzError'] = 'Authored vertex color parity requires separate validated USDZ conversion.'
+        usd = output/(key+'.usdz') if config.get('includeUsdz') else None
         preview = output/(key+'.png') if config.get('includePreview') else None
         if usd or preview:
             try:
@@ -449,6 +448,9 @@ def main():
             stage['previewGenerated'] = bool(preview and preview.is_file())
             if usd and usd.is_file():
                 try:
+                    if vertex_colors:
+                        from native_vertex_colors import restore_native_vertex_colors
+                        stage['usdzVertexColorVerification'] = restore_native_vertex_colors(glb,usd)
                     bpy.ops.wm.read_factory_settings(use_empty=True)
                     bpy.ops.wm.usd_import(filepath=str(usd))
                     bpy.context.view_layer.update()

@@ -5,6 +5,10 @@ Usage: blender -b --python blender_glb2usdz.py -- <in.glb> <out.usdz> [heightM] 
 Legacy exports downscale textures to <=1024; preserve-textures mode retains
 source dimensions and renders the exported USDZ for review."""
 import bpy, sys, math
+from pathlib import Path
+sys.dont_write_bytecode = True
+sys.path.insert(0,str(Path(__file__).parent))
+from native_vertex_colors import restore_native_vertex_colors
 from mathutils import Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -56,6 +60,8 @@ if outp != "-":
     result = bpy.ops.wm.usd_export(**{k: v for k, v in opts.items() if k in sig})
     if 'FINISHED' not in result:
         raise RuntimeError('USDZ export failed.')
+    if preserve_textures:
+        restore_native_vertex_colors(Path(inp),Path(outp))
     print("USDZ_WRITTEN", outp)
 
 # For the explicitly reviewed derivative, preview the exported USDZ itself.

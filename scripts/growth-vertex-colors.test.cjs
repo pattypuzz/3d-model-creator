@@ -101,3 +101,14 @@ test('AR compatibility guards all direct conversions of nonneutral authored colo
   for (let i=0;i<9;i++) payload.writeFloatLE(1,84+i*4);
   assert.equal(assertArVertexColorCompatibility(encode(json,payload)),true);
 });
+
+test('AR conversion can validate secondary data independently of neutral primary shading',()=>{
+  const {json,payload} = fixture();
+  payload.fill(255,72,84);
+  const bytes = encode(json,payload);
+  assert.equal(vertexColorsAreNeutral(bytes,json),false);
+  assert.equal(vertexColorsAreNeutral(bytes,json,'COLOR_0'),true);
+  assert.equal(assertArVertexColorCompatibility(bytes),true);
+  payload[75] = 128; // Primary alpha also modulates the glTF material.
+  assert.throws(()=>assertArVertexColorCompatibility(encode(json,payload)),/primary material modulation/);
+});

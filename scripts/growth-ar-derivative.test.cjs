@@ -10,7 +10,21 @@ const {AR_RECIPE} = require('../lib/growthArDerivative');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const stages=['atPlanting','year1','year3','year5','year10','year20','mature'];
 const source=Buffer.from('synthetic source');
-const master=Buffer.from('synthetic master');
+// A small uncolored static triangle GLB exercises the real artifact parser.
+const master=(()=>{
+  const document={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],
+    meshes:[{primitives:[{attributes:{POSITION:0}}]}],buffers:[{byteLength:36}],
+    bufferViews:[{buffer:0,byteOffset:0,byteLength:36}],
+    accessors:[{bufferView:0,componentType:5126,type:'VEC3',count:3,min:[0,0,0],max:[1,1,0]}]};
+  const json=Buffer.from(JSON.stringify(document));
+  const padded=Buffer.concat([json,Buffer.alloc((4-json.length%4)%4,32)]);
+  const header=Buffer.alloc(20);header.writeUInt32LE(0x46546c67,0);
+  header.writeUInt32LE(2,4);header.writeUInt32LE(20+padded.length+8+36,8);
+  header.writeUInt32LE(padded.length,12);header.writeUInt32LE(0x4e4f534a,16);
+  const bin=Buffer.alloc(44);bin.writeUInt32LE(36,0);bin.writeUInt32LE(0x004e4942,4);
+  [0,0,0,1,0,0,0,1,0].forEach((value,index)=>bin.writeFloatLE(value,8+index*4));
+  return Buffer.concat([header,padded,bin]);
+})();
 const usd=Buffer.from('synthetic USDZ');
 const preview=Buffer.from('synthetic preview');
 const target={heightFt:1,spreadFt:1,form:'rounded',canopyDensity:'dense'};

@@ -113,6 +113,8 @@ def main(source, config_path, usd, preview, receipt_path):
     if not matches(original, target):
         raise RuntimeError('Approved master is not at the selected stage dimensions and grounding.')
     run_converter(source, usd, preview, preserve_textures=True)
+    from native_vertex_colors import verify_native_vertex_colors
+    vertex_color_verification = verify_native_vertex_colors(source, usd)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     result = bpy.ops.wm.usd_import(filepath=str(usd))
     if 'FINISHED' not in result:
@@ -137,8 +139,10 @@ def main(source, config_path, usd, preview, receipt_path):
                'alphaTextureChannelsVerified': True, 'usdzPlacementVerified': True,
                'sourceAlphaShaderInventory': source_alpha_shader, 'candidateAlphaShaderInventory': candidate_alpha_shader,
                'triangleGeometryVerified': True, 'maximumWorldVertexDriftM': position_drift, 'worldVertexToleranceM': tolerance,
+               'usdzVertexColorVerification': vertex_color_verification,
                'workerSha256': sha(Path(__file__)),
                'converterSha256': sha(Path(__file__).with_name('growth_ar_converter.py')),
+               'nativeVertexColorVerifierSha256': sha(Path(__file__).with_name('native_vertex_colors.py')),
                'growthHelperSha256': sha(Path(__file__).with_name('growth_stages.py'))}
     receipt_path.write_text(json.dumps(receipt, indent=2))
 
