@@ -24,6 +24,12 @@ PROFILES = {
     "bark": (0.86, 0.075, 0.33),
     "mixed": (0.72, 0.04, 0.10),
 }
+# Stronger detail for the exact maple atlas only. The values are reviewable
+# artistic estimates derived from the photographed texture, not measurements.
+MAPLE_PROFILES = {
+    "bark": (0.86, 0.12, 0.56, 0.80, 0.18),
+    "leaf": (0.49, 0.10, 0.32, 0.55, 0.15),
+}
 
 
 def png(rgb, mode="RGB"):
@@ -43,20 +49,48 @@ def gradient(detail):
             (padded[2:, 1:-1] - padded[:-2, 1:-1]) * 0.5)
 
 
-def corrected_albedo(rgba):
+def corrected_albedo(rgba, detail_gain=None):
     # A bounded tonal correction is illustrative: one photograph cannot distinguish
     # pigment from illumination. Keep all alpha and transparent-edge RGB exactly.
     pixels = np.array(rgba)
-    alpha = pixels[:, :, 3]
+    alpha = np.asarray(rgba.getchannel("A"))
     solid = Image.fromarray(np.where(alpha == 255, 255, 0).astype(np.uint8))
     weight = np.asarray(solid.filter(ImageFilter.MinFilter(9)).filter(ImageFilter.GaussianBlur(2)), dtype=np.float32) / 255
     weight[alpha != 255] = 0
     luminance = np.asarray(rgba.convert("L"), dtype=np.float32) / 255
     gain = 1 + weight * np.clip((0.45 - luminance) * 0.35, -0.10, 0.15)
+    if detail_gain is not None:
+        gain += detail_gain
     pixels[:, :, :3] = np.rint(np.clip(pixels[:, :, :3] * gain[:, :, None], 0, 255)).astype(np.uint8)
     if not np.array_equal(pixels[:, :, 3], alpha):
         raise ValueError("Albedo alpha changed")
     return png(pixels, "RGBA")
+
+
+def masked_blur(luminance, mask, radius):
+    """Smooth only samples in the same opaque atlas region, ignoring cutout padding."""
+    numerator = Image.fromarray(np.rint(luminance * mask * 255).astype(np.uint8))
+    denominator = Image.fromarray(mask.astype(np.uint8) * 255)
+    smooth = np.asarray(numerator.filter(ImageFilter.GaussianBlur(radius)), dtype=np.float32)
+    weight = np.asarray(denominator.filter(ImageFilter.GaussianBlur(radius)), dtype=np.float32)
+    return np.divide(smooth, weight, out=luminance.copy(), where=weight > 8)
+
+
+def maple_relief(pixels, region, seam_guard):
+    opacity = pixels[:, :, 3] == 255
+    mask = region & opacity
+    luminance = np.asarray(Image.fromarray(pixels[:, :, :3], "RGB").convert("L"), dtype=np.float32) / 255
+    fine = masked_blur(luminance, mask, 0.7)
+    middle = masked_blur(luminance, mask, 2.5)
+    broad = masked_blur(luminance, mask, 8)
+    # Combine visible grain and venation at two scales. No patterns are painted
+    # across the leaf silhouette or invented in the empty atlas regions.
+    detail = (fine - middle) + 0.75 * (middle - broad)
+    confident = np.asarray(Image.fromarray(mask.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(5))) > 0
+    guard = confident & seam_guard
+    weight = np.asarray(Image.fromarray(guard.astype(np.uint8) * 255).filter(ImageFilter.GaussianBlur(1)), dtype=np.float32) / 255
+    weight[~guard] = 0
+    return detail, guard, weight
 
 
 def main():
@@ -71,6 +105,7 @@ def main():
     source_hash = hashlib.sha256(source).hexdigest()
     fern = source_hash == FERN_ATLAS and profile == "mixed"
     tree = profile == "mixed" and TREE_ATLASES.get(calibration) == source_hash
+    maple = tree and calibration == "japanese-laceleaf-maple"
     if calibration and not ((calibration == "bird-nest-fern" and fern) or tree):
         raise ValueError("Calibration requires the exact source atlas and mixed profile")
     with Image.open(io.BytesIO(source)) as image:
@@ -79,7 +114,7 @@ def main():
         rgba = image.convert("RGBA")
     source_size = rgba.size
     source_alpha = hashlib.sha256(rgba.getchannel("A").tobytes()).hexdigest()
-    albedo_bytes = corrected_albedo(rgba) if "albedo" in maps else b""
+    albedo_bytes = corrected_albedo(rgba) if "albedo" in maps and not maple else b""
     rgba.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
 
     pixels = np.asarray(rgba)
@@ -125,24 +160,41 @@ def main():
     detail_modifier = np.zeros((height, width), dtype=np.float32)
     normal_dx = np.zeros((height, width), dtype=np.float32)
     normal_dy = np.zeros((height, width), dtype=np.float32)
+    albedo_detail = np.zeros((height, width), dtype=np.float32) if maple else None
     quality = {}
     for name, region in profiles:
-        base_r, amount, gradient_target = PROFILES[name]
+        if maple:
+            base_r, amount, gradient_target, tangent_limit, albedo_amount = MAPLE_PROFILES[name]
+            detail, mask, edge_weight = maple_relief(pixels, region, np.abs(x - boundary) >= 8)
+            dx, dy = gradient(detail)
+            gradient_magnitude = np.hypot(dx, dy)
+        else:
+            base_r, amount, gradient_target = PROFILES[name]
+            tangent_limit = 0.50
+            mask = region & interior
+            edge_weight = np.ones((height, width), dtype=np.float32)
         baseline[region] = base_r
-        mask = region & interior
         detail_scale = robust_scale(detail, mask, 90, 2 / 255)
         gradient_scale = robust_scale(gradient_magnitude, mask, 95, 0.75 / 255)
-        detail_modifier[mask] = np.clip(detail[mask] / detail_scale, -1, 1) * amount
+        relative_detail = np.clip(detail[mask] / detail_scale, -1, 1) * edge_weight[mask]
+        detail_modifier[mask] = relative_detail * amount
+        if maple:
+            albedo_detail[mask] = relative_detail * albedo_amount
         gain = gradient_target / gradient_scale
         # Clip tangent magnitude, preventing outlier high contrast or baked shadows
         # from creating aggressive, implausible normals.
         local_magnitude = gradient_magnitude[mask] * gain
-        clipping = np.minimum(1, 0.50 / np.maximum(local_magnitude, 1e-7))
+        clipping = np.minimum(1, tangent_limit / np.maximum(local_magnitude, 1e-7)) * edge_weight[mask]
         normal_dx[mask] = dx[mask] * gain * clipping
         normal_dy[mask] = dy[mask] * gain * clipping
         quality[name] = {"roughnessBaseline": base_r, "roughnessVariationBound": amount,
                          "gradientScaleP95": gradient_scale, "gradientTargetP95": gradient_target,
-                         "selectedTexels": int(np.count_nonzero(mask))}
+                         "selectedTexels": int(np.count_nonzero(mask)), "normalTangentLimit": tangent_limit}
+
+    if maple and "albedo" in maps:
+        if rgba.size != source_size:
+            raise ValueError("Maple detail requires the exact full-resolution atlas")
+        albedo_bytes = corrected_albedo(rgba, albedo_detail)
 
     normal_bytes, roughness_bytes = b"", b""
     if "normal" in maps:
@@ -157,13 +209,14 @@ def main():
         roughness_bytes = png(packed)
 
     evidence = json.dumps({
-        "method": "V2 local band-pass albedo inference, robust per-region percentile normalization",
+        "method": "V3 maple region-masked multiscale relief and pigment microcontrast" if maple else "V2 local band-pass albedo inference, robust per-region percentile normalization",
         "sourceDimensions": list(source_size), "mapDimensions": list(rgba.size),
         "sourceAlphaSha256": source_alpha, "sourceAtlasSha256": source_hash,
         "calibration": partition, "profileEvidence": quality,
         "alphaBoundaryNeutralized": True,
-        "albedoCorrection": "Bounded interior-only tonal compression; full-resolution alpha retained" if albedo_bytes else None, "opaqueInteriorGuardPixels": 12,
-        "normalTangentMagnitudeLimit": 0.5, "aoGenerated": False,
+        "albedoCorrection": ("Bounded tonal and region microcontrast correction; full-resolution alpha retained" if maple else "Bounded interior-only tonal compression; full-resolution alpha retained") if albedo_bytes else None,
+        "opaqueInteriorGuardPixels": 2 if maple else 12,
+        "normalTangentMagnitudeLimit": 0.8 if maple else 0.5, "aoGenerated": False,
         "limitations": "Albedo-derived relief and roughness are estimates. Baked lighting, color patterns, and real plant relief cannot be separated reliably from one photograph; validate on the original geometry in neutral lighting.",
     }).encode()
     sys.stdout.buffer.write(struct.pack("<IIII", len(normal_bytes), len(roughness_bytes), len(albedo_bytes), len(evidence)) + normal_bytes + roughness_bytes + albedo_bytes + evidence)
