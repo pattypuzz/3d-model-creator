@@ -98,9 +98,9 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
     assert.equal(candidate.evidence.originalGeometryAndUVsPreserved,true);
     assert.equal(candidate.evidence.originalAlphaPreserved,true);
     assert.equal(candidate.evidence.calibration.name,'japanese-laceleaf-maple');
-    const current = await page.evaluate(({assetId,versionId})=>window.gen3d.plantReadVersion(assetId,versionId),{assetId:model.assetId,versionId:candidate.versionId});
-    const source = await page.evaluate(({assetId,versionId})=>window.gen3d.plantReadVersion(assetId,versionId),{assetId:model.assetId,versionId:model.originalVersionId});
-    const sourceBytes = Buffer.from(source.bytes), resultBytes = Buffer.from(current.bytes);
+    const workspace = path.join(root,'userData','plant-enhancement',model.assetId);
+    const sourceBytes = await fs.readFile(path.join(workspace,model.versions[0].fileName));
+    const resultBytes = await fs.readFile(path.join(workspace,candidate.fileName));
     const original = parseGlb(sourceBytes), result = parseGlb(resultBytes);
     assert.ok(result.remaining.subarray(8,original.remaining.length).equals(original.remaining.subarray(8)));
     assert.equal(createHash('sha256').update(resultBytes).digest('hex'),candidate.sha256);
@@ -111,7 +111,7 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
     await page.screenshot({path:path.join(shots,'maple-pbr.png')});
     await mat('season').selectOption('autumn');
     await mat('leaf-light').check();
-    await mat('sun-angle').fill('220');
+    await mat('sun-angle').evaluate(input => { input.value = '220'; input.dispatchEvent(new Event('input',{bubbles:true})); });
     await page.screenshot({path:path.join(shots,'maple-autumn-backlight.png')});
     await mat('season').selectOption('spring');
     await page.screenshot({path:path.join(shots,'maple-spring.png')});
