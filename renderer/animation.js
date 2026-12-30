@@ -26,6 +26,7 @@ export function createAnimationController(api) {
   let frame = 0;
   let previousTime = 0;
   const status = (id, value) => { $(id).textContent = value; };
+  const errorMessage = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
   const approved = () => ['approve', 'approved'].includes(job?.decision);
   const rejected = () => ['reject', 'rejected'].includes(job?.decision);
   const availableUSDZ = () => ['validated', 'qa-verified'].includes(job?.usdzStatus);
@@ -187,7 +188,7 @@ export function createAnimationController(api) {
       }
       status('animation-preview-label', clip ? `${job.mode} · ${clip.duration.toFixed(2)} s` : 'No playable animation clip');
     } catch (error) {
-      if (active && request === epoch) status('animation-preview-label', error.message);
+      if (active && request === epoch) status('animation-preview-label', errorMessage(error));
     }
     sync();
   }
@@ -224,7 +225,7 @@ export function createAnimationController(api) {
       $('animation-asset').value = assets.some(item => item.assetId === selected) ? selected : assets[0]?.assetId || '';
       await loadJobs(job?.jobId);
     } catch (error) {
-      status('animation-generation-status', error.message);
+      status('animation-generation-status', errorMessage(error));
     }
   }
 
@@ -236,7 +237,7 @@ export function createAnimationController(api) {
       if (active && preferred) await loadJobs(result?.jobId || result?.job?.jobId || job?.jobId);
       return result;
     } catch (error) {
-      if (active) status('animation-generation-status', error.message);
+      if (active) status('animation-generation-status', errorMessage(error));
     } finally {
       busy = false;
       sync();
@@ -244,7 +245,7 @@ export function createAnimationController(api) {
   }
 
   $('animation-refresh').onclick = refresh;
-  $('animation-asset').onchange = () => loadJobs().catch(error => status('animation-generation-status', error.message));
+  $('animation-asset').onchange = () => loadJobs().catch(error => status('animation-generation-status', errorMessage(error)));
   $('animation-job').onchange = () => {
     if ($('animation-job').value) read($('animation-job').value);
     else {

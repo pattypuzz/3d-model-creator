@@ -94,6 +94,9 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
       assert.match(await loc('animation-usdz-status').innerText(),/Native USDZ: validated|Native USDZ: qa-verified/);
       await loc('animation-usdz:enabled').waitFor();await loc('animation-usdz').click();await wait('animation-export-status','Exported USDZ');
       console.log('ANIMATION GLB + USDZ EXPORT PASS');
+      await loc('animation-mode').selectOption('flower');await loc('animation-generate').click();await wait('animation-generation-status','Flower animation requires the exact calibrated hydrangea source GLB.',60000);
+      assert.equal(await loc('animation-generation-status').innerText(),'Flower animation requires the exact calibrated hydrangea source GLB.');
+      await shot('animation-unsupported-mode');console.log('ANIMATION FRIENDLY UNSUPPORTED-MODE ERROR PASS');
     });
     await walk('growth',async()=>{
       await loc('growth-asset').selectOption(maple.assetId);await loc('growth-generate:enabled').waitFor({timeout:60000});

@@ -182,7 +182,7 @@ def run(source, config_path, output, receipt):
     digest = file_hash(source)
     expected, profile = PROFILES[mode]
     if digest != expected:
-        raise RuntimeError(f'{mode} requires the exact calibrated {profile} source GLB.')
+        raise RuntimeError(f'{mode.title()} animation requires the exact calibrated {profile} source GLB.')
     objects = reset_and_import(source)
     before = snapshot(objects)
     cards = [(obj, leaf_cards(obj) if mode == 'season' else flower_cards(obj)) for obj in objects]
