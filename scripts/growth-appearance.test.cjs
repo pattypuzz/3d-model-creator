@@ -110,3 +110,26 @@ test('catalog and imported manifest preserve independent form provenance and opt
   for(const invalid of [null,123,'   ',{}])assert.equal(validateGrowth({...growth,aspectRatioShift:invalid}).aspectRatioShift,undefined);
   assert.equal(validateGrowth(growth).aspectRatioShift,undefined);
 });
+
+test('a known visual hold prevents growth approval and export while permitting rejection',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'growth-held-appearance-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const destination=path.join(root,'export'); await fs.mkdir(destination);
+  const growth=Object.fromEntries(keys.map(key=>[key,{heightFt:1,spreadFt:1,form:'rounded',canopyDensity:'dense'}]));
+  const manifest={assetId:'fixture',catalogRecordId:'fixture',catalogAssetId:'fixture:model:0',kind:'model3d',botanicalName:'Iris sibirica',acceptedVersionId:'v1',provenance:{license:'owned'},growth};
+  const workspace={load:async()=>({manifest}),readVersion:async()=>({bytes:source,version:{versionId:'v1',fileName:'source.glb',sha256:hash(source)}})};
+  const generate=async (_bytes,parent,projection)=>{
+    const directory=path.join(parent,'growth-'+randomUUID());await fs.mkdir(directory);
+    await fs.writeFile(path.join(directory,'year1.glb'),candidate);
+    return {directory,evidence:{growth:projection},stages:[{key:'year1',evidence:{target:projection.year1,sourceSha256:hash(source),candidateSha256:hash(candidate),componentMorphology:{visualHold:'Detached source components require correction.'}}}]};
+  };
+  const service=new GrowthWorkspace(path.join(root,'growth'),generate);
+  const job=await service.generate(workspace,'fixture');
+  await assert.rejects(service.review(job.jobId,'year1','approve',workspace),/held for visual review/);
+  const stored=await service.load(job.jobId);
+  Object.assign(stored.job.stages[0],{decision:'approve',reviewedAt:new Date().toISOString()});
+  await service.save(stored.dir,stored.job);
+  await assert.rejects(service.export(job.jobId,'year1',destination,workspace),/held for visual review/);
+  await assert.rejects(service.approvedMaster(job.jobId,'year1',workspace),/held for visual review/);
+  assert.equal((await service.review(job.jobId,'year1','reject',workspace)).stages[0].decision,'reject');
+});

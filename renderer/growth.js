@@ -68,7 +68,7 @@ export function createGrowthController(api) {
 
   const stage = () => job?.stages?.find(item => item.key === stageKey);
   const appearanceReady = () => !job?.photoReferences || (stage()?.appearanceReview?.decision === 'pass' && !stage()?.appearanceReviewStale);
-  const masterApproved = () => approved(stage()) && appearanceReady();
+  const masterApproved = () => approved(stage()) && appearanceReady() && !stage()?.evidence?.componentMorphology?.visualHold;
   const photoReviewKey = (photoSha256 = selectedPhoto) => JSON.stringify([job?.jobId,stageKey,stage()?.evidence?.candidateSha256,photoSha256]);
   const asset = () => assets.find(item => item.assetId === selectedAsset);
   const supported = item => item?.kind === 'model3d' && !item.unavailable && item.catalogRecordId && item.provenance?.license === 'owned' &&
@@ -113,7 +113,8 @@ export function createGrowthController(api) {
     $('growth-reset-view').disabled = !stageVisible||arComparing||visualComparing||photoComparing;
     $('growth-scale').disabled = !stageVisible;
     updateComparisonBackground();
-    $('growth-approve').disabled = busy || !stageVisible || !appearanceReady() || approved(stage());
+    const visualHold = stage()?.evidence?.componentMorphology?.visualHold;
+    $('growth-approve').disabled = busy || !stageVisible || !appearanceReady() || approved(stage()) || Boolean(visualHold);
     $('growth-reject').disabled = busy || !stageVisible || rejected(stage());
     $('growth-export').disabled = busy || !stageVisible || !masterApproved();
     renderArControls();
@@ -642,6 +643,8 @@ export function createGrowthController(api) {
     append('Source leaf fans retained', evidence.componentMorphology?.retainedFanCount);
     append('Grounded early leaf groups', evidence.componentMorphology?.groundedFanCount);
     append('Growth evidence hold', evidence.componentMorphology?.scienceHold, true);
+    append('Visual review hold', evidence.componentMorphology?.visualHold, true);
+    append('Visual review note', evidence.componentMorphology?.visualReviewNote, true);
     append('Source basal cluster radius (m)', evidence.componentMorphology?.sourceBaseRadiusM, true);
     append('Adjusted basal radius before scaling (m)', evidence.componentMorphology?.candidateBaseRadiusPreResizeM, true);
     append('Source foliage cards retained', evidence.componentMorphology?.retainedCardComponents);

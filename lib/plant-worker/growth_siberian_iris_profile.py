@@ -159,6 +159,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         expected_triangles = original['triangles']
         detail.update({'variant': 'full-source-geometry', 'retainedFanCount': SOURCE_EXPECTED_FANS,
                        'sourceAttachmentStatus': 'Original full source retained; upper anatomical contacts and base grounding are unverified.',
+                       'visualHold': 'The original flowering source has visually separated leaf bases. A botanically coherent grounded mature clump requires a verified source model.',
                        'method': 'Retain complete original source geometry at catalog stage dimensions'})
         flower_changes = 'Full source morphology, including source flower appearance; actual season, age and cultivar unverified.'
     # The refined scenario already defines morphology; final fit is affine, so

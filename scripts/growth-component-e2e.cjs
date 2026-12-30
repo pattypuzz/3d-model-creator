@@ -39,6 +39,12 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         await page.getByText(/photos attached for the next growth set/).waitFor({timeout:30000});
       }
       await page.locator('#growth-generate').click();
+      if(slug==='pineapple-guava'){
+        await page.locator('#growth-status').filter({hasText:/Pineapple guava source held/}).waitFor({timeout:180000});
+        assert.equal((await page.evaluate(()=>window.gen3d.growthList())).some(item=>item.assetId===asset.assetId),false);
+        console.log('EXPECTED SOURCE HOLD pineapple-guava');
+        continue;
+      }
       const deadline=Date.now()+600000;
       let job;
       while(Date.now()<deadline){
@@ -98,6 +104,18 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       }
       if(['wild-hydrangea','douglas-iris','pineapple-guava'].includes(slug))assert.equal(early.componentMorphology.retainedInferredFlowerGroups,0);
       await page.screenshot({path:path.join(shots,slug+'-component-planting.png')});
+      if(cohort==='other-species'){
+        for(const item of job.stages.filter(item=>item.evidence.componentMorphology.visualHold)){
+          const name=item.key==='atPlanting'?'Planting':item.key==='mature'?'Mature':item.key.replace('year','Year ');
+          await page.locator('#growth-timeline').getByRole('button',{name:new RegExp('^'+name+'(?:\\s|$)')}).click();
+          await page.locator('#growth-evidence').filter({hasText:'Visual review hold'}).waitFor({timeout:30000});
+          assert.ok(await page.locator('#growth-approve').isDisabled());
+          await assert.rejects(page.evaluate(({id,key})=>window.gen3d.growthReview(id,key,'approve'),{id:job.jobId,key:item.key}),/held for visual review/);
+          console.log('EXPECTED VISUAL HOLD',slug,item.key);
+        }
+        console.log('GENERATED ILLUSTRATIVE STAGE SET',slug,job.jobId);
+        continue;
+      }
       if(cohort==='siberian-photo'){
         assert.ok(job.photoReferences.references.length>=2);
         await page.locator('#growth-timeline').getByRole('button',{name:/Mature/}).click();
@@ -110,7 +128,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.equal(renderedSha,job.stages.at(-1).evidence.previewSha256);
         assert.equal(photoSha,await page.locator('#growth-photo-choice').inputValue());
         assert.ok(await page.locator('#growth-approve').isDisabled());
-        await assert.rejects(page.evaluate(id=>window.gen3d.growthReview(id,'mature','approve'),job.jobId),/appearance/i);
+        await assert.rejects(page.evaluate(id=>window.gen3d.growthReview(id,'mature','approve'),job.jobId),/appearance|held for visual review/i);
         await page.locator('#growth-stage-view').scrollIntoViewIfNeeded();
         await page.screenshot({path:path.join(shots,slug+'-real-photo-comparison.png')});
         await page.locator('#growth-scale').click();
@@ -128,7 +146,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.equal(reviewed.appearanceReview.binding.photoSha256,photoSha);
         assert.ok(await page.locator('#growth-approve').isDisabled());
         assert.ok(await page.locator('#growth-export').isDisabled());
-        await assert.rejects(page.evaluate(id=>window.gen3d.growthReview(id,'mature','approve'),job.jobId),/appearance/i);
+        await assert.rejects(page.evaluate(id=>window.gen3d.growthReview(id,'mature','approve'),job.jobId),/appearance|held for visual review/i);
         assert.equal(reviewed.decision,null);
         await page.screenshot({path:path.join(shots,slug+'-real-photo-needs-work.png')});
         await page.locator('#growth-reject').click();
