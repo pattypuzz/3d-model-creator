@@ -84,6 +84,14 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
     const exportName=(await fs.readdir(path.join(root,'exports'))).find(name=>name.startsWith('plant-japanese-laceleaf-maple-'));
     assert.ok(exportName);const exportRoot=path.join(root,'exports',exportName);const receipt=JSON.parse(await fs.readFile(path.join(exportRoot,'receipt.json'),'utf8'));
     assert.equal(receipt.acceptedVersion.sha256,candidate.sha256);assert.equal(receipt.files.ar.status,'verified');
+    const materialAudit=receipt.files.ar.materialAudit;
+    assert.equal(materialAudit.status,'verified-texture-bindings');
+    assert.deepEqual(Object.keys(materialAudit.channels).sort(),['albedo','normal','opacity','roughness']);
+    assert.ok(Object.values(materialAudit.channels).every(channel=>channel.encodedBytesIdentical));
+    assert.equal(materialAudit.opticalAppearance,'unverified');
+    assert.equal(receipt.files.ar.physicalDevicePlayback,'unverified');
+    assert.equal(receipt.files.ar.placement.textureExportPolicy,'preserve-original-dimensions');
+    console.log('NATIVE PBR AUDIT PASS',Object.keys(materialAudit.channels).join(','));
     const repair=receipt.files.ar.placement.nativeNormalRepair;
     assert.equal(repair.status,'verified-repaired');assert.equal(repair.repairedCorners,135);assert.equal(repair.textureBytesPreserved,true);
     result.exportRoot=exportRoot;result.export=receipt.files.ar;console.log('NATIVE EXPORT PASS',exportRoot,receipt.files.ar.placement.maximumBoundsErrorM);
