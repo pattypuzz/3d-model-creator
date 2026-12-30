@@ -33,6 +33,9 @@ PROFILES = {
 ROOT_LIMIT = {'douglas-iris': .18, 'pineapple-guava': .015}
 BRANCH_PARENT_LIMIT = {'douglas-iris': .10, 'pineapple-guava': .008}
 ATTACHMENT_LIMIT = {'douglas-iris': .075, 'pineapple-guava': .008}
+# Conservative engineering allowance, not a measured botanical/source-ring scale.
+GUAVA_CONTACT_CAP_M = .003
+CONTACT_EPSILON_M = .000003
 
 
 def profile_for_source(source, requested='auto'):
@@ -145,7 +148,7 @@ def find_parent_links(stems, kind, anchor, height):
             candidate, distance = min(((candidate, min((point - stem['lo']).length
                                                        for point in candidate['points']))
                                        for candidate in lower), key=lambda pair: pair[1])
-            if distance < BRANCH_PARENT_LIMIT[kind] * height:
+            if distance < min(BRANCH_PARENT_LIMIT[kind] * height, GUAVA_CONTACT_CAP_M):
                 parents[stem['index']] = candidate['index']
                 distances[stem['index']] = distance
     else:
@@ -209,6 +212,8 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
 
     flowers = collections.defaultdict(list)
     max_distance = ATTACHMENT_LIMIT[kind] * height
+    if kind == 'pineapple-guava':
+        max_distance = min(max_distance, GUAVA_CONTACT_CAP_M)
     for part in parts:
         if part['label'] == 'stem':
             attachment, distance = part['index'], 0.
@@ -269,7 +274,8 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
                    'floweringValidation': 'Separate visual scenario; no plant-age flowering claim.',
                    'maturePlateau': kind == 'douglas-iris' and key in STAGES[2:]})
     if kind == 'pineapple-guava':
-        detail['scienceHold'] = 'Catalog year1 7.4 ft / mature 15 ft trajectory requires source review; envelope matching is not growth-rate validation.'
+        detail['scienceHold'] = 'Exact catalog age/size trajectory remains unverified; envelope matching is not growth-rate validation.'
+        detail['growthScenario'] = 'Independent vegetative scaffold illustration; omitted blooms do not predict flowering at this age.' if key!='mature' else 'Original mature source appearance; age and flowering unverified.'
     if seed_grown:
         detail.update({
             'growthScenario': 'seed-grown-iris',
@@ -289,6 +295,7 @@ def guava_contacts(parts, keep, obj, anchor, height):
     inverse = obj.matrix_world.inverted()
     surfaces = {}
     maximum = 0.
+    final_gaps = []
     def surface(part):
         vertices = list(part['verts']); mapping = {v:i for i,v in enumerate(vertices)}
         return BVHTree.FromPolygons([obj.matrix_world@v.co for v in vertices],
@@ -300,15 +307,22 @@ def guava_contacts(parts, keep, obj, anchor, height):
         parent = parents.get(index)
         if parent not in offsets or parent not in kept:
             raise RuntimeError('Guava retained branch lacks a rooted retained parent.')
-        parent_surface = surfaces.setdefault(parent,surface(kept[parent]))
+        if parent not in surfaces:
+            surfaces[parent]=surface(kept[parent])
+        parent_surface=surfaces[parent]
         point = part['lo']+offsets[parent]
         nearest_point,_,_,gap = parent_surface.find_nearest(point)
-        if nearest_point is None or gap>BRANCH_PARENT_LIMIT['pineapple-guava']*height:
+        if nearest_point is None or gap>min(BRANCH_PARENT_LIMIT['pineapple-guava']*height,GUAVA_CONTACT_CAP_M):
             raise RuntimeError('Guava branch requires unsupported contact displacement.')
         offsets[index] = offsets[parent]+nearest_point-point
         maximum = max(maximum,gap)
         for vertex in part['verts']:
             vertex.co = inverse@(obj.matrix_world@vertex.co+offsets[index])
+        actual_base = min((obj.matrix_world@vertex.co for vertex in part['verts']),key=lambda point:point.z)
+        _,_,_,actual_gap=parent_surface.find_nearest(actual_base)
+        if actual_gap>CONTACT_EPSILON_M:
+            raise RuntimeError('Guava actual translated branch base contact failed.')
+        final_gaps.append(actual_gap)
     for part in keep:
         if part['label']=='stem':
             continue
@@ -320,6 +334,9 @@ def guava_contacts(parts, keep, obj, anchor, height):
             vertex.co = inverse@(obj.matrix_world@vertex.co+offset)
     return {'wholeBranchContactSnapped':len(offsets)-len(roots),
             'maxLocalBranchContactSnapM':maximum,'newWoodCuts':0,
+            'maxActualBranchBaseContactGapPreResizeM':max(final_gaps,default=0.),
+            'branchBaseContactsMeasured':len(final_gaps),
+            'sourceContactEngineeringCapM':GUAVA_CONTACT_CAP_M,
             'contactLimit': 'Branch base points contact retained parent surfaces; foliage retains bounded source gaps, not welded attachment.'}
 
 
@@ -367,7 +384,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     finally:
         bm.free()
     milestone = growth[key]
-    transformation = transform_stage(objects, milestone, growth['mature'], anchor, original)
+    transformation = transform_stage(objects, milestone, milestone if kind=='pineapple-guava' and key!='mature' else growth['mature'], anchor, original)
     for scene_object in list(bpy.context.scene.objects):
         if scene_object not in objects:
             bpy.data.objects.remove(scene_object, do_unlink=True)
@@ -382,6 +399,13 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     tolerance=max(3e-7,actual['heightM']*5e-7)
     detail['maxSerializedTriangleCornerErrorM']=match_triangles(before_export,world_triangles(imported),tolerance)
     detail['serializedGeometryTrianglesVerified']=len(before_export)
+    if kind=='pineapple-guava' and key!='mature':
+        scale=max(transformation['spreadScale'],transformation['heightScale'])
+        bound=detail['maxActualBranchBaseContactGapPreResizeM']*scale+2*detail['maxSerializedTriangleCornerErrorM']
+        limit=CONTACT_EPSILON_M*max(1.,scale)
+        if bound>limit:
+            raise RuntimeError('Guava serialized base-contact bound exceeds tolerance.')
+        detail.update({'maxSerializedBranchBaseContactBoundM':bound,'serializedBranchBaseContactToleranceM':limit})
     if not matches(actual, milestone):
         raise RuntimeError('Roundtrip connected stage dimensions or grounding differ from target.')
     if actual['triangles'] > original['triangles']:
