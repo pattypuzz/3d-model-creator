@@ -100,13 +100,23 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
           assert.equal(detail.serializedGeometryTrianglesVerified,evidence.actual.triangles);
         }
         assert.ok(early.componentMorphology.candidateBaseRadiusPreResizeM<early.componentMorphology.sourceBaseRadiusM);
+        for(const {evidence} of job.stages.slice(2)){
+          const detail=evidence.componentMorphology;
+          assert.equal(detail.groundedIndependentLeafBlades,143);
+          assert.equal(detail.originalGroundedFlowerStalks,19);
+          assert.equal(detail.originalUpperGroupsUnmoved,228);
+          assert.ok(detail.maxSerializedFanBaseGapBoundM <= 5e-6);
+          assert.ok(detail.candidateBaseCenterRadiusPreResizeM <= detail.sourceBaseCenterRadiusM * detail.rootHorizontalFraction + 5e-6);
+        }
       } else {
         assert.ok(early.actual.triangles<early.source.triangles,'Profile did not remove components');
       }
-      if(['wild-hydrangea','douglas-iris','pineapple-guava'].includes(slug))assert.equal(early.componentMorphology.retainedInferredFlowerGroups,0);
+      if(['douglas-iris','pineapple-guava'].includes(slug))assert.equal(early.componentMorphology.retainedInferredFlowerGroups,0);
       await page.screenshot({path:path.join(shots,slug+'-component-planting.png')});
       if(cohort==='other-species'){
-        for(const item of job.stages.filter(item=>item.evidence.componentMorphology.visualHold)){
+        const heldStages=job.stages.filter(item=>item.ownerVisualHold||item.evidence.componentMorphology.visualHold);
+        if(['wild-hydrangea','pineapple-guava'].includes(slug))assert.equal(heldStages.length,7,'Owner-rejected source must remain blocked at every stage');
+        for(const item of heldStages){
           const name=item.key==='atPlanting'?'Planting':item.key==='mature'?'Mature':item.key.replace('year','Year ');
           await page.locator('#growth-timeline').getByRole('button',{name:new RegExp('^'+name+'(?:\\s|$)')}).click();
           await page.locator('#growth-evidence').filter({hasText:'Visual review hold'}).waitFor({timeout:30000});

@@ -12,7 +12,8 @@ const status = (id, value) => { $(id).textContent = value; };
 const display = value => typeof value === 'number' ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(value);
 const approved = stage => ['approve', 'approved', 'accept', 'accepted'].includes(stage?.decision);
 const rejected = stage => ['reject', 'rejected'].includes(stage?.decision);
-const decisionLabel = stage => stage?.evidence?.componentMorphology?.visualHold ? 'Visual hold' : approved(stage) ? 'Illustration approved' : rejected(stage) ? 'Rejected' : 'Needs review';
+const visualHoldFor = stage => stage?.ownerVisualHold || stage?.evidence?.componentMorphology?.visualHold;
+const decisionLabel = stage => visualHoldFor(stage) ? 'Visual hold' : approved(stage) ? 'Illustration approved' : rejected(stage) ? 'Rejected' : 'Needs review';
 const AR_RECIPE='growth-ar-compatibility-v1';
 const LOD_RECIPE='growth-lod-maple-moderate-v1';
 const lodViews=['0','90','180','270','native'];
@@ -68,7 +69,7 @@ export function createGrowthController(api) {
 
   const stage = () => job?.stages?.find(item => item.key === stageKey);
   const appearanceReady = () => !job?.photoReferences || (stage()?.appearanceReview?.decision === 'pass' && !stage()?.appearanceReviewStale);
-  const masterApproved = () => approved(stage()) && appearanceReady() && !stage()?.evidence?.componentMorphology?.visualHold;
+  const masterApproved = () => approved(stage()) && appearanceReady() && !visualHoldFor(stage());
   const photoReviewKey = (photoSha256 = selectedPhoto) => JSON.stringify([job?.jobId,stageKey,stage()?.evidence?.candidateSha256,photoSha256]);
   const asset = () => assets.find(item => item.assetId === selectedAsset);
   const supported = item => item?.kind === 'model3d' && !item.unavailable && item.catalogRecordId && item.provenance?.license === 'owned' &&
@@ -113,7 +114,7 @@ export function createGrowthController(api) {
     $('growth-reset-view').disabled = !stageVisible||arComparing||visualComparing||photoComparing;
     $('growth-scale').disabled = !stageVisible;
     updateComparisonBackground();
-    const visualHold = stage()?.evidence?.componentMorphology?.visualHold;
+    const visualHold = visualHoldFor(stage());
     $('growth-approve').disabled = busy || !stageVisible || !appearanceReady() || approved(stage()) || Boolean(visualHold);
     $('growth-reject').disabled = busy || !stageVisible || rejected(stage());
     $('growth-export').disabled = busy || !stageVisible || !masterApproved();
@@ -652,7 +653,7 @@ export function createGrowthController(api) {
     append('Source leaf fans retained', evidence.componentMorphology?.retainedFanCount);
     append('Grounded early leaf groups', evidence.componentMorphology?.groundedFanCount);
     append('Growth evidence hold', evidence.componentMorphology?.scienceHold, true);
-    append('Visual review hold', evidence.componentMorphology?.visualHold);
+    append('Visual review hold', visualHoldFor(stage()));
     append('Visual review note', evidence.componentMorphology?.visualReviewNote, true);
     append('Source basal cluster radius (m)', evidence.componentMorphology?.sourceBaseRadiusM, true);
     append('Adjusted basal radius before scaling (m)', evidence.componentMorphology?.candidateBaseRadiusPreResizeM, true);
