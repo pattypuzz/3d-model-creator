@@ -4,8 +4,9 @@ The two early vegetative illustrations preserve each retained source leaf
 shape and ground its base in a shared basal cluster. Upper source groups with
 unproven anatomical attachments are excluded from these illustrations.
 Later stages retain the full source triangle inventory and ground the exact
-atlas-identified leaf blades; original rooted stalks and upper flower groups
-stay in their original relative positions. Cultivar identity, individual plant
+atlas-identified leaf blades and converge the lower blades and rooted stalks
+into a basal fan. Upper flower groups and stalk attachment regions stay in
+their original relative positions. Cultivar identity, individual plant
 age, flowering timing and anatomical attachments remain unverified.
 """
 import collections
@@ -120,12 +121,13 @@ def compact_fans(obj, selected, anchor, key):
 
 
 def ground_full_leaf_blades(obj, anchor, height):
-    """Ground whole atlas-identified leaf blades without moving flowering stalks.
+    """Ground leaves and converge their lower ends into a dense basal fan.
 
     The exact source UV inventory has 143 independent green leaf cards with
-    some tips above ground, 19 already grounded stem-strip stalks, and 228
-    upper components. Only leaf cards translate; the intact reproductive
-    arrangement and original stalk-to-upper placement remain untouched.
+    some bases above ground, 19 already rooted stalks, and 228 upper groups.
+    Move each basal component toward the common crown with a tapered offset.
+    The horizontal offset fades below the lowest upper group, preserving the
+    source flowering stalks' upper geometry and their attachment regions.
     """
     mesh = obj.data
     matrix = obj.matrix_world.copy()
@@ -147,32 +149,85 @@ def ground_full_leaf_blades(obj, anchor, height):
             else:
                 raise RuntimeError('Siberian iris basal group does not match the exact calibrated atlas.')
         else:
-            upper.append(indices)
+            upper.append((indices, low))
     if (len(leaves),len(stalks),len(upper)) != (SOURCE_EXPECTED_LEAF_BLADES,SOURCE_EXPECTED_BASE_STALKS,228):
         raise RuntimeError('Siberian iris full-source atlas and basal inventory mismatch.')
     max_root_stalk_gap = max(abs(low-anchor.z) for _,low in stalks)
     if max_root_stalk_gap > 5e-6:
         raise RuntimeError('Source flowering stalks are not grounded; their upper assembly cannot be translated safely.')
+    # The lower region has no identifiable upper reproductive geometry. The
+    # source-specific taper finishes before that region starts, leaving the
+    # stalks' upper placement exactly intact. Translation of each card's
+    # cross section preserves its width in the densely packed basal fan.
+    root_fraction = .16
+    taper_height = .42 * height
+    lowest_upper = min(low for _, low in upper) - anchor.z
+    if taper_height + 5e-6 >= lowest_upper:
+        raise RuntimeError('Siberian iris basal taper would touch upper source attachments.')
+    source_normals = [corner.vector.copy() for corner in mesh.corner_normals] if mesh.has_custom_normals else None
+    normal_matrix = matrix.to_3x3().inverted().transposed()
+    inverse_normal_matrix = normal_matrix.inverted()
+    normal_shears = {}
     max_correction = 0.
-    for indices, low in leaves:
-        offset = anchor.z - low
-        max_correction = max(max_correction, abs(offset))
-        for index in indices:
-            point = matrix @ mesh.vertices[index].co
-            point.z += offset
+    source_base_radius = candidate_base_radius = 0.
+    max_protected_stalk_displacement = 0.
+    groups = [(indices, low, anchor.z-low) for indices, low in leaves]
+    groups += [(indices, low, 0.) for indices, low in stalks]
+    stalk_vertices = {index for indices, _ in stalks for index in indices}
+    for indices, low, vertical_offset in groups:
+        max_correction = max(max_correction, abs(vertical_offset))
+        points = [matrix @ mesh.vertices[index].co for index in indices]
+        base_points = [point for point in points if point.z <= low + 5e-6]
+        base = sum(base_points, Vector()) / len(base_points)
+        radial_offset = Vector((base.x-anchor.x, base.y-anchor.y, 0.))
+        source_base_radius = max(source_base_radius, radial_offset.length)
+        shift = (root_fraction-1.) * radial_offset
+        for index, original_point in zip(indices, points):
+            point = original_point.copy()
+            point.z += vertical_offset
+            t = min(1., max(0., (point.z-anchor.z) / taper_height))
+            weight = 1. - t*t*(3.-2.*t)
+            point += shift * weight
             mesh.vertices[index].co = inverse @ point
+            if source_normals is not None:
+                normal_shears[index] = shift * (-6. * t * (1.-t) / taper_height)
+            if index in stalk_vertices and original_point.z >= anchor.z+taper_height:
+                actual_point = matrix @ mesh.vertices[index].co
+                max_protected_stalk_displacement = max(max_protected_stalk_displacement, (actual_point-original_point).length)
+        adjusted_base_points = [matrix @ mesh.vertices[index].co for index, point in zip(indices, points)
+                                if point.z <= low + 5e-6]
+        adjusted_base = sum(adjusted_base_points, Vector()) / len(adjusted_base_points)
+        candidate_base_radius = max(candidate_base_radius, math.hypot(adjusted_base.x-anchor.x, adjusted_base.y-anchor.y))
     mesh.update()
+    if source_normals is not None:
+        adjusted_normals = []
+        for loop, normal in zip(mesh.loops, source_normals):
+            shear = normal_shears.get(loop.vertex_index)
+            if shear is not None:
+                world_normal = normal_matrix @ normal
+                world_normal.z -= shear.x * world_normal.x + shear.y * world_normal.y
+                normal = (inverse_normal_matrix @ world_normal).normalized()
+            adjusted_normals.append(normal)
+        mesh.normals_split_custom_set(adjusted_normals)
     bases = [indices for indices,_ in leaves+stalks]
     max_base_gap = max(abs(min((matrix @ mesh.vertices[index].co).z for index in indices)-anchor.z) for indices in bases)
-    if max_base_gap > 5e-6:
-        raise RuntimeError('Siberian iris full-stage basal geometry did not reach the shared ground plane.')
-    return ({'variant':'grounded-source-clump','retainedFanCount':len(bases),
+    if max_base_gap > 5e-6 or max_protected_stalk_displacement > 5e-6:
+        raise RuntimeError('Siberian iris mature basal fan lost grounding or displaced protected stalk geometry.')
+    if candidate_base_radius > source_base_radius * root_fraction + 5e-6:
+        raise RuntimeError('Siberian iris mature fan failed its basal convergence target.')
+    return ({'variant':'grounded-source-basal-fan','retainedFanCount':len(bases),
              'groundedFanCount':len(bases),'groundedIndependentLeafBlades':len(leaves),
              'originalGroundedFlowerStalks':len(stalks),'originalUpperGroupsUnmoved':len(upper),
              'maxLeafVerticalCorrectionSourceM':max_correction,
              'maxFanBaseGapPreResizeM':max_base_gap,
-             'sourceAttachmentStatus':'Rooted original stalks and upper relative positions preserved; exact flower anatomy remains unverified.',
-             'method':'Translate whole independent source atlas leaf cards to the common ground plane; preserve original stalk and upper geometry'},bases)
+             'rootHorizontalFraction':root_fraction,
+             'sourceBaseCenterRadiusM':source_base_radius,
+             'candidateBaseCenterRadiusPreResizeM':candidate_base_radius,
+             'basalTaperHeightSourceM':taper_height,
+             'lowestUpperComponentHeightSourceM':lowest_upper,
+             'maxProtectedStalkDisplacementSourceM':max_protected_stalk_displacement,
+             'sourceAttachmentStatus':'Rooted source stalks converge with leaves below the protected upper attachment region; exact flower anatomy remains unverified.',
+             'method':'Translate whole independent source atlas leaf cards to the ground plane and converge basal leaf and stalk sections with a smooth height-tapered offset; preserve upper source geometry'},bases)
 
 
 def generate_stage(source, growth, key, out, profile, include_usdz, include_preview):
@@ -220,7 +275,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         expected_triangles = original['triangles']
         grounded_detail, grounded_bases = ground_full_leaf_blades(obj, anchor, height)
         detail.update(grounded_detail)
-        detail['visualHold'] = 'Independent reviewers disagreed on mature basal appearance despite measured grounding; hold for visual resolution.'
+        detail['visualHold'] = 'Mature basal fan convergence requires independent visual review of the updated actual export.'
         flower_changes = 'Full source morphology, including source flower appearance; actual season, age and cultivar unverified.'
     # The refined scenario already defines morphology; final fit is affine, so
     # the same transformation applies to each fan and its attached components.
