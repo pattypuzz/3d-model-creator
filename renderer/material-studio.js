@@ -77,6 +77,8 @@ function inventory(host, model, parser) {
       tile.className = 'material-map-tile';
       const label = document.createElement('strong');
       label.textContent = name;
+      const descriptions = {map:'Visible pigment and texture color. Albedo alpha retains foliage cutout edges.',roughnessMap:'Controls diffuse versus sharp highlights.',normalMap:'Local shading direction for fine surface relief.',metalnessMap:'Metallic reflectance; botanical surfaces are generally dielectric.',aoMap:'Ambient shadowing stored in the red channel.',alphaMap:'Controls transparency independently of the albedo alpha.',displacementMap:'Geometry displacement when supported by the renderer.',transmissionMap:'Light passing through the surface when authored.',thicknessMap:'Material thickness used for transmission.'};
+      tile.title = descriptions[property] || name;
       tile.append(label);
       const note = document.createElement('p');
       if (texture) {

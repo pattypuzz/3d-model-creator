@@ -1,0 +1,141 @@
+"""Local alpha-safe PBR inference V2 pilot. Same binary pipe protocol as pbr_maps.py."""
+import hashlib
+import io
+import json
+import struct
+import sys
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+Image.MAX_IMAGE_PIXELS = 32_000_000
+MAX_SIDE = 2048
+FERN_SOURCE = "7685319cf74b29f36c413e9a6ffbdff09903ccfbbf52349c0765a6016aab8d63"
+FERN_ATLAS = "b337286c12121f7e9cf790a326598214af396231626c89efe4fc1fc3e1b2f804"
+
+# Roughness baseline, roughness-detail amplitude, p95 tangent-gradient target.
+# Leaf waxy cuticle and modest midrib relief; dry fibrous fern base uses more relief.
+PROFILES = {
+    "leaf": (0.56, 0.055, 0.13),
+    "bark": (0.86, 0.075, 0.33),
+    "mixed": (0.72, 0.04, 0.10),
+}
+
+
+def png(rgb):
+    output = io.BytesIO()
+    Image.fromarray(rgb, "RGB").save(output, format="PNG")
+    return output.getvalue()
+
+
+def robust_scale(field, region, percentile, floor):
+    values = np.abs(field[region])
+    return max(float(np.percentile(values, percentile)), floor) if values.size else floor
+
+
+def gradient(detail):
+    padded = np.pad(detail, 1, mode="edge")
+    return ((padded[1:-1, 2:] - padded[1:-1, :-2]) * 0.5,
+            (padded[2:, 1:-1] - padded[:-2, 1:-1]) * 0.5)
+
+
+def main():
+    profile = sys.argv[1]
+    maps = sys.argv[2].split(",")
+    calibration = sys.argv[3] if len(sys.argv) > 3 else ""
+    if profile not in PROFILES or any(item not in {"normal", "roughness"} for item in maps):
+        raise ValueError("Unsupported profile or maps")
+    source = sys.stdin.buffer.read(128 * 1024 * 1024 + 1)
+    if len(source) > 128 * 1024 * 1024:
+        raise ValueError("Source image exceeds 128 MB")
+    source_hash = hashlib.sha256(source).hexdigest()
+    fern = source_hash == FERN_ATLAS and profile == "mixed"
+    if calibration and (calibration != "bird-nest-fern" or not fern):
+        raise ValueError("Calibration requires the exact source fern atlas and mixed profile")
+    with Image.open(io.BytesIO(source)) as image:
+        if image.width * image.height > Image.MAX_IMAGE_PIXELS:
+            raise ValueError("Source atlas exceeds 32 megapixels")
+        rgba = image.convert("RGBA")
+    source_size = rgba.size
+    source_alpha = hashlib.sha256(rgba.getchannel("A").tobytes()).hexdigest()
+    rgba.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
+
+    pixels = np.asarray(rgba)
+    height, width = pixels.shape[:2]
+    opaque = pixels[:, :, 3] >= 250
+    # High-pass filtering extends ~3 radii; keep 12 px opaque interior plus
+    # neutral flat normals around leaf cutouts and tile edges.
+    interior = np.asarray(Image.fromarray(np.where(opaque, 255, 0).astype(np.uint8)).filter(ImageFilter.MinFilter(25))) > 0
+    luminance = Image.fromarray(pixels[:, :, :3], "RGB").convert("L")
+    fine = np.asarray(luminance.filter(ImageFilter.GaussianBlur(0.8)), dtype=np.float32) / 255.0
+    broad = np.asarray(luminance.filter(ImageFilter.GaussianBlur(4.0)), dtype=np.float32) / 255.0
+    detail = fine - broad
+    dx, dy = gradient(detail)
+    gradient_magnitude = np.hypot(dx, dy)
+
+    profiles = [(profile, np.ones((height, width), dtype=bool))]
+    partition = None
+    if fern:
+        # Image-coordinate axes: U grows right, V-image grows downward.
+        # The two photographed fibrous-base tiles occupy the left 44% above 82%.
+        x = np.arange(width, dtype=np.float32)[None, :] + 0.5
+        y = np.arange(height, dtype=np.float32)[:, None] + 0.5
+        u_boundary, y_boundary = 0.44 * width, 0.82 * height
+        base_tile = (x < u_boundary) & (y < y_boundary)
+        seam = ((np.abs(x - u_boundary) < 8) & (y < y_boundary + 8)) | ((np.abs(y - y_boundary) < 8) & (x < u_boundary + 8))
+        interior &= ~seam
+        profiles = [("bark", base_tile), ("leaf", ~base_tile)]
+        partition = {"atlasSha256": source_hash, "expectedSourceGlbSha256": FERN_SOURCE,
+                     "name": "bird-nest-fern", "baseTileUUpper": 0.44,
+                     "baseTileImageYUpper": 0.82, "partitionGuardPixels": 8,
+                     "reference": "Fern reference viewed for waxy fronds and fibrous base; reference pixels not incorporated."}
+
+    baseline = np.full((height, width), PROFILES[profile][0], dtype=np.float32)
+    detail_modifier = np.zeros((height, width), dtype=np.float32)
+    normal_dx = np.zeros((height, width), dtype=np.float32)
+    normal_dy = np.zeros((height, width), dtype=np.float32)
+    quality = {}
+    for name, region in profiles:
+        base_r, amount, gradient_target = PROFILES[name]
+        baseline[region] = base_r
+        mask = region & interior
+        detail_scale = robust_scale(detail, mask, 90, 2 / 255)
+        gradient_scale = robust_scale(gradient_magnitude, mask, 95, 0.75 / 255)
+        detail_modifier[mask] = np.clip(detail[mask] / detail_scale, -1, 1) * amount
+        gain = gradient_target / gradient_scale
+        # Clip tangent magnitude, preventing outlier high contrast or baked shadows
+        # from creating aggressive, implausible normals.
+        local_magnitude = gradient_magnitude[mask] * gain
+        clipping = np.minimum(1, 0.50 / np.maximum(local_magnitude, 1e-7))
+        normal_dx[mask] = dx[mask] * gain * clipping
+        normal_dy[mask] = dy[mask] * gain * clipping
+        quality[name] = {"roughnessBaseline": base_r, "roughnessVariationBound": amount,
+                         "gradientScaleP95": gradient_scale, "gradientTargetP95": gradient_target,
+                         "selectedTexels": int(np.count_nonzero(mask))}
+
+    normal_bytes, roughness_bytes = b"", b""
+    if "normal" in maps:
+        magnitude = np.sqrt(1 + normal_dx * normal_dx + normal_dy * normal_dy)
+        vector = np.stack((-normal_dx / magnitude, normal_dy / magnitude, 1 / magnitude), axis=-1)
+        normal_bytes = png(np.rint((vector * 0.5 + 0.5) * 255).astype(np.uint8))
+    if "roughness" in maps:
+        roughness = np.clip(baseline - detail_modifier, 0.35, 0.95)
+        packed = np.zeros((height, width, 3), dtype=np.uint8)
+        packed[:, :, 0] = 255
+        packed[:, :, 1] = np.rint(roughness * 255).astype(np.uint8)
+        roughness_bytes = png(packed)
+
+    evidence = json.dumps({
+        "method": "V2 local band-pass albedo inference, robust per-region percentile normalization",
+        "sourceDimensions": list(source_size), "mapDimensions": list(rgba.size),
+        "sourceAlphaSha256": source_alpha, "sourceAtlasSha256": source_hash,
+        "calibration": partition, "profileEvidence": quality,
+        "alphaBoundaryNeutralized": True, "opaqueInteriorGuardPixels": 12,
+        "normalTangentMagnitudeLimit": 0.5, "aoGenerated": False,
+        "limitations": "Albedo-derived relief and roughness are estimates. Baked lighting, color patterns, and real plant relief cannot be separated reliably from one photograph; validate on the original geometry in neutral lighting.",
+    }).encode()
+    sys.stdout.buffer.write(struct.pack("<III", len(normal_bytes), len(roughness_bytes), len(evidence)) + normal_bytes + roughness_bytes + evidence)
+
+
+if __name__ == "__main__":
+    main()
