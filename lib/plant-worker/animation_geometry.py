@@ -4,6 +4,7 @@ Wind is an elastic geometric approximation. Growth interpolates a shared
 topology between envelope estimates; independent stage meshes cannot be fused.
 Only untransformed static GLB meshes are supported by this direct exporter.
 """
+from collections import defaultdict
 import hashlib
 import json
 import math
@@ -55,6 +56,31 @@ class Builder:
         points = [struct.unpack_from('<3f', self.binary, start+i*stride) for i in range(a['count'])]
         require(all(math.isfinite(x) for point in points for x in point), 'Nonfinite geometry.')
         return points
+
+    def read_indices(self, index):
+        a = self.doc['accessors'][index]
+        formats = {5121: 'B', 5123: 'H', 5125: 'I'}
+        require(a['type'] == 'SCALAR' and a['componentType'] in formats and not a.get('sparse'),
+                'Expected dense unsigned indices.')
+        v = self.doc['bufferViews'][a['bufferView']]
+        fmt = '<' + formats[a['componentType']]
+        width = struct.calcsize(fmt)
+        start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        stride = v.get('byteStride', width)
+        require(stride >= width and start + (a['count']-1)*stride + width <=
+                min(len(self.binary), v.get('byteOffset', 0) + v['byteLength']), 'Invalid indices.')
+        return [struct.unpack_from(fmt, self.binary, start+i*stride)[0] for i in range(a['count'])]
+
+    def read_uv(self, index):
+        a = self.doc['accessors'][index]
+        require(a['type'] == 'VEC2' and a['componentType'] == 5126 and not a.get('sparse'),
+                'Expected dense float UV accessor.')
+        v = self.doc['bufferViews'][a['bufferView']]
+        start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        stride = v.get('byteStride', 8)
+        require(stride >= 8 and start + (a['count']-1)*stride + 8 <=
+                min(len(self.binary), v.get('byteOffset', 0) + v['byteLength']), 'Invalid UV buffer.')
+        return [struct.unpack_from('<2f', self.binary, start+i*stride) for i in range(a['count'])]
 
     def append(self, rows, kind):
         # Accessor bounds must describe the actual float32 values written.
@@ -121,6 +147,122 @@ def wind(point, normal, angle, bounds, intensity):
     bent = unit((nx-dx_x*nx-dx_z*nz,ny-dy_x*nx-dy_z*nz,nz))
     return d, tuple(bent[i]-normal[i] for i in range(3))
 
+
+
+def oak_attachments(builder, primitive, points, bounds):
+    """Known EU14y atlas: wood triangles occupy U < .48. Do not guess for other atlases."""
+    material = builder.doc.get('materials', [])[primitive['material']] if 'material' in primitive else {}
+    attrs = primitive['attributes']
+    if material.get('name') != 'EU14y' or 'TEXCOORD_0' not in attrs or 'indices' not in primitive:
+        return {}
+    uv = builder.read_uv(attrs['TEXCOORD_0'])
+    indices = builder.read_indices(primitive['indices'])
+    require(len(uv) == len(points) and len(indices)%3 == 0 and all(i<len(points) for i in indices),
+            'Invalid oak atlas geometry.')
+    wood, foliage = set(), []
+    for i in range(0,len(indices),3):
+        face = indices[i:i+3]
+        if max(uv[j][0] for j in face)<.48:
+            wood.update(face)
+        else:
+            foliage.append(face)
+    if not wood or not foliage:
+        return {}
+    # Connected indexed leaf-card components. Do not weld different cards.
+    parent = {}
+    def root(i):
+        parent.setdefault(i,i)
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a,b,c in foliage:
+        parent[root(b)] = root(a)
+        parent[root(c)] = root(a)
+    cards = defaultdict(list)
+    for i in parent:
+        cards[root(i)].append(i)
+    base_x,ground,base_z,height,spread = bounds
+    cell = max(height,spread)/18
+    def bucket(p):
+        return tuple(math.floor(v/cell) for v in p)
+    buckets = defaultdict(list)
+    for i in wood:
+        buckets[bucket(points[i])].append(points[i])
+    groups = {}
+    for ids in cards.values():
+        if wood.intersection(ids):
+            continue
+        center = tuple(sum(points[i][j] for i in ids)/len(ids) for j in range(3))
+        key = bucket(center)
+        nearby = []
+        # Search only local cells; reject cards without a plausible supporting branch.
+        for radius in (1,2):
+            nearby = [p for x in range(key[0]-radius,key[0]+radius+1)
+                      for y in range(key[1]-radius,key[1]+radius+1)
+                      for z in range(key[2]-radius,key[2]+radius+1)
+                      for p in buckets.get((x,y,z),())]
+            if nearby:
+                break
+        if not nearby:
+            continue
+        attach = min(nearby,key=lambda p:sum((p[j]-center[j])**2 for j in range(3)))
+        if math.dist(attach,center)>cell*2:
+            continue
+        for i in ids:
+            groups[i] = (center,attach)
+    return groups
+
+
+def branch_wind(point, normal, angle, bounds, intensity, attachment=None):
+    """Superimpose a continuous branch-tip field and coherent card rotation."""
+    base_x,ground,base_z,height,spread = bounds
+    center,attach = attachment or (point,point)
+    sample = attach if attachment else point
+    d, nd = wind(sample,normal,angle,bounds,intensity)
+    x,y,z = sample
+    h = clip((y-ground)/height)
+    s = clip((h-.16)/.84)
+    radial = clip(2*math.hypot(x-base_x,z-base_z)/spread)
+    # Radial branches lag and vary continuously across the same scaffold.
+    phase = angle+2.8*(x-base_x)/spread+2.1*(z-base_z)/spread+1.7*h
+    magnitude = height*.016*intensity*s*s*radial*radial
+    secondary = (magnitude*math.sin(phase), magnitude*.2*math.cos(phase),
+                 magnitude*.7*math.cos(phase))
+    d = tuple(a+b for a,b in zip(d,secondary))
+    if attachment and point[1]>ground+height*.16:
+        # A card moves with its attachment and rotates about its own center.
+        theta = .10*intensity*s*math.sin(phase+1.2)
+        cosine,sine = math.cos(theta),math.sin(theta)
+        dx,dy = point[0]-center[0],point[1]-center[1]
+        d = (d[0]+(cosine-1)*dx-sine*dy,d[1]+sine*dx+(cosine-1)*dy,d[2])
+        n = unit(tuple(normal[i]+nd[i] for i in range(3)))
+        rotated = (cosine*n[0]-sine*n[1],sine*n[0]+cosine*n[1],n[2])
+        nd = tuple(rotated[i]-normal[i] for i in range(3))
+    if point[1] <= ground+height*.16:
+        return (0.,0.,0.),(0.,0.,0.)
+    return d,nd
+
+
+def juvenile_point(point, bounds, attachment, strength):
+    """Contract distal scaffold and delay expansion of distal foliage cohorts."""
+    base_x,ground,base_z,height,spread = bounds
+    def scaffold(p):
+        x,y,z = p
+        h = clip((y-ground)/height)
+        radial = clip(2*math.hypot(x-base_x,z-base_z)/spread)
+        contraction = 1-strength*.55*radial*radial*(.55+.45*h)
+        return (base_x+(x-base_x)*contraction,y,base_z+(z-base_z)*contraction)
+    if attachment is None:
+        return scaffold(point)
+    center,attach = attachment
+    radial = clip(2*math.hypot(center[0]-base_x,center[2]-base_z)/spread)
+    h = clip((center[1]-ground)/height)
+    cohort = clip((.6*radial+.4*h-.18)/.82)
+    size = max(.12,1-strength*(.45+.55*cohort))
+    a,c = scaffold(attach),scaffold(center)
+    reach = 1-strength*.75*cohort
+    return tuple(a[i]+reach*(c[i]-a[i])+size*(point[i]-center[i]) for i in range(3))
 
 def growth(point, normal, stage, bounds):
     base_x,ground,base_z,height,_ = bounds
@@ -224,12 +366,42 @@ def generate(source, config, output, receipt):
     require(height>0 and spread>0,'Empty plant envelope.')
     low = [p for p in all_points if p[1] <= ground+height*.03]
     bounds = (sum(p[0] for p in low)/len(low),ground,sum(p[2] for p in low)/len(low),height,spread)
+    exact_oak = hashlib.sha256(raw).hexdigest() == '94b709b81c799fa7890d97bd722a9afe21a00219dfa128807602d885aa307e71'
+    attachments = [oak_attachments(builder,p,points,bounds) if exact_oak else {} for p,points,_ in primitives]
+    structured = any(attachments)
     endpoints = None
+    envelopes = None
     if mode == 'growth':
         if not has_absolute:
             dimensions = tuple(value*(height if i%2==0 else spread) for i,value in enumerate(dimensions))
         stages = [stage_for_dimensions(all_points,bounds,dimensions[i],dimensions[i+1],intensity) for i in (0,2)]
-        endpoints = [measured_dimensions(all_points,stage,bounds) for stage in stages]
+        if structured:
+            envelopes = []
+            endpoints = []
+            for stage_index,stage in enumerate(stages):
+                strength = (1-dimensions[1]/dimensions[3])*min(intensity,1) if stage_index==0 else 0.
+                shapes = [[juvenile_point(p,bounds,groups.get(i),strength) if groups and strength else p
+                           for i,p in enumerate(points)] for (_,points,_),groups in zip(primitives,attachments)]
+                flattened = [p for points in shapes for p in points]
+                fitted = stage_for_dimensions(flattened,bounds,dimensions[stage_index*2],
+                                              dimensions[stage_index*2+1],intensity)
+                shaped_height = max(p[1] for p in flattened)-ground
+                require(shaped_height>0 and min(p[1] for p in flattened)==ground,
+                        'Invalid juvenile scaffold ground or height.')
+                fitted = (dimensions[stage_index*2]/shaped_height,fitted[1],fitted[2])
+                envelopes.append((shapes,fitted))
+                extrema = [[],[],[]]
+                for original_point,shape in zip(all_points,flattened):
+                    delta,_ = growth(shape,(0.,1.,0.),fitted,bounds)
+                    for j in range(3):
+                        displacement = shape[j]-original_point[j]+delta[j]
+                        f32 = struct.unpack('<f',struct.pack('<f',displacement))[0]
+                        extrema[j].append(original_point[j]+f32)
+                widths = [max(axis)-min(axis) for axis in extrema]
+                endpoints.append({'heightM':widths[1],'spreadM':max(widths[0],widths[2]),
+                                  'groundM':min(extrema[1])})
+        else:
+            endpoints = [measured_dimensions(all_points,stage,bounds) for stage in stages]
         for endpoint, requested_height, requested_spread in zip(endpoints,dimensions[::2],dimensions[1::2]):
             require(abs(endpoint['heightM']-requested_height) <= max(.00001,requested_height*1e-5)
                     and abs(endpoint['spreadM']-requested_spread) <= max(.00001,requested_spread*1e-5),
@@ -237,14 +409,23 @@ def generate(source, config, output, receipt):
     peak = 0.
     ground_error = 0.
     moving = 0
-    for primitive,points,normals in primitives:
+    for index,(primitive,points,normals) in enumerate(primitives):
         targets = []
-        for stage in stages:
+        for stage_index,stage in enumerate(stages):
             position_deltas = []
             normal_deltas = []
             for i,p in enumerate(points):
                 n = normals[i] if normals else (0.,1.,0.)
-                delta,nd = wind(p,n,stage,bounds,intensity) if mode=='wind' else growth(p,n,stage,bounds)
+                if mode == 'wind':
+                    delta,nd = (branch_wind(p,n,stage,bounds,intensity,attachments[index].get(i))
+                                if attachments[index] else wind(p,n,stage,bounds,intensity))
+                elif envelopes is not None:
+                    shapes,fitted = envelopes[stage_index]
+                    shape = shapes[index][i]
+                    delta,nd = growth(shape,n,fitted,bounds)
+                    delta = tuple(shape[j]-p[j]+delta[j] for j in range(3))
+                else:
+                    delta,nd = growth(p,n,stage,bounds)
                 position_deltas.append(delta)
                 normal_deltas.append(nd)
                 distance = math.sqrt(sum(d*d for d in delta))
@@ -295,10 +476,10 @@ def generate(source, config, output, receipt):
               'sourceHeightNativeUnits':height,'maxVertexDisplacementNativeUnits':peak,
               'maxVertexDisplacementRelativeHeight':peak/height,'groundErrorNativeUnits':ground_error,
               'nonzeroTargetVertexDeltas':moving,'bytes':len(encoded),
-              'motionEvidence':{'mode':mode,'anchor':'lower 16% fixed' if mode=='wind' else 'ground plane and planting pivot fixed',
+              'motionEvidence':{'mode':mode,'attachmentModel':'EU14y source atlas wood and leaf cards' if structured else 'generic continuous envelope','attachedLeafVertices':sum(map(len,attachments)),'anchor':'lower 16% fixed' if mode=='wind' else 'ground plane and planting pivot fixed',
                                 'requestedEndpointDimensionsM': [{'heightM':dimensions[i], 'spreadM':dimensions[i+1]} for i in (0,2)] if mode=='growth' else None,
                                 'measuredEndpointDimensionsM':endpoints},
-              'limitations':'Shared-topology visual estimate; no age-specific morphology or native viewer validation.' if mode=='growth'
+              'limitations':'Shared-topology visual estimate; the known oak atlas uses contracted scaffold and leaf cohorts. No verified age-specific morphology or native viewer validation.' if mode=='growth'
               else 'Elastic approximation; viewer loop and native export require separate validation.'}
     receipt.write_text(json.dumps(result,indent=2)+'\n')
     return result

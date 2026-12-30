@@ -5,8 +5,8 @@ const $ = id => document.getElementById(id);
 const modes = {
   wind: 'Preview repeating movement from a grounded plant.',
   growth: 'Preview an illustrative change in plant size or form.',
-  season: 'Preview illustrative changes in seasonal foliage density.',
-  flower: 'Preview an illustrative flowering component transition.'
+  season: 'Preview leaf shedding, spring regrowth and optional seasonal colors.',
+  flower: 'Preview staggered bud and floret-card opening.'
 };
 
 export function createAnimationController(api) {
@@ -17,6 +17,7 @@ export function createAnimationController(api) {
   let mixer = null;
   let clip = null;
   let action = null;
+  let seasonalColor = null;
   let playing = false;
   let active = false;
   let busy = false;
@@ -65,16 +66,34 @@ export function createAnimationController(api) {
     mixer?.stopAllAction();
     pane?.dispose();
     pane = mixer = clip = action = null;
+    seasonalColor = null;
     $('animation-preview').replaceChildren();
     $('animation-scrub').value = 0;
     status('animation-time', '0.00 s');
     sync();
   }
 
+  function applySeasonColor(time) {
+    if (!seasonalColor) return;
+    const {timesSeconds,materials}=seasonalColor;
+    if(timesSeconds.length<2)return;
+    let i=timesSeconds.findIndex(t=>t>=time);
+    if(i<=0)i=i===0?1:timesSeconds.length-1;
+    const a=timesSeconds[i-1],b=timesSeconds[i],fraction=Math.max(0,Math.min(1,(time-a)/(b-a)));
+    for(const {instances,factors} of materials){
+      const value=factors[i].map((v,k)=>factors[i-1][k]+(v-factors[i-1][k])*fraction);
+      for(const material of instances){
+        material.color?.setRGB(value[0],value[1],value[2]);
+        material.opacity=value[3];
+      }
+    }
+  }
+
   function scrub(time) {
     if (!clip || !mixer) return;
     action.reset().play();
     mixer.setTime(Math.min(time, job?.mode === 'growth' ? clip.duration : Math.max(0, clip.duration - 0.000001)));
+    applySeasonColor(time);
     $('animation-scrub').value = time;
     status('animation-time', time.toFixed(2) + ' s');
     pane.draw();
@@ -86,6 +105,7 @@ export function createAnimationController(api) {
     previousTime = now;
     mixer.update(interval);
     const t = job?.mode === 'growth' ? Math.min(mixer.time, clip.duration) : mixer.time % clip.duration;
+    applySeasonColor(t);
     $('animation-scrub').value = t;
     status('animation-time', t.toFixed(2) + ' s');
     if (!viewed && t > 0.05) {
@@ -120,6 +140,20 @@ export function createAnimationController(api) {
       job = result.job;
       const model = gltf.scene;
       clip = gltf.animations[0];
+      const color=gltf.parser?.json?.animations?.[0]?.extras?.iscapeSeasonColor;
+      if(color?.materials?.length && Array.isArray(color.timesSeconds)){
+        const sceneMaterials=new Set();
+        model.traverse(node=>{
+          for(const material of (Array.isArray(node.material)?node.material:[node.material])){
+            if(material?.isMaterial)sceneMaterials.add(material);
+          }
+        });
+        seasonalColor={timesSeconds:color.timesSeconds,materials:color.materials.map(entry=>{
+          const instances=[...sceneMaterials].filter(material=>gltf.parser.associations.get(material)?.materials===entry.materialIndex);
+          if(!instances.length)throw new Error('Seasonal preview could not identify its animated foliage material.');
+          return {factors:entry.factors,instances};
+        })};
+      }
       const box = new THREE.Box3();
       if (clip && clip.duration > 0) {
         mixer = new THREE.AnimationMixer(model);

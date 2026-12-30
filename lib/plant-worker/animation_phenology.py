@@ -20,6 +20,8 @@ from mathutils import Vector
 from growth_component_profiles import SOURCE_HASHES, file_hash, get_atlas, sample_color
 from growth_maple_profile import SOURCE_HASH as MAPLE_HASH, source_components
 from growth_stages import reset_and_import, snapshot
+from animation_season import animate_season, add_animated_autumn
+from animation_flower_refined import animate_flowering
 
 
 PROFILES = {
@@ -152,7 +154,7 @@ def verify_export(output):
     document = json.loads(data[20:20 + json_length])
     channels = [channel for animation in document.get('animations', [])
                 for channel in animation.get('channels', [])]
-    if not channels or any(channel['target']['path'] != 'weights' for channel in channels):
+    if not any(channel['target']['path'] == 'weights' for channel in channels) or any(channel['target']['path'] not in ('weights','pointer') for channel in channels):
         raise RuntimeError('Animated GLB lacks its expected morph-weight track.')
     targets = [target for mesh in document.get('meshes', []) for primitive in mesh['primitives']
                for target in primitive.get('targets', [])]
@@ -191,11 +193,17 @@ def run(source, config_path, output, receipt):
     scene.render.fps = 24
     frames = round(duration * scene.render.fps)
     scene.frame_start, scene.frame_end = 1, frames + 1
+    animated_count = 0
+    flower_details = []
     for obj, groups in cards:
         if groups:
-            if autumn:
-                separate_autumn_material(obj, groups)
-            animate(obj, groups, mode, frames, intensity)
+            if mode == 'season':
+                if autumn:
+                    separate_autumn_material(obj, groups)
+                animated_count += animate_season(obj, groups, frames, intensity)
+            else:
+                flower_details.append(animate_flowering(obj, groups, frames, intensity))
+                animated_count += len(groups)
     scene.frame_set(1)
     result = bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
         export_texcoords=True, export_normals=True, export_animations=True,
@@ -204,20 +212,23 @@ def run(source, config_path, output, receipt):
     if 'FINISHED' not in result or not output.is_file():
         raise RuntimeError('Could not export the animated GLB.')
     if autumn:
-        tint_exported_autumn(output)
+        add_animated_autumn(output, pointer=True)
     channels, targets = verify_export(output)
     if file_hash(source) != digest:
         raise RuntimeError('Source asset changed during export.')
     receipt.write_text(json.dumps({
         'mode': mode, 'profile': profile, 'sourceSha256': digest,
         'outputSha256': file_hash(output), 'duration': frames / 24,
-        'intensity': intensity, 'animatedComponents': count,
-        'autumnColor': autumn, 'autumnColorAnimated': False,
+        'intensity': intensity, 'animatedComponents': animated_count,
+        'sourceComponentCount': count,
+        'flowering': flower_details if flower_details else None,
+        'autumnColor': autumn, 'autumnColorAnimated': autumn,
+        'autumnColorScope': 'GLB animation pointer and Creator preview; native color timing unverified' if autumn else None,
         'geometry': before, 'animationType': 'glTF morph weights',
         'verified': True, 'animationChannels': channels, 'morphTargets': targets,
-        'description': ('Illustrative canopy density cycle with original leaf stalk anchors.' if mode == 'season'
-                        else 'Illustrative expansion cycle of independently atlas-identified bloom cards.'),
-        'limitations': 'Static illustrative autumn tint if requested. No animated material color, dates, measured phenology or botanical organ hierarchy verified.',
+        'description': ('Staggered falling leaf paths and regrowth at original attachments.' if mode == 'season'
+                        else 'Staggered head development and source floret-card opening.'),
+        'limitations': 'Illustrative motion and source-atlas color curve. No measured phenology, cultivar asset identity, petal-level anatomy or native color-track parity verified.',
     }, indent=2) + '\n')
 
 

@@ -27,14 +27,19 @@ def animate_season(obj, cards, frames, intensity):
     # flight angle, travel, folding, and participation vary for individual cards.
     cohort_count = 8
     cohorts = [[] for _ in range(cohort_count)]
+    fallback = None
     for indices, anchor in cards:
         signature = repr(tuple(round(float(value), 6) for value in anchor))
         seed = int.from_bytes(hashlib.sha256(signature.encode()).digest()[:8], 'little')
         rng = random.Random(seed)
+        if fallback is None:
+            fallback = (indices, anchor, rng)
         if rng.random() > intensity:
             continue
         cohorts[rng.randrange(cohort_count)].append((indices, anchor, rng))
 
+    if not any(cohorts) and fallback is not None:
+        cohorts[0].append(fallback)
     for cohort, members in enumerate(cohorts):
         if not members:
             continue
