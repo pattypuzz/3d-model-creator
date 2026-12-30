@@ -30,6 +30,19 @@ class ConnectedSelection(unittest.TestCase):
         chosen=namespace['choose_stems'](stems,stems[:3],{0},{1:0,2:1},'pineapple-guava',None,1,.92)
         self.assertNotIn(3,chosen)
 
+    def test_guava_large_graph_has_distinct_supported_levels(self):
+        # Deterministic branching tree; every selected child must retain its parent.
+        stems=[{'index':i} for i in range(184)]
+        parents={i:(i-1)//3 for i in range(1,184)}
+        counts=[]; previous=set()
+        for fraction,_ in constants['PROFILES']['pineapple-guava'][:-1]:
+            chosen=namespace['choose_stems'](stems,stems,{0},parents,'pineapple-guava',None,1,fraction)
+            self.assertTrue(previous<chosen)
+            self.assertTrue(all(i==0 or parents[i] in chosen for i in chosen))
+            counts.append(len(chosen));previous=chosen
+        self.assertGreaterEqual(counts[0],3)
+        self.assertLess(counts[-1],len(stems))
+
     def test_iris_post_establishment_plateau_and_separate_guava_bloom(self):
         self.assertEqual(constants['PROFILES']['douglas-iris'][2:],((1,1),)*5)
         self.assertTrue(all(bloom==0 for _,bloom in constants['PROFILES']['pineapple-guava'][:-1]))

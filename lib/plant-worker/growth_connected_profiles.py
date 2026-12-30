@@ -6,6 +6,7 @@ season evidence. Planting depicts a separately chosen pre-flowering scenario.
 """
 import collections
 import math
+import statistics
 from pathlib import Path
 
 import bmesh
@@ -15,7 +16,8 @@ from mathutils.kdtree import KDTree
 from mathutils.bvhtree import BVHTree
 from triangle_roundtrip import match_triangles
 
-from growth_component_profiles import file_hash, get_atlas
+from growth_component_profiles import (file_hash, get_atlas, part_geometry,
+    surface_for, surface_contact, translated_geometry)
 from growth_stages import (
     component_groups, ground_anchor, matches, meshes, reset_and_import,
     run_converter, snapshot, transform_stage,
@@ -295,58 +297,122 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
 
 
 
-def guava_contacts(parts, keep, obj, anchor, height):
-    """Translate whole selected pieces onto source-near support; never cut faces."""
-    stems = [part for part in parts if part['label']=='stem']
-    roots, parents, _ = find_parent_links(stems,'pineapple-guava',anchor,height)
-    kept = {part['index']:part for part in keep}
-    offsets = {index:Vector() for index in roots}
-    inverse = obj.matrix_world.inverted()
-    surfaces = {}
-    maximum = 0.
-    final_gaps = []
-    def surface(part):
-        vertices = list(part['verts']); mapping = {v:i for i,v in enumerate(vertices)}
-        return BVHTree.FromPolygons([obj.matrix_world@v.co for v in vertices],
-               [tuple(mapping[v] for v in face.verts) for face in part['faces']], all_triangles=True)
-    for part in sorted((p for p in keep if p['label']=='stem'),key=lambda p:p['lo'].z):
-        index = part['index']
-        if index in roots:
-            continue
-        parent = parents.get(index)
-        if parent not in offsets or parent not in kept:
-            raise RuntimeError('Guava retained branch lacks a rooted retained parent.')
-        if parent not in surfaces:
-            surfaces[parent]=surface(kept[parent])
-        parent_surface=surfaces[parent]
-        point = part['lo']+offsets[parent]
-        nearest_point,_,_,gap = parent_surface.find_nearest(point)
-        if nearest_point is None or gap>min(BRANCH_PARENT_LIMIT['pineapple-guava']*height,GUAVA_CONTACT_CAP_M):
-            raise RuntimeError('Guava branch requires unsupported contact displacement.')
-        offsets[index] = offsets[parent]+nearest_point-point
-        maximum = max(maximum,gap)
-        for vertex in part['verts']:
-            vertex.co = inverse@(obj.matrix_world@vertex.co+offsets[index])
-        actual_base = min((obj.matrix_world@vertex.co for vertex in part['verts']),key=lambda point:point.z)
-        _,_,_,actual_gap=parent_surface.find_nearest(actual_base)
-        if actual_gap>CONTACT_EPSILON_M:
-            raise RuntimeError('Guava actual translated branch base contact failed.')
-        final_gaps.append(actual_gap)
+def guava_rooted_stage(parts, obj, anchor, height, key):
+    """Infer a source-supported tree using real boundary/triangle contacts."""
+    stems=[part for part in parts if part['label']=='stem']
+    by_id={part['index']:part for part in stems}
+    geometry={part['index']:part_geometry(obj,part) for part in parts}
+    surfaces={index:surface_for(geometry[index]) for index in by_id}
+    scales={}
+    for index in by_id:
+        points,_,edges,_=geometry[index]
+        lengths=[(points[a]-points[b]).length for a,b in edges if (points[a]-points[b]).length>1e-8]
+        if lengths:scales[index]=statistics.median(lengths)
+    if not scales:
+        raise RuntimeError('Pineapple guava source held: no measurable woody boundary rings.')
+    sorted_scales=sorted(scales.values())
+    ring_cap=sorted_scales[min(len(sorted_scales)-1,math.ceil(.95*len(sorted_scales))-1)]
+    root=max(stems,key=lambda part:(len(part['faces']),-part['index']))['index']
+    if by_id[root]['lo'].z-anchor.z>CONTACT_EPSILON_M:
+        raise RuntimeError('Pineapple guava source held: largest trunk does not reach the source ground.')
+    parents={root:None};offsets={root:Vector()};source_gaps={}
+    tree,lookup=make_index(stems)
+    remaining=sorted((index for index in scales if index!=root),key=lambda index:(-len(by_id[index]['faces']),index))
+    for _ in range(len(stems)):
+        deferred=[]
+        for index in remaining:
+            geom=geometry[index]
+            boundary_vertices=sorted({vertex for edge in geom[2] for vertex in edge})
+            samples=[geom[0][vertex] for vertex in boundary_vertices]+[by_id[index]['lo']]
+            candidates={lookup[hit[1]] for point in samples for hit in tree.find_n(point,32)} & parents.keys()
+            matches=[]
+            limit=min(scales[index],ring_cap)
+            for parent in sorted(candidates):
+                distance,delta=surface_contact(geom,surfaces[parent],True)
+                if distance<=limit:
+                    matches.append((distance,-len(by_id[parent]['faces']),parent,delta))
+            if not matches:
+                deferred.append(index);continue
+            distance,_,parent,delta=min(matches,key=lambda row:row[:3])
+            parents[index]=parent;offsets[index]=offsets[parent]+delta;source_gaps[index]=distance
+        if len(deferred)==len(remaining):break
+        remaining=deferred
+        if not remaining:break
+    rooted=[by_id[index] for index in parents]
+    links={index:parent for index,parent in parents.items() if parent is not None}
+    fractions=[fraction for fraction,_ in PROFILES['pineapple-guava'][:-1]]
+    selections=[choose_stems(stems,rooted,{root},links,'pineapple-guava',anchor,height,fraction) for fraction in fractions]
+    counts=[len(selection) for selection in selections]
+    if counts[0]<3 or any(b<=a for a,b in zip(counts,counts[1:])):
+        raise RuntimeError('Pineapple guava source held: surface-supported graph lacks distinct developing scaffolds.')
+    chosen=selections[STAGES.index(key)]
+    keep=[by_id[index] for index in parents if index in chosen]
+    dependent_offsets={};dependent_gaps=[];dependent_caps=[]
+    for part in parts:
+        if part['label']!='foliage':continue
+        index=part['index'];geom=geometry[index]
+        candidates={lookup[hit[1]] for point in part['points'] for hit in tree.find_n(point,4)}
+        matches=[]
+        for parent in sorted(candidates):
+            if parent not in scales:continue
+            distance,delta=surface_contact(geom,surfaces[parent])
+            limit=min(scales[parent],ring_cap)
+            if distance<=limit:matches.append((distance,parent,delta,limit))
+        if not matches:continue
+        distance,parent,delta,limit=min(matches,key=lambda row:row[:2])
+        # Do not transfer a leaf away from its closest supported source branch.
+        if parent not in chosen:continue
+        part['attachment']=parent
+        dependent_offsets[index]=offsets[parent]+delta
+        dependent_gaps.append(distance);dependent_caps.append(limit);keep.append(part)
+    if len(dependent_offsets)<len(chosen):
+        raise RuntimeError('Pineapple guava source held: selected scaffold has insufficient supported leaf groups.')
+    moved_surfaces={index:surface_for(translated_geometry(geometry[index],offsets[index])) for index in chosen}
+    gaps=[]
     for part in keep:
+        index=part['index']
         if part['label']=='stem':
-            continue
-        support = part['attachment']
-        if support not in kept:
-            raise RuntimeError('Guava foliage lacks retained support.')
-        offset = offsets[support]
-        for vertex in part['verts']:
-            vertex.co = inverse@(obj.matrix_world@vertex.co+offset)
-    return {'wholeBranchContactSnapped':len(offsets)-len(roots),
-            'maxLocalBranchContactSnapM':maximum,'newWoodCuts':0,
-            'maxActualBranchBaseContactGapPreResizeM':max(final_gaps,default=0.),
-            'branchBaseContactsMeasured':len(final_gaps),
-            'sourceContactEngineeringCapM':GUAVA_CONTACT_CAP_M,
-            'contactLimit': 'Branch base points contact retained parent surfaces; foliage retains bounded source gaps, not welded attachment.'}
+            if index==root:continue
+            parent=parents[index];offset=offsets[index];boundary=True
+        else:
+            parent=part['attachment'];offset=dependent_offsets[index];boundary=False
+        gap,_=surface_contact(translated_geometry(geometry[index],offset),moved_surfaces[parent],boundary)
+        if gap>CONTACT_EPSILON_M:
+            raise RuntimeError('Pineapple guava retained surface contact failed after whole-component translation.')
+        gaps.append(gap)
+    inverse=obj.matrix_world.inverted()
+    for part in keep:
+        index=part['index'];offset=offsets[index] if part['label']=='stem' else dependent_offsets[index]
+        for vertex in part['verts']:vertex.co=inverse@(obj.matrix_world@vertex.co+offset)
+    kept={part['index'] for part in keep};discard=[part for part in parts if part['index'] not in kept]
+    # Recheck actual BMesh coordinates, not just predicted translated arrays.
+    actual_surfaces={index:surface_for(part_geometry(obj,by_id[index])) for index in chosen}
+    actual_gaps=[]
+    for part in keep:
+        index=part['index']
+        if index==root:continue
+        parent=parents[index] if part['label']=='stem' else part['attachment']
+        gap,_=surface_contact(part_geometry(obj,part),actual_surfaces[parent],part['label']=='stem')
+        if gap>CONTACT_EPSILON_M:raise RuntimeError('Pineapple guava actual BMesh contact failed.')
+        actual_gaps.append(gap)
+    counts_for=lambda group:dict(collections.Counter(part['label'] for part in group))
+    return keep,discard,{
+        'kind':'pineapple-guava','variant':'independent-vegetative-scaffold','estimate':True,
+        'sourceStemSegments':len(stems),'sourceRootGroups':1,'inferredRootedStemSegments':len(parents),
+        'retainedStemSegments':len(chosen),'retainedInferredFlowerGroups':0,
+        'retainedOrphanStemSegments':sum(parents[index] not in chosen for index in chosen if index!=root),
+        'developingScaffoldCounts':counts,'retainedDependentLeafGroups':len(dependent_offsets),
+        'sourceBoundaryRingP95M':ring_cap,'maxObservedInferredParentGapM':max(source_gaps.values(),default=0.),
+        'maxObservedRetainedDependentDistanceM':max(dependent_gaps,default=0.),
+        'configuredAttachmentDistanceCapM':max(dependent_caps,default=0.),
+        'maxActualBranchBaseContactGapPreResizeM':max(actual_gaps,default=0.),
+        'maxActualRetainedSurfaceContactGapPreResizeM':max(actual_gaps,default=0.),
+        'retainedSurfaceContactsMeasured':len(actual_gaps),'newWoodCuts':0,
+        'sourceComponents':counts_for(parts),'retainedComponents':counts_for(keep),'removedComponents':counts_for(discard),
+        'growthScenario':'Independent vegetative scaffold illustration; omitted blooms do not predict flowering at this age.',
+        'scienceHold':'Exact catalog age/size trajectory remains unverified; envelope matching is not growth-rate validation.',
+        'organIdentity':'Source mesh components and inferred support; botanical branch identity and age unverified.',
+        'attachmentHeuristic':'Actual boundary and adjacent triangle surface contacts; per-component median ring cap bounded by source p95; whole rooted translations and individually verified leaf surface contacts.'}
 
 
 def world_triangles(objects):
@@ -380,11 +446,12 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     bm.from_mesh(obj.data)
     try:
         parts = discover_parts(obj, bm, kind)
-        keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'], seed_grown=seed_grown)
+        if kind=='pineapple-guava' and key!='mature':
+            keep,discard,detail=guava_rooted_stage(parts,obj,anchor,original['heightM'],key)
+        else:
+            keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'], seed_grown=seed_grown)
         if not keep:
             raise RuntimeError('Connected morphology selected no source geometry.')
-        if kind=='pineapple-guava' and key!='mature':
-            detail.update(guava_contacts(parts,keep,obj,anchor,original['heightM']))
         if discard:
             bmesh.ops.delete(bm, geom=[vertex for part in discard for vertex in part['verts']],
                              context='VERTS')
@@ -414,7 +481,8 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         limit=CONTACT_EPSILON_M*max(1.,scale)
         if bound>limit:
             raise RuntimeError('Guava serialized base-contact bound exceeds tolerance.')
-        detail.update({'maxSerializedBranchBaseContactBoundM':bound,'serializedBranchBaseContactToleranceM':limit})
+        detail.update({'maxSerializedBranchBaseContactBoundM':bound,'serializedBranchBaseContactToleranceM':limit,
+                       'maxSerializedRetainedSurfaceContactBoundM':bound})
     if not matches(actual, milestone):
         raise RuntimeError('Roundtrip connected stage dimensions or grounding differ from target.')
     if actual['triangles'] > original['triangles']:
