@@ -601,12 +601,14 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         'sourceAttachmentRingCapM':cap,'maxDependentSourceSnapM':max((part['distance'] for part in keep if part['label']!='stem' and part['label']!='flower'),default=0.),
         'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
+        **({'visualHold':'Independent actual visual review found blunt compressed spikes and bare rods in young lavender.'} if kind=='lavender' and key in ('atPlanting','year1','year3') else {}),
+        **({'visualHold':'Independent actual visual review found unsupported-looking naked terminal rods in young silver bush lupine.'} if kind=='silver-bush-lupine' and key in ('atPlanting','year1') else {}),
         'juvenileShootCompression':kind=='lavender',
         **({'vegetativeStemTipsShortened':stem_tips_shortened,'vegetativeTipMethod':'Compress only stem vertices above all measured foliage support triangles; lower contact triangles unchanged.'} if kind=='lavender' else {}),
         **({'juvenileShootTransform':'Whole-shoot affine shared by stem and foliage, followed by shortening only unsupported upper stem tips; leafy short source shoots ranked first.'} if kind=='lavender' else {}),
         **({'sourceReproductiveAtlasBound':True,'reproductiveScenario':'Source gray bud tiles and purple petals both classified as reproductive; stem-strip details alone do not justify retaining unsupported terminal stems.'} if kind=='silver-bush-lupine' else {}),
         **({'visualReviewNote':'Source has angular lower wood; actual lower-crown leaf-bearing rooted branches are prioritized while preserving the intact woody scaffold. Exact cultivar and juvenile naturalism require visual review.'} if kind=='hydrangea' and key in ('atPlanting','year1') else {}),
-        'seasonScenario':'Illustrative vegetative season' if variant=='pre-flowering' else 'Illustrative flowering-season source cohorts; independent of landscape age',
+        'seasonScenario':'Illustrative vegetative season; independent of landscape age' if not chosen & keep_bloom else 'Illustrative flowering-season source cohorts; independent of landscape age',
         'attachmentHeuristic':'Source boundary and neighboring face-surface contacts, root-cohort ground translations and inherited offsets; flowers retained in supported source cohorts',
     }
 

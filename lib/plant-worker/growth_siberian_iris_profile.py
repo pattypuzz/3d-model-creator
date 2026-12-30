@@ -220,7 +220,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         expected_triangles = original['triangles']
         grounded_detail, grounded_bases = ground_full_leaf_blades(obj, anchor, height)
         detail.update(grounded_detail)
-        detail['visualHold'] = 'Grounded mature source correction requires independent actual visual review.'
+        detail['visualHold'] = 'Independent reviewers disagreed on mature basal appearance despite measured grounding; hold for visual resolution.'
         flower_changes = 'Full source morphology, including source flower appearance; actual season, age and cultivar unverified.'
     # The refined scenario already defines morphology; final fit is affine, so
     # the same transformation applies to each fan and its attached components.
