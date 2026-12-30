@@ -91,12 +91,20 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
       await loc('animation-generate').click();await wait('animation-generation-status',/Candidate saved\.|Error invoking remote method|failed/i,180000);assert.match(await loc('animation-generation-status').innerText(),/Candidate saved\./);await loc('animation-preview').locator('canvas').waitFor();
       await loc('animation-scrub').evaluate(input=>{input.value='1';input.dispatchEvent(new Event('input',{bubbles:true}));});await loc('animation-approve:enabled').waitFor();await shot('animation');
       await loc('animation-approve').click();await loc('animation-glb:enabled').waitFor();await loc('animation-glb').click();await wait('animation-export-status','Exported GLB');
+      assert.match(await loc('animation-usdz-status').innerText(),/Native USDZ: validated|Native USDZ: qa-verified/);
+      await loc('animation-usdz:enabled').waitFor();await loc('animation-usdz').click();await wait('animation-export-status','Exported USDZ');
+      console.log('ANIMATION GLB + USDZ EXPORT PASS');
     });
     await walk('growth',async()=>{
       await loc('growth-asset').selectOption(maple.assetId);await loc('growth-generate:enabled').waitFor({timeout:60000});
       await loc('growth-advanced').locator('summary').click();await loc('growth-capture-choose').waitFor();await loc('growth-advanced').locator('summary').click();
       await loc('growth-generate').click();await loc('growth-scale:enabled').waitFor({timeout:360000});
+      const growth=(await page.evaluate(()=>window.gen3d.growthList())).find(job=>job.assetId===maple.assetId);
+      assert.equal(growth.sourceSha256,candidate.sha256);assert.equal(growth.stages.length,7);
+      for(const stage of growth.stages)assert.equal(stage.evidence.arStatus,'verified-structure-and-bounds');
       await loc('growth-timeline').getByRole('button',{name:/Year 5/}).click();await loc('growth-scale:enabled').waitFor();await loc('growth-scale').click();await loc('growth-scale:enabled').waitFor();await shot('growth');
+      await loc('growth-approve:enabled').waitFor();await loc('growth-approve').click();await loc('growth-export:enabled').waitFor();await loc('growth-export').click();await wait('growth-export-status',/Exported to|Approved stage exported\./,120000);
+      console.log('GROWTH 7 GLB + USDZ STAGES AND MASTER EXPORT PASS');
     });
     await walk('settings',async()=>{
       await loc('view-settings').waitFor();await loc('plant-engine-refresh').click();await wait('plant-engine-status',/Blender: installed|Blender: setup needed/);await shot('settings');console.log('ENGINE STATUS',await loc('plant-engine-status').innerText());
