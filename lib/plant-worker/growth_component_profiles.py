@@ -16,7 +16,7 @@ from mathutils import Vector
 from mathutils.kdtree import KDTree
 from mathutils.bvhtree import BVHTree
 from triangle_roundtrip import match_triangles
-from rooted_component_selection import productive_closure
+from rooted_component_selection import productive_closure, anchored_cohort
 
 from growth_stages import (
     component_groups, ground_anchor, matches, meshes, reset_and_import,
@@ -375,12 +375,39 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
     flowers=sorted(supported_flower,key=lambda index:(rank_key(by_id[index],anchor,height),index))
     keep_bloom=set(flowers[:round(bloom_fraction*len(flowers))])
     keep_by_stem=collections.defaultdict(list)
+    flower_offsets={}
+    flower_links={}
+    flower_omissions=0
     for index in chosen:
         for part in cohorts[index]:
-            if part['label']=='flower':
-                if index in keep_bloom:keep_by_stem[index].append(part)
-            elif part['distance']<=2*cap:
+            if part['label']!='flower' and part['distance']<=2*cap:
                 keep_by_stem[index].append(part)
+        candidates={part['index']:part for part in cohorts[index] if part['label']=='flower'}
+        if index not in keep_bloom or not candidates:
+            continue
+        anchor_card=min(candidates.values(),key=lambda part:(part['distance'],part['index']))
+        offset=anchor_card['snap']
+        parent_surface=surfaces[index]
+        # Every retained flower either directly contacts its supporting stem or
+        # connects to another proven card by actual source surface contact.
+        seeds={card_id for card_id,part in candidates.items() if part['distance']<=2*cap and
+               surface_contact(translated_geometry(geometry[card_id],offset),parent_surface)[0]<=CONTACT_EPSILON}
+        if not seeds:
+            flower_omissions+=len(candidates)
+            continue
+        bounds={card_id:tuple((min(point[axis] for point in geometry[card_id][0]),max(point[axis] for point in geometry[card_id][0])) for axis in range(3)) for card_id in candidates}
+        card_surfaces={}
+        def linked(a,b):
+            if any(bounds[a][axis][1]+CONTACT_EPSILON<bounds[b][axis][0] or bounds[b][axis][1]+CONTACT_EPSILON<bounds[a][axis][0] for axis in range(3)):
+                return False
+            if a not in card_surfaces:card_surfaces[a]=surface_for(geometry[a])
+            return surface_contact(geometry[b],card_surfaces[a])[0]<=CONTACT_EPSILON
+        links=anchored_cohort(candidates,seeds,linked)
+        flower_offsets[index]=offset
+        flower_links.update(links)
+        keep_by_stem[index].extend(candidates[card_id] for card_id in sorted(links))
+        flower_omissions+=len(candidates)-len(links)
+    keep_bloom={index for index in keep_bloom if index in flower_offsets}
     # Eliminate unsupported naked terminal stems; preserve any stem needed to
     # support a retained descendant, independently of its own foliage.
     initial_chosen=set(chosen)
@@ -392,10 +419,8 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
     keep.extend(part for index in sorted(chosen) for part in keep_by_stem[index])
     kept={part['index'] for part in keep}
     discard=[part for part in parts if part['index'] not in kept]
-    # Whole flowering cohorts use a single contact adjustment; preserve internal
-    # source flower-card placement instead of snapping petals independently.
-    flower_offsets={index:min((part for part in keep_by_stem[index] if part['label']=='flower'),
-                    key=lambda part:part['distance'])['snap'] for index in chosen & keep_bloom}
+    # Each connected bloom cohort receives one common anchor offset. All links
+    # are remeasured after the inherited support movement and that translation.
     translated_surfaces={index:surface_for(translated_geometry(geometry[index],offsets[index])) for index in chosen}
     stem_gaps=[]
     organ_gaps=[]
@@ -404,12 +429,16 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         if parent is not None:
             gap,_=surface_contact(translated_geometry(geometry[index],offsets[index]),translated_surfaces[parent],True)
             stem_gaps.append(gap)
-        flower_anchor=min((part for part in keep_by_stem[index] if part['label']=='flower'),key=lambda part:part['distance'],default=None)
+        flower_surfaces={}
         for part in keep_by_stem[index]:
-            if part['label']=='flower' and part is not flower_anchor:
-                continue
             adjustment=flower_offsets[index] if part['label']=='flower' else part['snap']
-            gap,_=surface_contact(translated_geometry(geometry[part['index']],offsets[index]+adjustment),translated_surfaces[index])
+            support=translated_surfaces[index]
+            if part['label']=='flower' and flower_links[part['index']] is not None:
+                link=flower_links[part['index']]
+                if link not in flower_surfaces:
+                    flower_surfaces[link]=surface_for(translated_geometry(geometry[link],offsets[index]+adjustment))
+                support=flower_surfaces[link]
+            gap,_=surface_contact(translated_geometry(geometry[part['index']],offsets[index]+adjustment),support)
             organ_gaps.append(gap)
     if any(gap>CONTACT_EPSILON for gap in stem_gaps+organ_gaps):
         raise RuntimeError('Rooted source cohort failed its post-translation surface contact check.')
@@ -433,6 +462,8 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         'preResizeContactToleranceM':CONTACT_EPSILON,
         'sourceInferredFlowerGroups':sum(any(part['label']=='flower' for part in items) for items in cohorts.values()),
         'retainedInferredFlowerGroups':len(chosen & keep_bloom),
+        'retainedConnectedFlowerCards':sum(part['label']=='flower' for part in keep),
+        'unsupportedFlowerCardOmissions':flower_omissions,
         'sourceAttachmentRingCapM':cap,'maxDependentSourceSnapM':max((part['distance'] for part in keep if part['label']!='stem' and part['label']!='flower'),default=0.),
         'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
@@ -528,6 +559,14 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     detail['maxLiveToSerializedTriangleCornerErrorM']=match_triangles(before_geometry,world_triangles(actual_objects),geometry_tolerance)
     detail['serializedGeometryTrianglesVerified']=expected_triangles
     detail['serializedGeometryToleranceM']=geometry_tolerance
+    if rooted:
+        # Crown fit is affine for these cohorts. Bound contact drift from the
+        # measured pre-resize contact, worst axis scaling and measured GLB error.
+        scale=max(transformation['heightScale'],transformation['spreadScale'])
+        source_gap=max(detail['maxPostTranslationStemContactGapM'],detail['maxPostTranslationOrganAnchorGapM'])
+        bound=source_gap*scale+2*detail['maxLiveToSerializedTriangleCornerErrorM']+2*geometry_tolerance
+        detail['serializedContactUpperBoundEstimateM']=bound
+        detail['serializedContactBoundMethod']='Pre-resize contact × affine scale, plus measured triangle roundtrip and floating-point allowance; not independently remeasured export contact.'
     if not matches(actual, milestone):
         raise RuntimeError('Roundtrip morphology stage dimensions or grounding differ from target.')
     if actual['triangles'] > original['triangles']:

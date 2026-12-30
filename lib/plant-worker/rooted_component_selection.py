@@ -10,3 +10,18 @@ def productive_closure(parents, selected, dependent_counts):
                 raise RuntimeError('Retained source cohort has an unselected parent.')
             productive.add(index)
     return productive
+
+
+def anchored_cohort(candidates, seeds, connected):
+    """Return a rooted link map; isolated or disconnected cards are excluded."""
+    remaining = set(candidates)-set(seeds)
+    links = {seed:None for seed in seeds}
+    queue = sorted(seeds)
+    while queue:
+        current=queue.pop(0)
+        for candidate in sorted(remaining):
+            if connected(current,candidate):
+                remaining.remove(candidate)
+                links[candidate]=current
+                queue.append(candidate)
+    return links

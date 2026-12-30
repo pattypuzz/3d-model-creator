@@ -18,3 +18,16 @@ else: raise AssertionError('unselected parent passed')
 `,worker],{encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
 });
+
+test('bloom cohort rejects a far card and a disconnected floating subcluster',()=>{
+  const worker=path.resolve(__dirname,'../lib/plant-worker');
+  const result=spawnSync('python3',['-B','-c',`
+import sys
+sys.path.insert(0,sys.argv[1])
+from rooted_component_selection import anchored_cohort
+contacts={frozenset(pair) for pair in [(0,1),(1,2),(3,4)]}
+links=anchored_cohort(range(6),{0},lambda a,b:frozenset((a,b)) in contacts)
+assert links=={0:None,1:0,2:1}
+`,worker],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+});
