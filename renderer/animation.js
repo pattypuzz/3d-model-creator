@@ -41,15 +41,14 @@ export function createAnimationController(api) {
     $('animation-usdz').disabled = busy || !clip || !approved() || !availableUSDZ();
     status('animation-review-status', approved() ? 'Approved locally.' : rejected() ? 'Original retained.' : viewed ? 'Candidate inspected. Save your decision.' : 'Inspect the animation before deciding.');
     status('animation-usdz-status', job ? `Native USDZ: ${job.usdzStatus || 'unavailable'}${job.usdzError ? ' — ' + job.usdzError : ''}` : 'Native USDZ availability pending.');
-    const evidence = $('animation-evidence');
-    evidence.replaceChildren();
-    for (const [key, value] of Object.entries(job?.evidence || {})) {
-      if (value == null || typeof value === 'object') continue;
-      const name = document.createElement('dt'), detail = document.createElement('dd');
-      name.textContent = key.replace(/([A-Z])/g, ' $1');
-      detail.textContent = String(value);
-      evidence.append(name, detail);
-    }
+    const evidence = job?.evidence;
+    const fields = [
+      job ? `${job.duration} seconds · ${Math.round(job.intensity * 100)}% intensity` : '',
+      evidence?.channels ? `${evidence.channels} verified animation channels` : '',
+      job ? 'Original asset retained.' : '',
+    ].filter(Boolean);
+    status('animation-evidence-summary', fields.length ? fields.join(' · ') : 'Generate a candidate to see its verification results.');
+    status('animation-evidence', evidence ? JSON.stringify(evidence, null, 2) : 'No receipt yet.');
   }
 
   function stop() {
@@ -98,7 +97,14 @@ export function createAnimationController(api) {
     else frame = requestAnimationFrame(tick);
   }
 
+  function resetFeedback() {
+    status('animation-generation-status', '');
+    status('animation-export-status', '');
+    $('animation-evidence').closest('details').open = false;
+  }
+
   async function read(id) {
+    resetFeedback();
     clear();
     job = null;
     const request = epoch;
@@ -153,6 +159,7 @@ export function createAnimationController(api) {
   }
 
   async function loadJobs(preferred) {
+    resetFeedback();
     clear();
     job = null;
     jobs = [];
@@ -207,6 +214,7 @@ export function createAnimationController(api) {
   $('animation-job').onchange = () => {
     if ($('animation-job').value) read($('animation-job').value);
     else {
+      resetFeedback();
       job = null;
       clear();
       status('animation-preview-label', 'Select a saved animation');
