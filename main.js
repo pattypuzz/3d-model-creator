@@ -24,6 +24,7 @@ const { runAi, getJobStatus, cancelJob, runExclusive, shutdownJobs, capabilities
 const { exportAccepted } = require('./lib/plantExport.js');
 const { GrowthWorkspace } = require('./lib/growthWorkspace.js');
 const { componentProfileForHash } = require('./lib/plantGrowth.js');
+const { hasDirectMaplePbrParent, maplePbrOriginal } = require('./lib/mapleGrowthSource.js');
 let growthWorkspace;
 let growthVisualWorkspace;
 let growthController;
@@ -196,7 +197,20 @@ ipcMain.handle('plant:import', async (_event, metadata = {}) => {
   }
   return imported;
 });
-ipcMain.handle('plant:list', async () => (await getPlantWorkspace().list()).map(asset=>({...asset,growthComponentProfile:componentProfileForHash(asset.versions?.find(v=>v.versionId===asset.acceptedVersionId)?.sha256)})));
+ipcMain.handle('plant:list', async () => {
+  const workspace=getPlantWorkspace(), assets=await workspace.list();
+  for(const asset of assets) {
+    const version=asset.versions?.find(v=>v.versionId===asset.acceptedVersionId);
+    asset.growthComponentProfile=componentProfileForHash(version?.sha256);
+    if(!asset.growthComponentProfile&&hasDirectMaplePbrParent(asset,version)) {
+      try {
+        const {bytes}=await workspace.readVersion(asset.assetId,version.versionId);
+        if(await maplePbrOriginal(workspace,asset,version,bytes))asset.growthComponentProfile='japanese-laceleaf-maple';
+      } catch { /* An unavailable or changed version cannot use the calibrated profile. */ }
+    }
+  }
+  return assets;
+});
 ipcMain.handle('plant:capabilities', () => capabilities());
 // The internal catalog client uses only the clean playground hub and authorized copied asset buckets.
 ipcMain.handle('catalog:list', (_event, options) => catalogHub.listPlants(options));

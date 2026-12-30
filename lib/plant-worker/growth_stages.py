@@ -397,12 +397,17 @@ def main():
             from growth_connected_profiles import generate_stage, profile_for_source
         else:
             from growth_component_profiles import generate_stage, profile_for_source
-        profile_for_source(source,selected_profile)
+        if selected_profile == 'japanese-laceleaf-maple':
+            profile_for_source(source,selected_profile,config.get('mapleOriginal'))
+        else:
+            profile_for_source(source,selected_profile)
     for key in config['stages']:
         if selected_profile:
             args = (source,growth,key,output,selected_profile,config.get('includeUsdz'),config.get('includePreview'))
             if selected_profile == 'douglas-iris':
                 results.append(generate_stage(*args, seed_grown=config.get('seedGrownIris', False)))
+            elif selected_profile == 'japanese-laceleaf-maple':
+                results.append(generate_stage(*args, original_source=config.get('mapleOriginal')))
             else:
                 results.append(generate_stage(*args))
             continue

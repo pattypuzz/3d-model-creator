@@ -22,7 +22,7 @@ from growth_stages import (
     transform_stage,
 )
 
-SOURCE_HASH = 'e58d81865e18fef90505ad826663382003ad481f0e4e01d174f1e6bab58aa664'
+from maple_growth_source import SOURCE_HASH, verifies_maple_pbr_source
 PROFILE = 'japanese-laceleaf-maple'
 # Visual weights only, independent of botanical age validation. The early
 # estimates concentrate the existing crown around a narrower main axis; later
@@ -32,9 +32,10 @@ STAGE_STRENGTH = {'atPlanting': 1., 'year1': .82, 'year3': .62, 'year5': .44,
 CARD_RETENTION = {'sparse': .55, 'moderate': .78, 'dense': 1.}
 
 
-def profile_for_source(source, requested):
-    if requested != PROFILE or file_hash(source) != SOURCE_HASH:
-        raise RuntimeError('Maple morphology requires the exact tested source asset.')
+def profile_for_source(source, requested, original=None):
+    if requested != PROFILE or (file_hash(source) != SOURCE_HASH and
+            not (original and verifies_maple_pbr_source(source, original))):
+        raise RuntimeError('Maple morphology requires the calibrated source or verified direct PBR derivative.')
     return PROFILE
 
 
@@ -200,8 +201,8 @@ def reshape(obj, anchor, height, strength, density):
     }
 
 
-def generate_stage(source, growth, key, out, profile, include_usdz, include_preview):
-    profile_for_source(source, profile)
+def generate_stage(source, growth, key, out, profile, include_usdz, include_preview, original_source=None):
+    profile_for_source(source, profile, original_source)
     objects = reset_and_import(source)
     if len(objects) != 1 or len(objects[0].data.materials) != 1:
         raise RuntimeError('Unexpected maple source mesh layout.')
@@ -232,7 +233,10 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     if not matches(actual, milestone) or actual['triangles'] != expected_triangles:
         raise RuntimeError('Maple stage did not preserve structural triangles, grounding and target dimensions.')
     detail.update({'kind': PROFILE, 'variant': 'attached-crown-deformation', 'estimate': True,
-                   'sourceSha256': file_hash(source), 'scriptSha256': file_hash(__file__),
+                   'sourceSha256': file_hash(source), 'calibratedSourceSha256': SOURCE_HASH,
+                   'sourceApplicability': 'verified direct PBR derivative' if file_hash(source) != SOURCE_HASH else 'exact calibrated GLB',
+                   'densityEstimate': 'Illustrative card retention by catalog density; age-specific foliage counts are unmeasured.',
+                   'scriptSha256': file_hash(__file__),
                    'candidateSha256': file_hash(glb), 'candidateBytes': glb.stat().st_size,
                    'growthHelperSha256': file_hash(Path(__file__).with_name('growth_stages.py')),
                    'converterSha256': file_hash(Path(__file__).with_name('catalog_blender_glb2usdz.py'))})
