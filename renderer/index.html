@@ -41,6 +41,7 @@
         <button class="tab" data-tab="library">Library</button>
         <button class="tab" data-tab="catalog" title="Browse the clean iScape playground catalog">Catalog</button>
         <button class="tab" data-tab="enhance" title="Compare and repair a saved plant asset">Enhance</button>
+        <button class="tab" data-tab="animation">Animation Studio</button>
         <button class="tab" data-tab="growth" title="Review catalog-based plant growth stages">Growth Studio</button>
         <button class="tab" data-tab="review" title="Open before-and-after reviews for pending candidates">Review queue</button>
         <button class="tab" data-tab="settings">Settings</button>
@@ -287,6 +288,46 @@
         </div>
       </div>
       <div id="plant-review" class="plant-page" hidden><div class="plant-heading"><div><h2>Review queue</h2><p>Open the before-and-after comparison before saving a keep or accept decision.</p></div><button id="review-refresh" class="ghost">Refresh</button></div><div id="plant-review-list" class="plant-card plant-scroll"></div></div>
+    </section>
+
+    <section id="view-animation" class="view plant-workspace" aria-label="Animation Studio">
+      <div class="plant-page animation-page">
+        <div class="plant-heading"><div><h2>Animation Studio</h2><p>Create and review motion on managed plant models.</p></div><button id="animation-refresh" class="ghost">Refresh assets</button></div>
+        <div class="plant-toolbar animation-toolbar">
+          <select id="animation-asset" aria-label="Managed model"></select>
+          <select id="animation-job" aria-label="Saved animation"></select>
+        </div>
+        <div class="animation-layout">
+          <aside class="plant-card animation-controls">
+            <h3>Animation settings</h3>
+            <label for="animation-mode">Motion</label>
+            <select id="animation-mode"><option value="wind">Wind</option><option value="growth">Growth</option><option value="season">Season</option><option value="flower">Flower</option></select>
+            <p id="animation-mode-help" class="muted note"></p>
+            <label for="animation-duration">Duration (seconds)</label>
+            <input type="number" id="animation-duration" min="1" max="30" step="1" value="4">
+            <label for="animation-intensity">Intensity <output id="animation-intensity-value">50%</output></label>
+            <input type="range" id="animation-intensity" min="0" max="1" step="0.05" value="0.5">
+            <button class="primary" id="animation-generate">Generate candidate</button>
+            <p class="muted" id="animation-generation-status" role="status"></p>
+            <hr><h3>Evidence</h3>
+            <dl class="growth-evidence" id="animation-evidence"></dl>
+          </aside>
+          <div class="plant-card">
+            <div class="growth-preview-header"><h3>Animation preview</h3><span class="muted" id="animation-preview-label">Select a saved animation</span></div>
+            <div id="animation-preview" class="plant-media animation-media" aria-label="Interactive animation preview"><p>Select or generate an animation to inspect it.</p></div>
+            <div class="animation-playback"><button id="animation-play" class="ghost" disabled>Play</button><input id="animation-scrub" type="range" min="0" max="1" step="0.01" value="0" disabled aria-label="Playback time"><output id="animation-time">0.00 s</output></div>
+            <p class="muted note">Drag to rotate, scroll to zoom. Scrub the clip to inspect motion throughout its duration.</p>
+            <hr>
+            <div class="animation-review">
+              <div><h3>Review candidate</h3><p id="animation-review-status" class="muted" role="status">Inspect a candidate before deciding.</p></div>
+              <div class="row"><button class="ghost" id="animation-reject" disabled>Keep original</button><button class="primary" id="animation-approve" disabled>Approve animation</button></div>
+              <div><h3>Export approved animation</h3><p id="animation-usdz-status" class="muted" role="status">Native USDZ availability pending.</p></div>
+              <div class="row"><button class="ghost" id="animation-glb" disabled>Export GLB</button><button class="ghost" id="animation-usdz" disabled>Export USDZ</button></div>
+              <p id="animation-export-status" class="muted" role="status"></p>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- ============================ SETTINGS VIEW ============================ -->

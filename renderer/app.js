@@ -9,6 +9,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createPlantController } from './plant.js';
 import { createGrowthController } from './growth.js';
+import { createAnimationController } from './animation.js';
 import { USDZExporter } from 'three/addons/exporters/USDZExporter.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +20,7 @@ const api = window.gen3d;
 // Settings is a separate full-width view.
 let plantController;
 let growthController;
+let animationController;
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   const inWorkspace = name === 'generate' || name === 'library';
@@ -35,6 +37,9 @@ function showTab(name) {
     for (const part of ['catalog', 'enhance', 'review']) $(`plant-${part}`).hidden = true;
     growthController?.show();
   } else growthController?.hide();
+  $('view-animation').classList.toggle('active', name === 'animation');
+  if (name === 'animation') animationController?.show();
+  else animationController?.hide();
   if (inWorkspace) resize();
   if (name === 'settings') { refreshKeyStatus(); refreshPlantEngines(); }
   if (name === 'library') refreshLibrary();
@@ -42,6 +47,7 @@ function showTab(name) {
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 plantController = createPlantController(api, showTab);
 growthController = createGrowthController(api);
+animationController = createAnimationController(api);
 async function refreshPlantEngines() {
   const target = $('plant-engine-status');
   try {

@@ -1,0 +1,238 @@
+import * as THREE from 'three';
+import { parse, pairedModelPane, disposeObject } from './plant.js';
+
+const $ = id => document.getElementById(id);
+const modes = {
+  wind: 'Preview repeating movement from a grounded plant.',
+  growth: 'Preview an illustrative change in plant size or form.',
+  season: 'Preview a seasonal transition.',
+  flower: 'Preview an illustrative flowering transition.',
+};
+
+export function createAnimationController(api) {
+  let assets = [];
+  let jobs = [];
+  let job = null;
+  let pane = null;
+  let mixer = null;
+  let clip = null;
+  let playing = false;
+  let active = false;
+  let busy = false;
+  let viewed = false;
+  let epoch = 0;
+  let frame = 0;
+  let previousTime = 0;
+  const status = (id, value) => { $(id).textContent = value; };
+  const approved = () => ['approve', 'approved'].includes(job?.decision);
+  const rejected = () => ['reject', 'rejected'].includes(job?.decision);
+  const availableUSDZ = () => ['ready', 'available', 'validated', 'supported', 'success'].includes(job?.usdzStatus);
+  function sync() {
+    $('animation-asset').disabled = busy;
+    $('animation-mode').disabled = busy;
+    $('animation-job').disabled = busy || !jobs.length;
+    $('animation-generate').disabled = busy || !$('animation-asset').value;
+    $('animation-play').disabled = !clip;
+    $('animation-scrub').disabled = !clip;
+    $('animation-approve').disabled = busy || !viewed || approved() || rejected();
+    $('animation-reject').disabled = busy || !viewed || approved() || rejected();
+    $('animation-glb').disabled = busy || !approved();
+    $('animation-usdz').disabled = busy || !approved() || !availableUSDZ();
+    status('animation-review-status', approved() ? 'Approved locally.' : rejected() ? 'Original retained.' : viewed ? 'Candidate inspected. Save your decision.' : 'Inspect the animation before deciding.');
+    status('animation-usdz-status', job ? `Native USDZ: ${job.usdzStatus || 'unavailable'}${job.usdzError ? ' — ' + job.usdzError : ''}` : 'Native USDZ availability pending.');
+    const evidence = $('animation-evidence');
+    evidence.replaceChildren();
+    for (const [key, value] of Object.entries(job?.evidence || {})) {
+      if (value == null || typeof value === 'object') continue;
+      const name = document.createElement('dt'), detail = document.createElement('dd');
+      name.textContent = key.replace(/([A-Z])/g, ' $1');
+      detail.textContent = String(value);
+      evidence.append(name, detail);
+    }
+  }
+
+  function stop() {
+    playing = false;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    status('animation-play', 'Play');
+  }
+
+  function clear() {
+    stop();
+    epoch++;
+    viewed = false;
+    mixer?.stopAllAction();
+    pane?.dispose();
+    pane = mixer = clip = null;
+    $('animation-preview').replaceChildren();
+    $('animation-scrub').value = 0;
+    status('animation-time', '0.00 s');
+    sync();
+  }
+
+  function scrub(time) {
+    if (!clip || !mixer) return;
+    mixer.setTime(Math.min(time, Math.max(0, clip.duration - 0.000001)));
+    $('animation-scrub').value = time;
+    status('animation-time', time.toFixed(2) + ' s');
+    pane.draw();
+  }
+
+  function tick(now) {
+    if (!playing || !active) return;
+    const interval = Math.min((now - previousTime) / 1000, 0.1);
+    previousTime = now;
+    mixer.update(interval);
+    const t = mixer.time % clip.duration;
+    $('animation-scrub').value = t;
+    status('animation-time', t.toFixed(2) + ' s');
+    if (!viewed) {
+      viewed = true;
+      sync();
+    }
+    pane.draw();
+    frame = requestAnimationFrame(tick);
+  }
+
+  async function read(id) {
+    clear();
+    job = null;
+    const request = epoch;
+    status('animation-preview-label', 'Loading animation…');
+    try {
+      const result = await api.animationRead(id);
+      if (!active || epoch !== request) return;
+      const gltf = await parse(result.bytes);
+      if (!active || epoch !== request) {
+        disposeObject(gltf.scene);
+        return;
+      }
+      job = result.job;
+      const model = gltf.scene;
+      const box = new THREE.Box3().setFromObject(model);
+      const center = box.getCenter(new THREE.Vector3());
+      const span = Math.max(...box.getSize(new THREE.Vector3()).toArray()) || 1;
+      // A separate wrapper keeps the animation root's authored transform intact while framing.
+      const wrapper = new THREE.Group();
+      wrapper.add(model);
+      pane = pairedModelPane($('animation-preview'), wrapper, center, span, false);
+      clip = gltf.animations[0];
+      if (clip && clip.duration > 0) {
+        mixer = new THREE.AnimationMixer(model);
+        mixer.clipAction(clip).play();
+        $('animation-scrub').max = clip.duration;
+        scrub(0);
+      } else {
+        clip = null;
+      }
+      status('animation-preview-label', clip ? `${job.mode} · ${clip.duration.toFixed(2)} s` : 'No playable animation clip');
+    } catch (error) {
+      if (active && request === epoch) status('animation-preview-label', error.message);
+    }
+    sync();
+  }
+
+  async function loadJobs(preferred) {
+    clear();
+    job = null;
+    jobs = [];
+    const selectedAsset = $('animation-asset').value;
+    const request = epoch;
+    status('animation-preview-label', 'Select a saved animation');
+    const list = selectedAsset ? await api.animationList(selectedAsset) : [];
+    if (!active || epoch !== request) return;
+    jobs = list || [];
+    $('animation-job').replaceChildren(new Option('Choose a saved candidate', ''), ...jobs.map(item =>
+      new Option(`${item.mode} · ${item.duration}s · ${item.decision || 'Needs review'}`, item.jobId)));
+    const chosen = jobs.find(item => item.jobId === preferred) || jobs[0];
+    if (chosen) {
+      $('animation-job').value = chosen.jobId;
+      await read(chosen.jobId);
+    }
+    sync();
+  }
+
+  async function refresh() {
+    try {
+      const selected = $('animation-asset').value;
+      const list = await api.plantList();
+      if (!active) return;
+      assets = list.filter(item => item.kind === 'model3d' && !item.unavailable);
+      $('animation-asset').replaceChildren(new Option('Select a managed GLB', ''), ...assets.map(item =>
+        new Option([item.plantName || item.name, item.catalogAssetId].filter(Boolean).join(' · '), item.assetId)));
+      $('animation-asset').value = assets.some(item => item.assetId === selected) ? selected : assets[0]?.assetId || '';
+      await loadJobs(job?.jobId);
+    } catch (error) {
+      status('animation-generation-status', error.message);
+    }
+  }
+
+  async function run(operation, preferred = false) {
+    busy = true;
+    sync();
+    try {
+      const result = await operation();
+      if (active && preferred) await loadJobs(result?.jobId || result?.job?.jobId || job?.jobId);
+      return result;
+    } catch (error) {
+      if (active) status('animation-generation-status', error.message);
+    } finally {
+      busy = false;
+      sync();
+    }
+  }
+
+  $('animation-refresh').onclick = refresh;
+  $('animation-asset').onchange = () => loadJobs().catch(error => status('animation-generation-status', error.message));
+  $('animation-job').onchange = () => {
+    if ($('animation-job').value) read($('animation-job').value);
+    else {
+      job = null;
+      clear();
+      status('animation-preview-label', 'Select a saved animation');
+    }
+  };
+  $('animation-mode').onchange = () => status('animation-mode-help', modes[$('animation-mode').value]);
+  $('animation-mode').onchange();
+  $('animation-intensity').oninput = () => status('animation-intensity-value', Math.round(Number($('animation-intensity').value) * 100) + '%');
+  $('animation-generate').onclick = async () => {
+    const duration = Number($('animation-duration').value);
+    if (!$('animation-duration').checkValidity() || !duration) {
+      $('animation-duration').reportValidity();
+      return;
+    }
+    status('animation-generation-status', 'Generating local candidate…');
+    const result = await run(() => api.animationGenerate($('animation-asset').value, $('animation-mode').value,
+      { duration, intensity: Number($('animation-intensity').value) }), true);
+    if (result) status('animation-generation-status', 'Candidate saved.');
+  };
+  $('animation-play').onclick = () => {
+    if (playing) return stop();
+    if (!mixer) return;
+    playing = true;
+    previousTime = performance.now();
+    status('animation-play', 'Pause');
+    frame = requestAnimationFrame(tick);
+  };
+  $('animation-scrub').oninput = () => {
+    stop();
+    viewed = true;
+    scrub(Number($('animation-scrub').value));
+    sync();
+  };
+  for (const decision of ['approve', 'reject']) {
+    $(`animation-${decision}`).onclick = () => run(() => api.animationReview(job.jobId, decision), true);
+  }
+  for (const format of ['glb', 'usdz']) {
+    $(`animation-${format}`).onclick = async () => {
+      const result = await run(() => api.animationExport(job.jobId, format));
+      if (result) status('animation-export-status', result.canceled ? 'Export canceled.' : `Exported ${format.toUpperCase()}${result.path ? ' to ' + result.path : ''}.`);
+    };
+  }
+  sync();
+  return {
+    show() { active = true; refresh(); },
+    hide() { if (active) { active = false; clear(); } },
+  };
+}
