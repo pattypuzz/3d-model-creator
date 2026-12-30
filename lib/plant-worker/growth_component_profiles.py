@@ -35,7 +35,7 @@ STAGES = ('atPlanting', 'year1', 'year3', 'year5', 'year10', 'year20', 'mature')
 # Stem and inferred bloom-group retention fractions are visual design assumptions.
 PROFILES = {
     'hydrangea': ((.16, .10), (.34, .45), (.62, .75), (.86, .95), (1, 1), (1, 1), (1, 1)),
-    'lavender': ((.20, 1), (.42, 1), (.76, 1), (1, 1), (1, 1), (1, 1), (1, 1)),
+    'lavender': ((.24, 0), (.48, .18), (.78, .68), (1, 1), (1, 1), (1, 1), (1, 1)),
     'pineapple-sage': ((.25, .10), (.60, .50), (.85, .80), (.96, .96), (1, 1), (1, 1), (1, 1)),
     'silver-bush-lupine': ((.25, .10), (.48, .42), (.78, .75), (.94, .95), (1, 1), (1, 1), (1, 1)),
 }
@@ -315,10 +315,21 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
     surfaces={index:surface_for(geometry[index]) for index in by_id}
     cap=SOURCE_RING_CAP[kind]
     roots={part['index'] for part in stems if part['lo'].z-anchor.z<SOURCE_BASAL_LIMIT[kind]*height}
+    if kind=='lavender':
+        # The calibrated source contains independent shoot meshes whose lower
+        # ends are distributed throughout the adult clump. Replant whole
+        # selected shoots as ground-level cohorts for the early illustration.
+        roots=set(by_id)
     if not roots:
         raise RuntimeError('No source basal stems eligible for rooted morphology.')
     parents={index:None for index in sorted(roots)}
     offsets={index:Vector((0.,0.,anchor.z-by_id[index]['lo'].z)) for index in roots}
+    if kind=='lavender':
+        compactness={'atPlanting':.40,'year1':.25,'year3':.10}[key]
+        for index in roots:
+            low=by_id[index]['lo']
+            offsets[index].x=(anchor.x-low.x)*compactness
+            offsets[index].y=(anchor.y-low.y)*compactness
     parent_gaps={}
     tree=KDTree(sum(len(part['points']) for part in stems))
     owner=[]
@@ -368,9 +379,14 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         (distance,delta),parent=best
         part['attachment']=parent;part['distance']=distance;part['snap']=delta
         cohorts[parent].append(part)
+    if kind=='lavender':
+        # Favor genuinely leaf-bearing source shoots over isolated adult
+        # flower stalks. The ordering remains fixed for nested stage cohorts.
+        leaf_rich=sorted(roots,key=lambda index:(-sum(part['label']=='foliage' and part['distance']<=2*cap for part in cohorts[index]),rank_key(by_id[index],anchor,height),index))
+        chosen=set(leaf_rich[:max(2,round(fraction*len(leaf_rich)))])
     supported_flower={index for index in chosen if any(part['label']=='flower' and part['distance']<=2*cap for part in cohorts[index])}
     variant='rooted-source-cohorts'
-    if kind=='hydrangea' and key=='atPlanting':
+    if kind in ('hydrangea','lavender') and key=='atPlanting':
         bloom_fraction=0.;variant='pre-flowering'
     flowers=sorted(supported_flower,key=lambda index:(rank_key(by_id[index],anchor,height),index))
     keep_bloom=set(flowers[:round(bloom_fraction*len(flowers))])
@@ -443,12 +459,60 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
     if any(gap>CONTACT_EPSILON for gap in stem_gaps+organ_gaps):
         raise RuntimeError('Rooted source cohort failed its post-translation surface contact check.')
     inverse=obj.matrix_world.inverted()
+    lavender_cutoffs={}
+    if kind=='lavender':
+        for index in chosen:
+            foliage=[point.z+offsets[index].z for part in keep_by_stem[index] if part['label']=='foliage' for point in part['points']]
+            stem=by_id[index]
+            base=stem['lo'].z+offsets[index].z
+            top=max(point.z for point in stem['points'])+offsets[index].z
+            span=top-base
+            if not foliage:
+                cutoff=base+.22*span
+            else:
+                foliage.sort();cutoff=max(base+.12*span,min(base+.58*span,foliage[int(.90*(len(foliage)-1))]))
+            flowering=index in keep_bloom
+            factor=({'atPlanting':.06,'year1':.15,'year3':.42}[key] if not flowering else {'atPlanting':.50,'year1':.55,'year3':.78}[key])
+            lavender_cutoffs[index]=(cutoff,factor)
     for part in keep:
         index=part['attachment'];offset=offsets[index]
         if part['label']=='flower':offset=offset+flower_offsets[index]
         elif part['label']!='stem':offset=offset+part['snap']
         for vertex in part['verts']:
-            vertex.co=inverse @ (obj.matrix_world @ vertex.co+offset)
+            point=obj.matrix_world @ vertex.co+offset
+            if kind=='lavender':
+                cutoff,factor=lavender_cutoffs[index]
+                point.z=cutoff+(point.z-cutoff)*factor if point.z>cutoff else point.z
+            vertex.co=inverse @ point
+    if kind=='lavender':
+        # A piecewise stalk compression can shift triangle interpolants. Check
+        # actual deformed BMesh surfaces and reseat the entire dependent leaf
+        # (or blossom cohort) only within the original local source cap.
+        actual_geometry={part['index']:part_geometry(obj,part) for part in keep}
+        actual_surfaces={index:surface_for(actual_geometry[index]) for index in chosen}
+        reseat=[]
+        for index in chosen:
+            for part in keep_by_stem[index]:
+                if part['label']=='flower':continue
+                geometry_now=actual_geometry[part['index']]
+                gap,delta=surface_contact(geometry_now,actual_surfaces[index])
+                if gap>2*cap:raise RuntimeError('Lavender juvenile shoot compression would detach source foliage.')
+                for vertex in part['verts']:
+                    vertex.co=inverse @ (obj.matrix_world @ vertex.co+delta)
+                measured,_=surface_contact(part_geometry(obj,part),actual_surfaces[index])
+                if measured>CONTACT_EPSILON:raise RuntimeError('Lavender deformed foliage failed surface contact check.')
+                reseat.append(measured)
+        # Preserve sparse flowering groups only when their actual compressed
+        # source linkage survives; no invented flower or stem geometry.
+        for index in chosen & keep_bloom:
+            cards={part['index']:part for part in keep_by_stem[index] if part['label']=='flower'}
+            for card_id,part in cards.items():
+                link=flower_links[card_id]
+                support=actual_surfaces[index] if link is None else surface_for(actual_geometry[link])
+                measured,_=surface_contact(actual_geometry[card_id],support)
+                if measured>CONTACT_EPSILON:raise RuntimeError('Lavender compressed bloom cohort failed contact; visual review required.')
+                reseat.append(measured)
+        organ_gaps=reseat
     return keep,discard,{
         'kind':kind,'variant':variant,'stemFraction':fraction,'bloomGroupFraction':bloom_fraction,
         'sourceStemSegments':len(stems),'sourceRootGroups':len(roots),'retainedStemSegments':len(chosen),
@@ -467,6 +531,7 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         'sourceAttachmentRingCapM':cap,'maxDependentSourceSnapM':max((part['distance'] for part in keep if part['label']!='stem' and part['label']!='flower'),default=0.),
         'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
+        'juvenileShootCompression':kind=='lavender',
         'seasonScenario':'Illustrative vegetative season' if variant=='pre-flowering' else 'Illustrative flowering-season source cohorts; independent of landscape age',
         'attachmentHeuristic':'Source boundary and neighboring face-surface contacts, root-cohort ground translations and inherited offsets; flowers retained in supported source cohorts',
     }
