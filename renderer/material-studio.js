@@ -389,7 +389,16 @@ export function createMaterialStudioController(api, navigate) {
   $('material-export').onclick = async () => {
     if (!asset() || busy) return;
     busy=true;syncControls();reviewStatus('Exporting accepted version…');
-    try {const result=await api.plantExport(asset().assetId);reviewStatus(result.canceled?'Export canceled.':result.arStatus==='failed'?'GLB exported; native USDZ held: '+result.arError:'Accepted asset exported. '+(result.arStatus==='verified'?'Native USDZ verified.':'See the export receipt.'));}
+    try {
+      const result=await api.plantExport(asset().assetId);
+      const materialAudit=result.receipt?.files?.ar?.materialAudit;
+      const nativeResult=materialAudit?.status==='verified-texture-bindings'
+        ? 'Native USDZ verified for structure, placement and texture bindings. Device appearance requires review.'
+        : materialAudit?.status==='failed'
+          ? 'Native USDZ verified for structure and placement. Material audit failed: '+materialAudit.reason
+          : 'Native USDZ verified for structure and placement. Material binding and device appearance require review.';
+      reviewStatus(result.canceled?'Export canceled.':result.arStatus==='failed'?'GLB exported; native USDZ held: '+result.arError:'Accepted asset exported. '+(result.arStatus==='verified'?nativeResult:'See the export receipt.'));
+    }
     catch(error){reviewStatus(error.message);}
     finally{busy=false;syncControls();}
   };

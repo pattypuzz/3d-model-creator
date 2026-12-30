@@ -15,6 +15,7 @@ from mathutils import Vector
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
 from native_normal_repair import repair_zero_normals
+from native_material_audit import audit_materials
 
 
 def stage_bounds(file_path):
@@ -44,15 +45,21 @@ def stage_bounds(file_path):
 
 
 def main():
-    converter, reference, glb, output, evidence = map(Path, sys.argv[sys.argv.index('--') + 1:])
+    arguments = sys.argv[sys.argv.index('--') + 1:]
+    converter, reference, glb, output, evidence = map(Path, arguments[:5])
+    preserve_textures = 'preserve-textures' in arguments[5:]
+    require_material_parity = 'require-material-parity' in arguments[5:]
     original = stage_bounds(reference)
     sys.argv = [str(converter), '--', str(glb), str(output), str(original['heightM'])]
+    if preserve_textures:
+        sys.argv.extend(['', 'preserve-textures'])
     runpy.run_path(str(converter), run_name='__main__')
     if not output.is_file() or not output.stat().st_size:
         raise RuntimeError('Catalog converter did not write a USDZ.')
     normal_repair = repair_zero_normals(glb, output)
     if normal_repair['status'] == 'unverified':
         raise RuntimeError('Native export has invalid surface normals: ' + normal_repair['reason'])
+    materials = audit_materials(glb, output)
     candidate = stage_bounds(output)
     differences = [abs(before - after) for key in ('minimumM', 'maximumM') for before, after in zip(original[key], candidate[key])]
     tolerance = max(0.001, original['heightM'] * 0.002)
@@ -64,9 +71,13 @@ def main():
         'toleranceM': tolerance,
         'verifiedPlacement': verified,
         'nativeNormalRepair': normal_repair,
+        'nativeMaterialAudit': materials,
+        'textureExportPolicy': 'preserve-original-dimensions' if preserve_textures else 'catalog-converter',
         'method': 'USD import world-space mesh bounds, meter-scale height and origin-relative base/extents',
     }
     evidence.write_text(json.dumps(result, indent=2))
+    if require_material_parity and materials['status'] != 'verified-texture-bindings':
+        raise RuntimeError('Native PBR material audit ' + materials['status'] + ': ' + materials.get('reason', 'Unsupported native material evidence.'))
     if not verified:
         raise RuntimeError('New USDZ does not preserve the original AR scale and placement within tolerance.')
 
