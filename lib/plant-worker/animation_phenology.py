@@ -223,12 +223,12 @@ def run(source, config_path, output, receipt):
         'sourceComponentCount': count,
         'flowering': flower_details if flower_details else None,
         'autumnColor': autumn, 'autumnColorAnimated': autumn,
-        'autumnColorScope': 'GLB animation pointer and Creator preview; native color timing unverified' if autumn else None,
-        'geometry': before, 'animationType': 'glTF morph weights',
+        'autumnColorScope': 'GLB animation pointer and Creator preview; native export receives separate optical verification' if autumn else None,
+        'sourceGeometry': before, 'geometry': snapshot(objects), 'animationType': 'glTF morph weights',
         'verified': True, 'animationChannels': channels, 'morphTargets': targets,
         'description': ('Staggered falling leaf paths and regrowth at original attachments.' if mode == 'season'
-                        else 'Staggered head development and source floret-card opening.'),
-        'limitations': 'Illustrative motion and source-atlas color curve. No measured phenology, cultivar asset identity, petal-level anatomy or native color-track parity verified.',
+                        else 'Curved individual sepals reconstructed at source floret positions, with staggered bud development and unfolding.'),
+        'limitations': 'Illustrative motion and source-atlas color curve. No measured phenology, cultivar asset identity, individual organ dimensions or on-device native color-track parity verified.',
     }, indent=2) + '\n')
 
 

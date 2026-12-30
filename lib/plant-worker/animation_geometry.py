@@ -244,25 +244,127 @@ def branch_wind(point, normal, angle, bounds, intensity, attachment=None):
     return d,nd
 
 
-def juvenile_point(point, bounds, attachment, strength):
-    """Contract distal scaffold and delay expansion of distal foliage cohorts."""
+def oak_branch_cohorts(builder, primitive, points, attachments, bounds):
+    """Source-atlas connected wood islands, welded across exact-position UV seams.
+
+    Islands are mesh pieces, not measured botanical branch counts. Link each
+    island to plausible proximal surface geometry before deforming its foliage.
+    """
+    uv = builder.read_uv(primitive['attributes']['TEXCOORD_0'])
+    indices = builder.read_indices(primitive['indices'])
+    parents = {}
+    point_ids = defaultdict(list)
+
+    def root(point):
+        parents.setdefault(point, point)
+        while parents[point] != point:
+            parents[point] = parents[parents[point]]
+            point = parents[point]
+        return point
+
+    for offset in range(0, len(indices), 3):
+        face = indices[offset:offset+3]
+        if max(uv[i][0] for i in face) >= .48:
+            continue
+        keys = [points[i] for i in face]
+        for i, key in zip(face, keys):
+            point_ids[key].append(i)
+        for key in keys[1:]:
+            parents[root(key)] = root(keys[0])
+    components = defaultdict(list)
+    for p in parents:
+        components[root(p)].append(p)
+    base_x, ground, base_z, height, spread = bounds
+
+    def radial(p):
+        return math.hypot(p[0]-base_x, p[2]-base_z)/spread*2
+
+    def proximity(p):
+        return math.hypot(radial(p), (p[1]-ground)/height)
+
+    # Process from base to tips. A neighboring proximal island provides the
+    # attachment transform; no synthetic weld or guessed branch connectivity.
+    cell = max(height, spread)/24
+    def bucket(p):
+        return tuple(math.floor(x/cell) for x in p)
+
+    seen = defaultdict(list)
+    cohorts = []
+    for component in sorted(components.values(), key=lambda group:min(map(proximity,group))):
+        anchor = min(component, key=proximity)
+        x,y,z = bucket(anchor)
+        candidates = [p for i in range(x-1,x+2) for j in range(y-1,y+2)
+                      for k in range(z-1,z+2) for p in seen[i,j,k]]
+        parent = min(candidates, key=lambda p:math.dist(p,anchor)) if candidates else None
+        if parent is not None and math.dist(parent,anchor)>cell:
+            parent = None
+        center = tuple(sum(p[j] for p in component)/len(component) for j in range(3))
+        r = radial(center)
+        h = clip((center[1]-ground)/height)
+        # Distal/lateral islands enlarge later; lower proximal wood stays
+        # visible. Eysölden Unity oak planting-day and 2024 photographs show
+        # an open upright scaffold becoming broader and denser (visual only).
+        kind = 'scaffold' if r < .19 or (h < .30 and r < .36) else (
+            'late-lateral' if r > .58 or (r > .36 and h > .67) else 'early-lateral')
+        cohorts.append((component,anchor,parent,kind))
+        for p in component:
+            seen[bucket(p)].append(p)
+    return cohorts,point_ids
+
+
+def oak_stage_points(points, attachments, bounds, cohort_data, phase, strength):
+    """Age-envelope estimate with delayed island and leaf expansion."""
+    if phase >= 1 or not strength:
+        return points
+    cohorts,point_ids = cohort_data
     base_x,ground,base_z,height,spread = bounds
     def scaffold(p):
         x,y,z = p
-        h = clip((y-ground)/height)
         radial = clip(2*math.hypot(x-base_x,z-base_z)/spread)
-        contraction = 1-strength*.55*radial*radial*(.55+.45*h)
-        return (base_x+(x-base_x)*contraction,y,base_z+(z-base_z)*contraction)
-    if attachment is None:
-        return scaffold(point)
-    center,attach = attachment
-    radial = clip(2*math.hypot(center[0]-base_x,center[2]-base_z)/spread)
-    h = clip((center[1]-ground)/height)
-    cohort = clip((.6*radial+.4*h-.18)/.82)
-    size = max(.12,1-strength*(.45+.55*cohort))
-    a,c = scaffold(attach),scaffold(center)
-    reach = 1-strength*.75*cohort
-    return tuple(a[i]+reach*(c[i]-a[i])+size*(point[i]-center[i]) for i in range(3))
+        factor = 1-strength*(1-phase)*.62*radial
+        return (base_x+(x-base_x)*factor,y,base_z+(z-base_z)*factor)
+
+    shaped = [scaffold(p) for p in points]
+    wood_shapes = {}
+    wood_factors = {}
+    for component,anchor,parent,kind in cohorts:
+        if kind == 'scaffold':
+            scale = 1.
+        else:
+            # Branch cohorts emerge with different schedules. The very small
+            # juvenile factor keeps dormant islands attached and nondegenerate.
+            emergence = clip(phase/(.72 if kind == 'early-lateral' else 1.))
+            emergence = emergence*emergence*(3-2*emergence)
+            minimum = .42 if kind == 'early-lateral' else .035
+            scale = 1-strength*(1-minimum)*(1-emergence)
+        anchor_shape = scaffold(anchor)
+        if parent is not None and kind != 'scaffold':
+            anchor_shape = tuple(wood_shapes[parent][j]+anchor_shape[j]-scaffold(parent)[j]
+                                 for j in range(3))
+        for p in component:
+            source_shape = scaffold(p)
+            target = tuple(anchor_shape[j]+scale*(source_shape[j]-scaffold(anchor)[j]) for j in range(3))
+            # Keep source grounding and avoid tiny numerical crossings.
+            if p[1] == ground:
+                target = (target[0],ground,target[2])
+            else:
+                target = (target[0],max(ground,target[1]),target[2])
+            wood_shapes[p] = target
+            wood_factors[p] = scale
+            for i in point_ids[p]:
+                shaped[i] = target
+    for i,(center,anchor) in attachments.items():
+        a = wood_shapes.get(anchor,scaffold(anchor))
+        scale = wood_factors.get(anchor,1.)
+        # Smaller, proximal leaf cards and dormant distal cards move with
+        # the exact supporting wood vertex.
+        leaf_scale = scale*(1-strength*(1-phase)*.32)
+        transformed_center = scaffold(center)
+        reach = tuple(transformed_center[j]-scaffold(anchor)[j] for j in range(3))
+        target = tuple(a[j]+leaf_scale*(reach[j]+points[i][j]-center[j]) for j in range(3))
+        shaped[i] = (target[0],max(ground,target[1]),target[2])
+    return shaped
+
 
 def growth(point, normal, stage, bounds):
     base_x,ground,base_z,height,_ = bounds
@@ -369,26 +471,33 @@ def generate(source, config, output, receipt):
     exact_oak = hashlib.sha256(raw).hexdigest() == '94b709b81c799fa7890d97bd722a9afe21a00219dfa128807602d885aa307e71'
     attachments = [oak_attachments(builder,p,points,bounds) if exact_oak else {} for p,points,_ in primitives]
     structured = any(attachments)
+    cohorts = [oak_branch_cohorts(builder,p,points,groups,bounds) if groups else None
+               for (p,points,_),groups in zip(primitives,attachments)] if structured and mode == 'growth' else []
     endpoints = None
     envelopes = None
     if mode == 'growth':
         if not has_absolute:
             dimensions = tuple(value*(height if i%2==0 else spread) for i,value in enumerate(dimensions))
-        stages = [stage_for_dimensions(all_points,bounds,dimensions[i],dimensions[i+1],intensity) for i in (0,2)]
+        stage_dimensions = [dimensions[:2],dimensions[2:]]
+        phases = [0.,1.]
+        if structured:
+            phases = [0.,.50,1.]
+            stage_dimensions.insert(1,tuple(math.sqrt(a*b) for a,b in zip(dimensions[:2],dimensions[2:])))
+            names.insert(1,'growth-established')
+        stages = [stage_for_dimensions(all_points,bounds,*pair,intensity) for pair in stage_dimensions]
         if structured:
             envelopes = []
-            endpoints = []
-            for stage_index,stage in enumerate(stages):
-                strength = (1-dimensions[1]/dimensions[3])*min(intensity,1) if stage_index==0 else 0.
-                shapes = [[juvenile_point(p,bounds,groups.get(i),strength) if groups and strength else p
-                           for i,p in enumerate(points)] for (_,points,_),groups in zip(primitives,attachments)]
+            measured_stages = []
+            for phase,pair in zip(phases,stage_dimensions):
+                strength = (1-dimensions[1]/dimensions[3])*min(intensity,1)
+                shapes = [oak_stage_points(points,groups,bounds,data,phase,strength) if data else points
+                          for (_,points,_),groups,data in zip(primitives,attachments,cohorts)]
                 flattened = [p for points in shapes for p in points]
-                fitted = stage_for_dimensions(flattened,bounds,dimensions[stage_index*2],
-                                              dimensions[stage_index*2+1],intensity)
+                fitted = stage_for_dimensions(flattened,bounds,*pair,intensity)
                 shaped_height = max(p[1] for p in flattened)-ground
                 require(shaped_height>0 and min(p[1] for p in flattened)==ground,
                         'Invalid juvenile scaffold ground or height.')
-                fitted = (dimensions[stage_index*2]/shaped_height,fitted[1],fitted[2])
+                fitted = (pair[0]/shaped_height,fitted[1],fitted[2])
                 envelopes.append((shapes,fitted))
                 extrema = [[],[],[]]
                 for original_point,shape in zip(all_points,flattened):
@@ -398,8 +507,9 @@ def generate(source, config, output, receipt):
                         f32 = struct.unpack('<f',struct.pack('<f',displacement))[0]
                         extrema[j].append(original_point[j]+f32)
                 widths = [max(axis)-min(axis) for axis in extrema]
-                endpoints.append({'heightM':widths[1],'spreadM':max(widths[0],widths[2]),
+                measured_stages.append({'heightM':widths[1],'spreadM':max(widths[0],widths[2]),
                                   'groundM':min(extrema[1])})
+            endpoints = [measured_stages[0],measured_stages[-1]]
         else:
             endpoints = [measured_dimensions(all_points,stage,bounds) for stage in stages]
         for endpoint, requested_height, requested_spread in zip(endpoints,dimensions[::2],dimensions[1::2]):
@@ -456,8 +566,10 @@ def generate(source, config, output, receipt):
             f = .5-.5*math.cos(math.pi*(position-q))
             row[q],row[(q+1)%size] = 1-f,f
         else:
-            f = .5-.5*math.cos(math.pi*phase)
-            row[0],row[1] = 1-f,f
+            position = phase*(size-1)
+            q = min(int(position),size-2)
+            f = .5-.5*math.cos(math.pi*(position-q))
+            row[q],row[q+1] = 1-f,f
         weights.append(row)
     time_accessor = builder.append([(duration*i/(key_count-1),) for i in range(key_count)],'SCALAR')
     weight_accessor = builder.append([(w,) for row in weights for w in row],'SCALAR')
@@ -478,8 +590,12 @@ def generate(source, config, output, receipt):
               'nonzeroTargetVertexDeltas':moving,'bytes':len(encoded),
               'motionEvidence':{'mode':mode,'attachmentModel':'EU14y source atlas wood and leaf cards' if structured else 'generic continuous envelope','attachedLeafVertices':sum(map(len,attachments)),'anchor':'lower 16% fixed' if mode=='wind' else 'ground plane and planting pivot fixed',
                                 'requestedEndpointDimensionsM': [{'heightM':dimensions[i], 'spreadM':dimensions[i+1]} for i in (0,2)] if mode=='growth' else None,
-                                'measuredEndpointDimensionsM':endpoints},
-              'limitations':'Shared-topology visual estimate; the known oak atlas uses contracted scaffold and leaf cohorts. No verified age-specific morphology or native viewer validation.' if mode=='growth'
+                                'measuredEndpointDimensionsM':endpoints,
+                                'measuredIntermediateDimensionsM':measured_stages[1:-1] if cohorts else None,
+                                'woodIslandCohorts':{kind:sum(1 for data in cohorts if data for island in data[0] if island[3]==kind)
+                                                     for kind in ('scaffold','early-lateral','late-lateral')} if cohorts else None,
+                                'ageReferenceContext':'Eysölden Unity oak, planting day 1990 and 2024, CC BY-SA 4.0; visual context, not mesh fit' if cohorts else None},
+              'limitations':'Shared-topology visual estimate; source wood islands and attached leaf cards expand as cohorts. Source mature morphology is retained; no true pruning, measured age-specific morphology or native viewer validation.' if mode=='growth'
               else 'Elastic approximation; viewer loop and native export require separate validation.'}
     receipt.write_text(json.dumps(result,indent=2)+'\n')
     return result

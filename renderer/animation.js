@@ -28,7 +28,7 @@ export function createAnimationController(api) {
   const status = (id, value) => { $(id).textContent = value; };
   const approved = () => ['approve', 'approved'].includes(job?.decision);
   const rejected = () => ['reject', 'rejected'].includes(job?.decision);
-  const availableUSDZ = () => job?.usdzStatus === 'validated';
+  const availableUSDZ = () => ['validated', 'qa-verified'].includes(job?.usdzStatus);
   function sync() {
     $('animation-asset').disabled = busy;
     $('animation-mode').disabled = busy;
