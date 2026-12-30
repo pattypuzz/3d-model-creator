@@ -259,7 +259,9 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
         'sourceInferredFlowerGroups': len(flowers),
         'retainedInferredFlowerGroups': len(retained_flowers),
         'farComponentRejections': far_count,
-        'maxAttachmentDistanceM': max_distance,
+        'maxAttachmentDistanceM': max_distance,  # Legacy field: configured acceptance cap, not an observation.
+        'configuredAttachmentDistanceCapM': max_distance,
+        'maxObservedRetainedDependentDistanceM': max((part['distance'] for part in keep if part['label'] != 'stem'), default=0.),
         'maxObservedInferredParentGapM': max(parent_distances.values(), default=0.),
         'attachmentLimitSourceHeightFraction': ATTACHMENT_LIMIT[kind],
         'branchParentLimitSourceHeightFraction': BRANCH_PARENT_LIMIT[kind],
@@ -421,6 +423,8 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         'Pre-flowering visual scenario; all inferred bloom components omitted. Age and season are unverified.'
         if detail['variant'] == 'pre-flowering'
         else 'Illustrative flowering-season component retention. Age, season and abundance are unverified.')
+    if kind == 'pineapple-guava' and key != 'mature':
+        flower_changes = 'Independent vegetative scaffold illustration; inferred blooms omitted. This is not a flowering prediction for the stage age; actual flowering and season remain unverified.'
     stage = {'key': key, 'target': milestone, 'source': original, 'actual': actual,
              'transformation': transformation, 'estimate': True,
              'foliage': {'eligibleFoliageComponents': detail['sourceComponents'].get('foliage', 0),
