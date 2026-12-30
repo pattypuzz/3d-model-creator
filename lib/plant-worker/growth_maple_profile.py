@@ -8,6 +8,7 @@ The profile is an illustrative visual estimate, not a measured botanical hierarc
 import collections
 import hashlib
 import math
+import statistics
 from pathlib import Path
 
 import bmesh
@@ -33,7 +34,10 @@ STAGE_STRENGTH = {'atPlanting': 1., 'year1': .82, 'year3': .62, 'year5': .44,
 CARD_RETENTION = {'sparse': .70, 'moderate': .85, 'dense': 1.}
 BRANCH_RETENTION = {'atPlanting': .09, 'year1': .18, 'year3': .34, 'year5': .52,
                     'year10': .73, 'year20': .94, 'mature': 1.}
-BRANCH_ATTACHMENT_LIMIT = .035
+# Exact source audit: per-component median boundary edge p50 1.07 mm,
+# p95 3.394 mm; all boundary edges p95 3.722 mm.
+BOUNDARY_GAP_CAP_M = .003722
+CONTACT_EPSILON_M = .000002
 
 
 def profile_for_source(source, requested, original=None):
@@ -94,6 +98,46 @@ def displaced(point, anchor, height, strength):
     return anchor + Vector((relative.x * radius, relative.y * radius, z))
 
 
+def boundary_contact(edges, surface):
+    """Test actual edge segments for surface intersection, or nearest sampled gap."""
+    best = None
+    for a,b in edges:
+        vector = b-a
+        if vector.length:
+            hit, _, _, _ = surface.ray_cast(a, vector.normalized(), vector.length)
+            if hit is not None:
+                return 0., hit, hit
+        for point in (a,(a+b)*.5,b):
+            nearest, _, _, distance = surface.find_nearest(point)
+            if nearest is not None and (best is None or distance<best[0]):
+                best = (distance,point,nearest)
+    if best is None:
+        raise RuntimeError('Maple branch boundary cannot be measured.')
+    return best
+
+
+def contact_measure(edges, base_edges, surface, points):
+    """A buried ring can connect via intersecting side triangles next to its base."""
+    distance, base, nearest = boundary_contact(boundary_segments(edges,points),surface)
+    if distance <= CONTACT_EPSILON_M:
+        return distance,base,nearest,distance
+    for a,b in boundary_segments(base_edges,points):
+        vector=b-a
+        if vector.length:
+            hit,_,_,_=surface.ray_cast(a,vector.normalized(),vector.length)
+            if hit is not None:
+                return 0.,hit,hit,distance
+    return distance,base,nearest,distance
+
+
+def component_surface(indices, polygons, points):
+    return BVHTree.FromPolygons([points[index] for index in indices], polygons, all_triangles=True)
+
+
+def boundary_segments(edges, points):
+    return [(points[a],points[b]) for a,b in edges]
+
+
 def woody_hierarchy(mesh, structure, points, height):
     """Infer attachment from each intact woody component's existing open base ring."""
     triangles = mesh.loop_triangles
@@ -109,7 +153,8 @@ def woody_hierarchy(mesh, structure, points, height):
         for face in faces:
             corners = [canonical[index] for index in triangles[face].vertices]
             edge_counts.update(tuple(sorted((a,b))) for a,b in zip(corners,corners[1:]+corners[:1]))
-        boundary = {point for edge,count in edge_counts.items() if count == 1 for point in edge}
+        boundary_edges = [edge for edge,count in edge_counts.items() if count == 1]
+        boundary = {point for edge in boundary_edges for point in edge}
         if not boundary:
             continue
         # Most tested woody groups have a single triangular base. The source
@@ -117,8 +162,16 @@ def woody_hierarchy(mesh, structure, points, height):
         center = sum((Vector(point) for point in sorted(boundary)), Vector()) / len(boundary)
         local = {index: i for i,index in enumerate(indices)}
         polygons = [tuple(local[index] for index in triangles[face].vertices) for face in sorted(faces)]
-        surface = BVHTree.FromPolygons([points[index] for index in indices], polygons, all_triangles=True)
-        geometry[group] = (center, surface)
+        surface = component_surface(indices, polygons, points)
+        representatives = {coordinate:index for index,coordinate in canonical.items()}
+        edges = [(representatives[a],representatives[b]) for a,b in sorted(boundary_edges)]
+        local_scale = statistics.median((points[a]-points[b]).length for a,b in edges)
+        base_edges = set()
+        for face in faces:
+            corners = [canonical[index] for index in triangles[face].vertices]
+            if any(corner in boundary for corner in corners):
+                base_edges.update(tuple(sorted((representatives[a],representatives[b]))) for a,b in zip(corners,corners[1:]+corners[:1]))
+        geometry[group] = (center, surface, edges, polygons, local_scale, sorted(base_edges))
     order = sorted(range(len(structure)), key=lambda i: (-len(structure[i][1]), i))
     root = order[0]
     if min(points[index].z for index in structure[root][0]) > min(point.z for point in points) + .01*height:
@@ -128,7 +181,8 @@ def woody_hierarchy(mesh, structure, points, height):
     for _ in range(8):
         deferred = []
         for group in unresolved:
-            base, _ = geometry[group]
+            base, _, edges, _, local_scale, base_edges = geometry[group]
+            source_limit = min(local_scale, BOUNDARY_GAP_CAP_M)
             # Parent candidates must already connect to the ground. Nearest
             # woody surfaces resolve coarse trunk rings without cutting wood.
             candidates = {owner[index] for _,index,_ in tree.find_n(base, 96)} & parents.keys()
@@ -136,21 +190,21 @@ def woody_hierarchy(mesh, structure, points, height):
             for parent in candidates:
                 if parent not in geometry:
                     continue
-                nearest, _, _, distance = geometry[parent][1].find_nearest(base)
-                if nearest is not None and distance <= BRANCH_ATTACHMENT_LIMIT*height:
-                    matches.append((distance,-len(structure[parent][1]),parent,nearest))
+                distance, _, _, boundary_gap = contact_measure(edges,base_edges,geometry[parent][1],points)
+                if distance <= source_limit:
+                    matches.append((distance,-len(structure[parent][1]),parent,boundary_gap))
             if not matches:
                 deferred.append(group)
                 continue
-            distance, _, parent, nearest = min(matches, key=lambda item: item[:3])
+            distance, _, parent, boundary_gap = min(matches)
             parents[group] = parent
-            attachments[group] = (base, nearest, distance)
+            attachments[group] = (distance,boundary_gap)
         if len(deferred)==len(unresolved):
             break
         unresolved = deferred
     if len(parents)<len(structure)*.5:
         raise RuntimeError('Calibrated maple lacks sufficient inferable grounded branch attachments.')
-    return parents, attachments, owner, root, order
+    return parents, attachments, owner, root, order, geometry
 
 
 def reshape(obj, anchor, height, strength, density, key):
@@ -189,7 +243,7 @@ def reshape(obj, anchor, height, strength, density, key):
         raise RuntimeError('Maple source lacks separable structural and card groups.')
     if len(structure) != 767:
         raise RuntimeError('Maple woody-component inventory did not match the tested source.')
-    parents, branch_attachments, owner, root, order = woody_hierarchy(mesh, structure, points, height)
+    parents, branch_attachments, owner, root, order, geometry = woody_hierarchy(mesh, structure, points, height)
     full_source = key == 'mature'
     retained_wood = set(range(len(structure))) if full_source else branch_selection(parents, root, order, BRANCH_RETENTION[key])
     removed_wood = [group for group in range(len(structure)) if group not in retained_wood]
@@ -199,6 +253,34 @@ def reshape(obj, anchor, height, strength, density, key):
         tree.insert(points[index], index)
     tree.balance()
     transformed = [displaced(point, anchor, height, strength) for point in points]
+    contact_offsets = {root: Vector()}
+    warped_surfaces = {}
+    adjustment_distances = []
+    # The source parent map was built in root-first order. Every later branch
+    # inherits the cumulative translation of its parent, then any local snap.
+    if not full_source:
+        for group,parent in parents.items():
+            if group not in retained_wood or parent is None:
+                continue
+            indices, _ = structure[group]
+            inherited = contact_offsets[parent]
+            for index in indices:
+                transformed[index] += inherited
+            if parent not in warped_surfaces:
+                warped_surfaces[parent] = component_surface(structure[parent][0],geometry[parent][3],transformed)
+            edges = geometry[group][2]
+            gap, base, nearest, _ = contact_measure(edges,geometry[group][5],warped_surfaces[parent],transformed)
+            warped_scale = statistics.median((transformed[a]-transformed[b]).length for a,b in edges)
+            if gap > max(CONTACT_EPSILON_M, 2*warped_scale):
+                raise RuntimeError('Maple branch contact would require a large unsupported displacement.')
+            adjustment = nearest-base if gap > CONTACT_EPSILON_M else Vector()
+            for index in indices:
+                transformed[index] += adjustment
+            contact_offsets[group] = inherited + adjustment
+            adjustment_distances.append(adjustment.length)
+            final_gap, _, _, _ = contact_measure(edges,geometry[group][5],warped_surfaces[parent],transformed)
+            if final_gap > CONTACT_EPSILON_M:
+                raise RuntimeError('Maple retained branch fails post-warp contact verification.')
     close = 0
     ambiguous = 0
     furthest = 0.
@@ -266,7 +348,7 @@ def reshape(obj, anchor, height, strength, density, key):
     orphan_count = sum(group in parents and parents[group] is not None and parents[group] not in retained_wood for group in retained_wood)
     if orphan_count or (not full_source and any(group not in parents for group in retained_wood)):
         raise RuntimeError('Maple woody selection is not root-connected.')
-    return {
+    detail = {
         'sourceStructuralComponents': len(structure),
         'retainedStemSegments': len(retained_wood),
         'removedStemSegments': len(removed_wood),
@@ -276,9 +358,10 @@ def reshape(obj, anchor, height, strength, density, key):
         'retainedUnresolvedSourceWoodComponents': sum(group not in parents for group in retained_wood),
         'retainedOrphanBranchComponents': orphan_count,
         'retainedAmbiguousCardComponents': ambiguous if full_source else 0,
-        'maxSourceBranchBaseGapM': max((item[2] for item in retained_attachments),default=0.),
-        'maxWarpedBranchBaseGapM': max(((displaced(base,anchor,height,strength)-displaced(nearest,anchor,height,strength)).length for base,nearest,_ in retained_attachments),default=0.),
-        'branchAttachmentLimitSourceHeightFraction': BRANCH_ATTACHMENT_LIMIT,
+        'maxSourceBranchBoundaryGapM': max((item[1] for item in retained_attachments),default=0.),
+        'maxSourceBranchContactGapM': max((item[0] for item in retained_attachments),default=0.),
+        'maxIndividualBranchSnapM': max(adjustment_distances,default=0.),
+        'sourceBranchBoundaryGapCapM': BOUNDARY_GAP_CAP_M,
         'removedDependentCardComponents': len(dependent_removed),
         'newWoodCuts': 0,
         'branchRetentionEstimate': 'Illustrative nested scaffold and twig retention; age-specific branch counts are unmeasured.',
@@ -293,9 +376,36 @@ def reshape(obj, anchor, height, strength, density, key):
         'maxPreResizeAttachmentGapChangeM': max_gap_change,
         'attachmentLimitSourceHeightFraction': .045,
         'morphologyStrength': strength,
-        'attachmentHeuristic': 'Existing wood boundary centers matched to grounded larger source surfaces; leaf cards follow nearest retained wood; all retained pieces are whole source components',
+        'attachmentHeuristic': 'Existing wood boundary and adjacent base-triangle edges matched to grounded source surfaces; whole retained subtrees translated to tight surface contact; cards follow their retained wood; no wood cuts',
         'organIdentity': 'Inferred mesh component groups, not verified botanical organs',
     }
+    return detail, (structure,geometry,parents,retained_wood,transformed)
+
+
+def verify_scaled_contacts(contact_data, transformation, mature):
+    structure, geometry, parents, retained_wood, points = contact_data
+    sx, sz = transformation['spreadScale'], transformation['heightScale']
+    scaled = [Vector((point.x*sx,point.y*sx,point.z*sz)) for point in points]
+    surfaces = {}
+    gaps = []
+    boundary_gaps = []
+    for group,parent in parents.items():
+        if group not in retained_wood or parent is None:
+            continue
+        if parent not in surfaces:
+            surfaces[parent] = component_surface(structure[parent][0],geometry[parent][3],scaled)
+        distance, _, _, boundary_gap = contact_measure(geometry[group][2],geometry[group][5],surfaces[parent],scaled)
+        gaps.append(distance)
+        boundary_gaps.append(boundary_gap)
+    tolerance = CONTACT_EPSILON_M * max(1.,sx,sz)
+    if not mature and any(gap>tolerance for gap in gaps):
+        raise RuntimeError('Maple retained branch fails final scaled geometry contact verification.')
+    return {'maxFinalBranchContactGapM': max(gaps,default=0.),
+            'maxFinalBranchBoundaryGapM': max(boundary_gaps,default=0.),
+            'finalBranchContactToleranceM': tolerance,
+            'finalBranchContactVerifiedCount': sum(gap<=tolerance for gap in gaps),
+            'finalBranchContactMeasuredCount': len(gaps),
+            'sourceMatureContactUnmodified': mature}
 
 
 def generate_stage(source, growth, key, out, profile, include_usdz, include_preview, original_source=None):
@@ -311,11 +421,12 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     if obj.data.shape_keys or obj.data.color_attributes:
         raise RuntimeError('Maple morphology requires static atlas geometry.')
     milestone = growth[key]
-    detail = reshape(obj, anchor, original['heightM'], STAGE_STRENGTH[key], milestone['canopyDensity'], key)
+    detail, contact_data = reshape(obj, anchor, original['heightM'], STAGE_STRENGTH[key], milestone['canopyDensity'], key)
     # The source-specific profile already changes the crown shape. The common
     # transform now performs only the final affine size/grounding match, so
     # attached cards and their supports undergo exactly the same resize.
     transformation = transform_stage(objects, milestone, milestone, anchor, original)
+    detail.update(verify_scaled_contacts(contact_data, transformation, key == 'mature'))
     for scene_object in list(bpy.context.scene.objects):
         if scene_object not in objects:
             bpy.data.objects.remove(scene_object, do_unlink=True)
