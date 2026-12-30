@@ -12,6 +12,10 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parent))
+from native_normal_repair import repair_zero_normals
+
 
 def stage_bounds(file_path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -46,6 +50,9 @@ def main():
     runpy.run_path(str(converter), run_name='__main__')
     if not output.is_file() or not output.stat().st_size:
         raise RuntimeError('Catalog converter did not write a USDZ.')
+    normal_repair = repair_zero_normals(glb, output)
+    if normal_repair['status'] == 'unverified':
+        raise RuntimeError('Native export has invalid surface normals: ' + normal_repair['reason'])
     candidate = stage_bounds(output)
     differences = [abs(before - after) for key in ('minimumM', 'maximumM') for before, after in zip(original[key], candidate[key])]
     tolerance = max(0.001, original['heightM'] * 0.002)
@@ -56,6 +63,7 @@ def main():
         'maximumBoundsErrorM': max(differences),
         'toleranceM': tolerance,
         'verifiedPlacement': verified,
+        'nativeNormalRepair': normal_repair,
         'method': 'USD import world-space mesh bounds, meter-scale height and origin-relative base/extents',
     }
     evidence.write_text(json.dumps(result, indent=2))
