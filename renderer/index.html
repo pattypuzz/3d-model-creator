@@ -41,6 +41,7 @@
         <button class="tab" data-tab="library">Library</button>
         <button class="tab" data-tab="catalog" title="Browse the clean iScape playground catalog">Catalog</button>
         <button class="tab" data-tab="enhance" title="Compare and repair a saved plant asset">Enhance</button>
+        <button class="tab" data-tab="material" title="Compare texture maps and physically based lighting">Material Studio</button>
         <button class="tab" data-tab="animation">Animation Studio</button>
         <button class="tab" data-tab="growth" title="Review catalog-based plant growth stages">Growth Studio</button>
         <button class="tab" data-tab="review" title="Open before-and-after reviews for pending candidates">Review queue</button>
@@ -288,6 +289,61 @@
         </div>
       </div>
       <div id="plant-review" class="plant-page" hidden><div class="plant-heading"><div><h2>Review queue</h2><p>Open the before-and-after comparison before saving a keep or accept decision.</p></div><button id="review-refresh" class="ghost">Refresh</button></div><div id="plant-review-list" class="plant-card plant-scroll"></div></div>
+    </section>
+
+
+    <section id="view-material-studio" class="view plant-workspace" aria-label="Material and Lighting Studio">
+      <div class="plant-page material-page">
+        <div class="plant-heading"><div><h2>Material &amp; Lighting Studio</h2><p>Compare original and candidate under the same lighting.</p></div><button id="material-open-catalog" class="ghost" title="Import exact catalog assets to your local workspace">Open catalog</button></div>
+        <div class="plant-toolbar">
+          <label for="material-asset">Catalog asset</label><select id="material-asset" aria-label="Catalog asset"></select>
+          <label for="material-candidate">Version</label><select id="material-candidate" aria-label="Candidate version"></select>
+          <button id="material-reset-view" class="ghost" title="Reset both synchronized cameras">Reset views</button>
+        </div>
+        <div class="plant-card material-comparison">
+          <div class="plant-compare"><div><h3>Before · parent</h3><div id="material-before" class="plant-media material-stage"></div></div><div><h3>After · selected version</h3><div id="material-after" class="plant-media material-stage"></div></div></div>
+          <p id="material-status" class="muted" role="status">Choose an imported catalog model.</p>
+        </div>
+        <div class="material-settings-layout">
+          <aside class="plant-card material-controls">
+            <h3>Lighting &amp; environment</h3>
+            <label for="material-preset">Lighting preset</label><select id="material-preset" title="Changes both previews together"><option value="studio">Studio</option><option value="daylight">Daylight</option><option value="overcast">Overcast</option></select>
+            <label for="material-sun-angle">Sun direction</label><input id="material-sun-angle" type="range" min="0" max="360" value="35" title="Azimuth in degrees">
+            <label for="material-sun-elevation">Sun elevation</label><input id="material-sun-elevation" type="range" min="0" max="90" value="50" title="Angle above horizon">
+            <label for="material-intensity">Sun intensity</label><input id="material-intensity" type="range" min="0" max="4" step=".1" value="2" title="Direct illumination strength">
+            <label for="material-backdrop">Landscape photo · backdrop</label><input id="material-backdrop" type="file" accept="image/*" title="Local background photo, independent of lighting"><button id="material-clear-backdrop" class="ghost">Clear backdrop</button>
+            <label for="material-hdri">HDRI environment · lighting</label><input id="material-hdri" type="file" accept=".hdr" title="Local Radiance HDR environment for reflections and illumination"><button id="material-clear-hdri" class="ghost">Clear HDRI</button>
+            <label for="material-season">Seasonal appearance</label><select id="material-season"><option value="source">Source appearance</option><option value="spring">Spring</option><option value="summer">Summer</option><option value="autumn">Autumn</option><option value="winter">Winter</option></select>
+            <p id="material-season-note" class="muted"></p><button id="material-open-animation" class="ghost">Open Animation Studio</button>
+          </aside>
+          <div class="plant-card material-edit-controls">
+            <h3>Material maps</h3>
+            <div class="material-form-grid">
+              <label>Material<select id="material-index" aria-label="Material index"></select></label>
+              <label>Surface profile<select id="material-profile" title="Controls conservative map inference; inspect the source atlas first"><option value="mixed">Mixed botanical atlas</option><option value="leaf">Leaf / foliage</option><option value="bark">Bark / woody surface</option></select></label>
+            </div>
+            <div class="material-map-options"><label><input id="material-generate-normal" type="checkbox" checked> Normal detail</label><label><input id="material-generate-roughness" type="checkbox" checked> Roughness</label></div>
+            <button id="material-generate" class="primary" title="Infer missing maps locally while preserving the source atlas, alpha and geometry">Generate missing maps</button>
+            <p class="muted">Generated detail is inferred from the source texture. Review against a real photograph before approval.</p>
+            <div class="material-form-grid">
+              <label>Roughness <input id="material-roughness" type="number" min="0" max="1" step=".05" placeholder="Keep"></label>
+              <label>Metalness <input id="material-metalness" type="number" min="0" max="1" step=".05" placeholder="Keep"></label>
+              <label>Normal strength <input id="material-normal-strength" type="number" min="0" max="4" step=".1" placeholder="Keep"></label>
+              <label>Alpha mode<select id="material-alpha-mode"><option value="">Keep existing</option><option value="OPAQUE">Opaque</option><option value="MASK">Mask</option><option value="BLEND">Blend</option></select></label>
+              <label>Alpha cutoff <input id="material-alpha-cutoff" type="number" min="0" max="1" step=".05" placeholder="Keep"></label>
+            </div>
+            <button id="material-adjust" class="ghost" title="Create a candidate with edited material factors">Apply material settings</button>
+            <div class="material-form-grid material-attachment-controls">
+              <label>Attach local texture<select id="material-attach-slot"><option value="normal">Normal</option><option value="metallicRoughness">Packed metallic / roughness</option><option value="occlusion">Ambient occlusion</option></select></label>
+              <button id="material-attach" class="ghost" title="Select a user-owned map to create a versioned candidate">Choose map file</button>
+            </div>
+            <p id="material-map-status" class="muted" role="status"></p>
+            <div class="material-inventories"><div><h4>Source maps</h4><div id="material-before-inventory"></div></div><div><h4>Selected version maps</h4><div id="material-after-inventory"></div></div></div>
+            <div class="material-review"><button id="material-keep" class="ghost">Reject candidate</button><button id="material-approve" class="primary">Approve candidate</button><button id="material-export" class="ghost" title="Export the currently accepted version using existing GLB and AR export checks">Export accepted</button><button id="material-open-review" class="ghost">Review queue</button></div>
+            <p id="material-accepted" class="muted"></p><p id="material-review-status" class="muted" role="status"></p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section id="view-animation" class="view plant-workspace" aria-label="Animation Studio">

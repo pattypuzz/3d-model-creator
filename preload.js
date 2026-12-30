@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('gen3d', {
   plantJobStatus: (jobId) => ipcRenderer.invoke('plant:job-status', { jobId }),
   plantCancel: (jobId) => ipcRenderer.invoke('plant:cancel', { jobId }),
   plantExport: (assetId) => ipcRenderer.invoke('plant:export', { assetId }),
+  plantPbrInventory: (assetId, versionId) => ipcRenderer.invoke('plant:pbr-inventory', { assetId, versionId }),
+  plantPbrCandidate: (assetId, parentVersionId, recipe) => ipcRenderer.invoke('plant:pbr-candidate', { assetId, parentVersionId, recipe }),
+  plantPbrAttach: (assetId, parentVersionId, recipe) => ipcRenderer.invoke('plant:pbr-attach', { assetId, parentVersionId, recipe }),
   plantMaterialCandidate: (assetId, parentVersionId, recipe) =>
     ipcRenderer.invoke('plant:material-candidate', { assetId, parentVersionId, recipe }),
   plantDecision: (assetId, versionId, action) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action }),

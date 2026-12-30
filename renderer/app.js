@@ -10,6 +10,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createPlantController } from './plant.js';
 import { createGrowthController } from './growth.js';
 import { createAnimationController } from './animation.js';
+import { createMaterialStudioController } from './material-studio.js';
 import { USDZExporter } from 'three/addons/exporters/USDZExporter.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,6 +22,7 @@ const api = window.gen3d;
 let plantController;
 let growthController;
 let animationController;
+let materialController;
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   const inWorkspace = name === 'generate' || name === 'library';
@@ -40,6 +42,9 @@ function showTab(name) {
   $('view-animation').classList.toggle('active', name === 'animation');
   if (name === 'animation') animationController?.show();
   else animationController?.hide();
+  $('view-material-studio').classList.toggle('active', name === 'material');
+  if (name === 'material') materialController?.show();
+  else materialController?.hide();
   if (inWorkspace) resize();
   if (name === 'settings') { refreshKeyStatus(); refreshPlantEngines(); }
   if (name === 'library') refreshLibrary();
@@ -48,6 +53,7 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
 plantController = createPlantController(api, showTab);
 growthController = createGrowthController(api);
 animationController = createAnimationController(api);
+materialController = createMaterialStudioController(api, showTab);
 async function refreshPlantEngines() {
   const target = $('plant-engine-status');
   try {

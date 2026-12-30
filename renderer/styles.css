@@ -679,3 +679,31 @@ hr {
 
 .animation-receipt summary { cursor:pointer; color:var(--muted); font-size:13px; }
 .animation-receipt pre { max-height:220px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.4 ui-monospace,monospace; }
+
+/* Material Studio: matched camera, independent local environment and editable maps. */
+.material-page { width:100%; min-width:0; }
+.material-page .plant-toolbar { align-items:center; }
+.material-stage { height:clamp(260px,40vh,450px); }
+.material-settings-layout { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,2.25fr); gap:14px; margin-top:14px; }
+.material-controls > label { display:block; margin:12px 0 5px; font-size:13px; }
+.material-controls > select,.material-controls > input { width:100%; }
+.material-controls input[type=range] { accent-color:var(--accent); padding:0; }
+.material-controls input[type=file] { min-width:0; max-width:100%; }
+.material-controls button { width:auto; margin:7px 0; }
+.material-form-grid,.material-inventories { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.material-form-grid label { display:flex; flex-direction:column; gap:5px; min-width:0; font-size:13px; }
+.material-form-grid input,.material-form-grid select { width:100%; min-width:0; }
+.material-map-options,.material-review { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:12px 0; }
+.material-map-options label { display:flex; align-items:center; gap:6px; font-size:13px; }
+.material-map-options input { width:auto; accent-color:var(--accent); }
+.material-edit-controls button { width:auto; margin:6px 0; }
+.material-map-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+.material-map-tile { min-width:0; border:1px solid var(--line); border-radius:8px; padding:8px; font-size:11px; overflow-wrap:anywhere; }
+.material-map-tile strong { display:block; margin-bottom:5px; font-size:12px; }
+.material-map-tile canvas { display:block; width:100%; max-height:100px; object-fit:contain; border-radius:5px; }
+.material-map-tile p,.material-inventory-item p { color:var(--muted); font-size:11px; margin:6px 0 0; }
+.material-inventory-item { margin:6px 0; border:1px solid var(--line); border-radius:8px; padding:8px; }
+.material-inventory-item summary { cursor:pointer; font-size:13px; overflow-wrap:anywhere; }
+.material-attachment-controls { align-items:end; margin-top:12px; }
+@media(max-width:1000px) { .material-settings-layout { grid-template-columns:1fr; } }
+@media(max-width:670px) { .material-inventories,.material-form-grid { grid-template-columns:1fr; } }

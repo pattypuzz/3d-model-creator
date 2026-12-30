@@ -18,7 +18,7 @@ const { generate, downloadToBuffer } = require('./lib/falClient.js');
 const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
 const library = require('./lib/library.js');
-const { PlantWorkspace } = require('./lib/plantEnhancement.js');
+const { PlantWorkspace, inspectPbr } = require('./lib/plantEnhancement.js');
 const catalogHub = require('./lib/catalogHub.js');
 const { runAi, getJobStatus, cancelJob, runExclusive, shutdownJobs, capabilities } = require('./lib/plantAi.js');
 const { exportAccepted } = require('./lib/plantExport.js');
@@ -221,6 +221,25 @@ ipcMain.handle('plant:read-version', async (_event, { assetId, versionId }) => {
 });
 ipcMain.handle('plant:material-candidate', (_event, { assetId, parentVersionId, recipe }) =>
   getPlantWorkspace().createMaterialCandidate(assetId, parentVersionId, recipe));
+ipcMain.handle('plant:pbr-inventory', async (_event, { assetId, versionId }) => {
+  const { bytes } = await getPlantWorkspace().readVersion(assetId, versionId);
+  return inspectPbr(bytes);
+});
+ipcMain.handle('plant:pbr-candidate', (_event, { assetId, parentVersionId, recipe }) =>
+  runExclusive(() => getPlantWorkspace().createPbrCandidate(assetId, parentVersionId, recipe)));
+ipcMain.handle('plant:pbr-attach', async (_event, { assetId, parentVersionId, recipe }) => {
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose a local texture map', properties: ['openFile'],
+    filters: [{ name: 'Texture map', extensions: ['png', 'jpg', 'jpeg'] }]
+  });
+  if (selection.canceled) return null;
+  const file = await fsp.realpath(selection.filePaths[0]);
+  const info = await fsp.stat(file);
+  if (!info.isFile() || info.size > 128 * 1024 * 1024) throw new Error('Select a texture under 128 MB.');
+  const bytes = await fsp.readFile(file);
+  return runExclusive(() => getPlantWorkspace().createPbrMapCandidate(assetId, parentVersionId, recipe, bytes));
+});
+
 ipcMain.handle('plant:ai-candidate', (_event, { assetId, parentVersionId, recipe, jobId, materialIndex }) =>
   runAi(getPlantWorkspace(), assetId, parentVersionId, recipe, jobId, materialIndex));
 ipcMain.handle('plant:job-status', (_event, { jobId }) => getJobStatus(getPlantWorkspace(), jobId));
