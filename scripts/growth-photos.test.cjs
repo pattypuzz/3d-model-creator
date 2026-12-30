@@ -50,6 +50,15 @@ test('copied age references retain conventions, bind stage approvals and block a
   assert.equal(imported.assignments.year1[1].match,'appearance-context-only');
   assert.equal(imported.assignments.year1[0].usage,'private-visual-review-only');
   await fs.writeFile(path.join(input,'pine.jpg'),Buffer.from('changed original'));
+  const photoManifest = {id:imported.id,manifestSha256:imported.manifestSha256};
+  const pending = await growth.readPendingPhoto(workspace,'asset',photoManifest,reference.sha256);
+  assert.deepEqual(pending.bytes,image);
+  assert.equal(pending.mimeType,'image/jpeg');
+  await assert.rejects(growth.readPendingPhoto(workspace,'asset',{...photoManifest,manifestSha256:'0'.repeat(64)},reference.sha256),/integrity/);
+  await assert.rejects(growth.readPendingPhoto(workspace,'asset',photoManifest,'0'.repeat(64)),/unavailable/);
+  const unrelated = {load:async()=>({manifest:{...manifest,catalogRecordId:'other'}})};
+  await assert.rejects(growth.readPendingPhoto(unrelated,'other',photoManifest,reference.sha256),/another exact catalog taxon/);
+
   const job = await growth.generate(workspace,'asset',{photoManifest:{id:imported.id,manifestSha256:imported.manifestSha256}});
   await assert.rejects(growth.generate(workspace,'asset',{photoManifest:{id:imported.id,manifestSha256:'0'.repeat(64)}}),/integrity/);
   const loaded = await growth.load(job.jobId);
@@ -96,4 +105,21 @@ test('cultivar context cannot claim exact age and unrelated taxa fail closed', a
   record.taxon = {grain:'species',scientificName:'Pinus ponderosa'};
   await put();
   await assert.rejects(growth.importPhotos(workspace,'asset',file),/exact catalog taxon/);
+});
+
+test('conflicting landscape ages cannot be assigned as exact stage evidence', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'growth-photo-conflict-'));
+  t.after(() => fs.rm(root,{recursive:true,force:true}));
+  await fs.writeFile(path.join(root,'pine.jpg'),image);
+  const manifest = {kind:'model3d',catalogRecordId:'pine',botanicalName:'Pinus strobus',provenance:{license:'owned'}};
+  const workspace = {load:async()=>({manifest})};
+  const growth = new GrowthWorkspace(path.join(root,'growth'));
+  const record = {file:'pine.jpg',taxon:{grain:'species',scientificName:'Pinus strobus'},
+    sourceUrl:url,attribution:'Fixture author',license:'public-domain',licenseEvidenceUrl:url,sha256:hash(image),
+    observations:[1,3].map(ageYears=>({convention:'years-after-landscape-planting',ageYears,label:String(ageYears),
+      appearance:'juvenile',ageSourceUrl:url,context:'Conflicting synthetic date.'}))};
+  const file = path.join(root,'refs.json');
+  await fs.writeFile(file,JSON.stringify({schema:1,references:[record]}));
+  const imported = await growth.importPhotos(workspace,'asset',file);
+  assert.equal(Object.values(imported.assignments).flat().some(item=>item.match==='exact-landscape-age'),false);
 });

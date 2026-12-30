@@ -222,6 +222,12 @@
             <section class="growth-photos" aria-labelledby="growth-photos-heading">
               <div class="growth-photo-header"><h3 id="growth-photos-heading">Reference photos</h3><div class="growth-view-controls"><button id="growth-photos-clear" class="ghost" hidden data-help="Clear the pending attachment for your next generation. Saved reviews retain their original photos.">Clear attachment</button><button id="growth-photos-import" class="ghost" data-help="Choose a local age-photo manifest with source, species, age convention, license and image hashes. Photos stay local and are bound to a generated review.">Attach photos…</button></div></div>
               <p class="muted" id="growth-photos-status" role="status">Attach documented reference photos before generating stages.</p>
+              <details id="growth-observed-photos" class="growth-observed-photos" hidden>
+                <summary>Observed planting-age photos <span id="growth-observed-count" class="muted"></span></summary>
+                <p id="growth-observed-note" class="muted"></p>
+                <div id="growth-observed-list" class="growth-observed-grid"></div>
+                <section id="growth-context-photos" hidden><h4>Other appearance and age context</h4><div id="growth-context-list" class="growth-observed-grid"></div></section>
+              </details>
               <select id="growth-photo-choice" aria-label="Select reference photo" hidden></select>
               <div id="growth-photos-list" class="growth-photos-list"></div>
               <button id="growth-photo-compare" class="ghost" hidden data-help="Compare the verified rendered stage directly with the selected real plant photograph.">Compare with real photo</button>

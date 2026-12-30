@@ -412,11 +412,124 @@ export function createGrowthController(api) {
     for (const url of photoUrls) URL.revokeObjectURL(url);
     photoUrls = [];
     $('growth-photos-list').replaceChildren();
+    $('growth-observed-list').replaceChildren();
+    $('growth-context-list').replaceChildren();
+    $('growth-observed-photos').hidden=true;
+  }
+
+  function photoImage(record, current, readPhoto) {
+    const image = document.createElement('img');
+    image.alt = `Reference photograph of ${record.taxon.scientificName}`;
+    readPhoto(record.sha256).then(value => {
+      if (current!==photoEpoch || !active) return;
+      const bytes = value.bytes?.data || value.bytes;
+      const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:value.mimeType}));
+      photoUrls.push(url);
+      image.src = url;
+    }).catch(error => {
+      if (current===photoEpoch && active) image.alt = `Reference unavailable: ${error.message}`;
+    });
+    return image;
+  }
+
+  function observedPhotoCard(record, title, count, current, readPhoto, age = null, alternatives = []) {
+    const card = document.createElement('article');
+    card.className = 'growth-observed-card';
+    const heading = document.createElement('h5');
+    heading.textContent = title;
+    const scope = document.createElement('p');
+    scope.textContent = record.taxonScope==='species-context-only' || !record.exactTaxonMatch
+      ? 'Species context · cultivar unverified'
+      : record.taxon.scientificName + (record.taxon.cultivar ? ' · '+record.taxon.cultivar : '');
+    const photoCount = document.createElement('p');
+    photoCount.className = 'muted';
+    photoCount.textContent = plural(count, 'photo') + (count>1 ? ' at this planting age' : '');
+    const sourceLabel = document.createElement('p');
+    sourceLabel.className = 'muted';
+    sourceLabel.textContent = (record.observations.find(observation => age !== null && observation.convention === 'years-after-landscape-planting' && observation.ageYears === age) || record.observations[0]).label;
+    const rights = document.createElement('p');
+    rights.className = 'muted';
+    rights.textContent = record.license + (record.usage==='private-visual-review-only' ? ' · private review only' : '');
+    const evidence = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Evidence and source';
+    evidence.append(summary);
+    for (const observation of record.observations) {
+      const detail = document.createElement('p');
+      detail.textContent = `${observation.label} · ${observation.convention} · ${observation.context}`;
+      const source = document.createElement('p');
+      source.textContent = observation.ageSourceUrl;
+      evidence.append(detail, source);
+    }
+    const attribution = document.createElement('p');
+    attribution.textContent = `${record.attribution} · ${record.license} · ${record.sourceUrl}`;
+    evidence.append(attribution);
+    card.append(photoImage(record,current,readPhoto), heading, sourceLabel, scope, photoCount, rights);
+    if (alternatives.length > 1) {
+      const selector = document.createElement('select');
+      selector.setAttribute('aria-label', `Choose photograph for ${title}`);
+      selector.replaceChildren(...alternatives.map(item => new Option(item.observations[0].label + ' · ' + item.attribution, item.sha256)));
+      selector.value = record.sha256;
+      selector.onchange = () => { selectedPhoto = selector.value; renderPhotos(); };
+      card.append(selector);
+    }
+    card.append(evidence);
+    return card;
+  }
+
+  function renderObservedPhotos(current) {
+    // Render the pending attachment immediately; saved job review remains bound to its own photos.
+    const references = pendingPhotos || job?.photoReferences;
+    if (!references?.references?.length) return;
+    const pending = Boolean(pendingPhotos);
+    const assetId = selectedAsset;
+    const jobId = job?.jobId;
+    const manifest = {id:references.id, manifestSha256:references.manifestSha256};
+    const readPhoto = sha256 => pending
+      ? api.growthReadPendingPhoto(assetId,manifest,sha256)
+      : api.growthReadPhoto(jobId,sha256);
+    const ageGroups = new Map();
+    const context = [];
+    const seen = new Set();
+    for (const record of references.references) {
+      if (seen.has(record.sha256)) continue;
+      seen.add(record.sha256);
+      const ages = [...new Set(record.observations
+        .filter(observation => observation.convention==='years-after-landscape-planting' &&
+          Number.isFinite(observation.ageYears) && observation.ageYears>=0)
+        .map(observation => observation.ageYears))];
+      // An image with conflicting numeric ages cannot establish a unique chronological observation.
+      if (ages.length!==1) {
+        context.push(record);
+        continue;
+      }
+      const age = ages[0];
+      if (!ageGroups.has(age)) ageGroups.set(age,[]);
+      ageGroups.get(age).push(record);
+    }
+    const panel = $('growth-observed-photos');
+    panel.hidden = false;
+    const speciesContext = references.references.some(record => record.taxonScope === 'species-context-only');
+    status('growth-observed-count',`${plural(ageGroups.size,'observed age')} · ${plural(seen.size,'photo')}` + (speciesContext ? ' · includes species context' : ''));
+    status('growth-observed-note',(pending ? 'Pending attachment. ' : '')+
+      'Documented elapsed years since landscape planting. This evidence is separate from generated stage estimates. Photos may show different individuals. Species-context ages do not establish the selected cultivar’s age.');
+    if (!panel.open) return;
+    for (const [age, records] of [...ageGroups].sort(([a],[b])=>a-b)) {
+      const representative = records.find(record=>record.sha256===selectedPhoto) || records[0];
+      const label = age===0 ? 'Planting day' :
+        `${display(age)} ${age===1?'year':'years'} after planting`;
+      $('growth-observed-list').append(observedPhotoCard(representative,label,records.length,current,readPhoto,age,records));
+    }
+    $('growth-context-photos').hidden = !context.length;
+    for (const record of context) {
+      $('growth-context-list').append(observedPhotoCard(record,record.observations[0].label,1,current,readPhoto));
+    }
   }
 
   function renderPhotos() {
     clearPhotoViews();
     const current = photoEpoch;
+    renderObservedPhotos(current);
     const references = job?.photoReferences;
     const picker = $('growth-photo-choice');
     const pending = pendingPhotos?.references?.length;
@@ -437,8 +550,8 @@ export function createGrowthController(api) {
     for (const record of [selected]) {
       const card = document.createElement('article');
       card.className = 'growth-photo';
-      const image = document.createElement('img');
-      image.alt = `Reference photograph of ${record.taxon.scientificName}`;
+      const jobId = job.jobId;
+      const image = photoImage(record,current,sha256=>api.growthReadPhoto(jobId,sha256));
       const detail = document.createElement('div');
       const title = document.createElement('h4');
       title.textContent = record.taxon.scientificName + (record.taxon.cultivar ? ' · ' + record.taxon.cultivar : '');
@@ -466,15 +579,6 @@ export function createGrowthController(api) {
       detail.append(title,match,attribution,evidence);
       card.append(image,detail);
       $('growth-photos-list').append(card);
-      api.growthReadPhoto(job.jobId,record.sha256).then(value=>{
-        if (current!==photoEpoch || !active) return;
-        const bytes = value.bytes?.data || value.bytes;
-        const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:value.mimeType}));
-        photoUrls.push(url);
-        image.src = url;
-      }).catch(error=>{
-        if (current===photoEpoch && active) image.alt = `Reference unavailable: ${error.message}`;
-      });
     }
   }
 
@@ -761,7 +865,12 @@ export function createGrowthController(api) {
       const models = assets.filter(item => item.kind === 'model3d' && !item.unavailable);
       $('growth-asset').replaceChildren(new Option('Select a managed GLB', ''), ...models.map(item =>
         new Option(variantName(item) + (eligible(item) ? '' : ' · Growth unavailable'), item.assetId)));
-      if (!models.some(item => item.assetId === selectedAsset)) selectedAsset = models.find(eligible)?.assetId || models[0]?.assetId || '';
+      if (!models.some(item => item.assetId === selectedAsset)) {
+        pendingPhotos = null;
+        selectedPhoto = '';
+        $('growth-observed-photos').open = false;
+        selectedAsset = models.find(eligible)?.assetId || models[0]?.assetId || '';
+      }
       $('growth-asset').value = selectedAsset;
       await selectJob();
     } catch (error) {
@@ -779,6 +888,7 @@ export function createGrowthController(api) {
     $('growth-component').checked=false;
     $('growth-seed').checked=false;
     pendingPhotos=null;
+    $('growth-observed-photos').open=false;
     selectedPhoto='';
     selectedAsset = $('growth-asset').value;
     job = null;
@@ -790,13 +900,18 @@ export function createGrowthController(api) {
     busy=true;
     setControls();
     try {
-      const result=await api.growthImportPhotos(selectedAsset);
-      if (!result?.canceled) {
+      const importingAsset = selectedAsset;
+      const result=await api.growthImportPhotos(importingAsset);
+      if (active && selectedAsset === importingAsset && !result?.canceled) {
         pendingPhotos=result;
+        $('growth-observed-photos').open=true;
         renderPhotos();
       }
     } catch(error) {status('growth-photos-status',error.message);}
     finally {busy=false;setControls();}
+  };
+  $('growth-observed-photos').ontoggle = () => {
+    if ($('growth-observed-photos').open && !$('growth-observed-list').childElementCount && !$('growth-context-list').childElementCount) renderPhotos();
   };
   $('growth-photos-clear').onclick = () => {pendingPhotos=null;renderPhotos();setControls();};
   $('growth-photo-choice').onchange = () => {selectedPhoto=$('growth-photo-choice').value;renderPhotos();resetAppearanceChoice();if(photoComparing)showModels();else setControls();};
