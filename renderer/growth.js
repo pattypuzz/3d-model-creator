@@ -662,7 +662,9 @@ export function createGrowthController(api) {
     append('Bloom changes', evidence.flowerChanges, true);
     append('AR validation', evidence.arStatus);
     append('On-device performance', evidence.mobileBudget?.onDevicePerformance, true);
-    append('Growth source at generation', job?.growthSource || 'Unspecified', true);
+    append('Growth source at generation', job?.growthSource || 'Unrecorded', true);
+    append('Form source at generation', job?.formSource || 'Unrecorded', true);
+    append('Catalog aspect-ratio shift (descriptor)', job?.aspectRatioShift || job?.evidence?.growth?.aspectRatioShift || 'Unrecorded', true);
   }
 
   function linkCameras() {

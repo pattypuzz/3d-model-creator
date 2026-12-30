@@ -18,7 +18,8 @@ test('appearance verdict is a separate, reference-bound review with no implied a
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const destination=path.join(root,'export');await fs.mkdir(destination);
   const manifest={assetId:'iris',catalogRecordId:'iris',catalogAssetId:'iris:model:0',kind:'model3d',botanicalName:'Iris sibirica',cultivar:'Fixture Cultivar',acceptedVersionId:'v1',provenance:{license:'owned'},
-    growth:Object.fromEntries(keys.map(key=>[key,{heightFt:1,spreadFt:1,form:'upright-oval',canopyDensity:'dense'}]))};
+    growthSource:'nursery-reference',formSource:'species-trajectory',
+    growth:{...Object.fromEntries(keys.map(key=>[key,{heightFt:1,spreadFt:1,form:'upright-oval',canopyDensity:'dense'}])),aspectRatioShift:'narrow-to-wide'}};
   const workspace={load:async()=>({manifest}),readVersion:async()=>({bytes:source,version:{versionId:'v1',fileName:'source.glb',sha256:hash(source)}})};
   const generate=async (_bytes,parent,projection)=>{
     const directory=path.join(parent,'growth-'+randomUUID());await fs.mkdir(directory);
@@ -35,6 +36,9 @@ test('appearance verdict is a separate, reference-bound review with no implied a
   const imported=await service.importPhotos(workspace,'iris',photoManifest);
   assert.deepEqual(imported.assignments.year1,[]);
   const job=await service.generate(workspace,'iris',{photoManifest:{id:imported.id,manifestSha256:imported.manifestSha256}});
+  assert.equal(job.formSource,'species-trajectory');
+  assert.equal(job.aspectRatioShift,'narrow-to-wide');
+  assert.equal(job.evidence.growth.aspectRatioShift,'narrow-to-wide');
   await assert.rejects(service.review(job.jobId,'year1','approve',workspace),/appearance pass/);
   assert.equal((await service.read(job.jobId,'year1',workspace,true)).appearanceReviewStatus,'missing');
   await assert.rejects(service.reviewAppearance(job.jobId,'year1','0'.repeat(64),'pass','',workspace),/not in the current growth set/);
@@ -58,6 +62,9 @@ test('appearance verdict is a separate, reference-bound review with no implied a
   const exported=await service.export(job.jobId,'year1',destination,workspace);
   const receipt=JSON.parse(await fs.readFile(path.join(exported.directory,'receipt.json'),'utf8'));
   assert.equal(receipt.stage.appearanceReview.decision,'pass');
+  assert.equal(receipt.growthSource,'nursery-reference');
+  assert.equal(receipt.formSource,'species-trajectory');
+  assert.equal(receipt.aspectRatioShift,'narrow-to-wide');
   const {dir,job:stored}=await service.load(job.jobId);
   stored.stages[0].appearanceReview.notes='Modified without review.';
   await service.save(dir,stored);
@@ -79,4 +86,27 @@ test('appearance verdict is a separate, reference-bound review with no implied a
   await assert.rejects(service.approvedMaster(job.jobId,'year1',workspace),/Approve the growth-stage master/);
   manifest.acceptedVersionId='v2';
   await assert.rejects(service.reviewAppearance(job.jobId,'year1',reference.sha256,'pass','',workspace),/age source has changed/i);
+});
+
+test('catalog and imported manifest preserve independent form provenance and optional descriptor',async t=>{
+  const {projectDocument}=require('../lib/catalogHub');
+  const {PlantWorkspace}=require('../lib/plantEnhancement');
+  const {validateGrowth}=require('../lib/plantGrowth');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'growth-provenance-test-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const doc={name:'projects/iscape-ai-suite-dev/databases/(default)/documents/pilot_catalogPlants/maple',fields:{growthSource:{stringValue:'nursery-reference'},formSource:{stringValue:'species-trajectory'}}};
+  const projected=projectDocument(doc);
+  assert.equal(projected.growthSource,'nursery-reference');
+  assert.equal(projected.formSource,'species-trajectory');
+  const workspace=new PlantWorkspace(root);
+  const imported=await workspace.importBytes({bytes:image,ext:'.jpg',name:'maple.jpg'},projected);
+  assert.equal((await workspace.load(imported.assetId)).manifest.formSource,'species-trajectory');
+  delete doc.fields.formSource;
+  assert.equal(projectDocument(doc).formSource,null);
+  const legacy=await workspace.importBytes({bytes:image,ext:'.jpg',name:'legacy.jpg'},projectDocument(doc));
+  assert.equal(legacy.formSource,null);
+  const growth=Object.fromEntries(keys.map(key=>[key,{heightFt:1,spreadFt:1,form:'rounded',canopyDensity:'dense'}]));
+  assert.equal(validateGrowth({...growth,aspectRatioShift:'narrow-to-wide'}).aspectRatioShift,'narrow-to-wide');
+  for(const invalid of [null,123,'   ',{}])assert.equal(validateGrowth({...growth,aspectRatioShift:invalid}).aspectRatioShift,undefined);
+  assert.equal(validateGrowth(growth).aspectRatioShift,undefined);
 });
