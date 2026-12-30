@@ -1,7 +1,8 @@
 """Exact-source visual basal fan morphology for the tested Siberian iris mesh.
 
-The two early scenarios preserve each retained source fan shape and move its
-inferred attached components as a rigid cohort toward a shared basal cluster.
+The two early vegetative illustrations preserve each retained source leaf
+shape and ground its base in a shared basal cluster. Upper source groups with
+unproven anatomical attachments are excluded from these illustrations.
 Later stages retain the full source geometry. Cultivar identity, individual
 plant age, flowering timing and anatomical attachments remain unverified.
 """
@@ -13,9 +14,10 @@ from pathlib import Path
 import bmesh
 import bpy
 from mathutils import Vector
-from mathutils.kdtree import KDTree
 
 from growth_component_profiles import file_hash
+from growth_maple_profile import world_triangles
+from triangle_roundtrip import match_triangles
 from growth_stages import (
     component_groups, ground_anchor, matches, meshes, reset_and_import,
     run_converter, snapshot, transform_stage,
@@ -23,7 +25,7 @@ from growth_stages import (
 
 PROFILE = 'siberian-iris'
 SOURCE_HASH = '25f42918032947fd8c1a847daed6d1fd9a859dede65baab81c591b56c40668e9'
-EARLY_PROFILES = {'atPlanting': (.18, .12, .03, 506), 'year1': (.60, .52, .22, 4050)}
+EARLY_PROFILES = {'atPlanting': (.18, .12), 'year1': (.60, .52)}
 SOURCE_EXPECTED_TRIANGLES = 7206
 SOURCE_EXPECTED_FANS = 162
 
@@ -56,25 +58,9 @@ def source_parts(obj, bm, anchor, height):
         else:
             label = 'basal-other'
         parts.append({'id': index, 'verts': group, 'points': points,
-                      'lo': low, 'center': center, 'label': label})
+                      'lo': low, 'center': center, 'label': label,
+                      'triangles': sum(len(face.verts) - 2 for face in faces)})
     return parts
-
-
-def fan_index(fans):
-    tree = KDTree(sum(len(part['points']) for part in fans))
-    lookup = []
-    for part in fans:
-        for point in part['points']:
-            tree.insert(point, len(lookup))
-            lookup.append(part['id'])
-    tree.balance()
-    return tree, lookup
-
-
-def nearest_fan(tree, lookup, part):
-    samples = [part['lo'], part['center']] + part['points'][::max(1, len(part['points']) // 5)]
-    _, index, distance = min((tree.find(point) for point in samples), key=lambda hit: hit[2])
-    return lookup[index], distance
 
 
 def radius(part, anchor, height):
@@ -87,50 +73,31 @@ def select(parts, fans, key, anchor, height):
     ranked = sorted(fans, key=lambda part: radius(part, anchor, height))
     selected = ranked[:max(2, round(fraction * len(ranked)))]
     selected_ids = {part['id'] for part in selected}
-    tree, lookup = fan_index(fans)
-    keep, drop = [], []
-    for part in parts:
-        if part['label'] == 'leaf-fan':
-            parent, gap = part['id'], 0.
-            retain = parent in selected_ids
-        elif key == 'atPlanting':
-            parent, gap = None, None
-            retain = False
-        else:
-            parent, gap = nearest_fan(tree, lookup, part)
-            retain = parent in selected_ids and gap < .13 * height
-        part['attachment'], part['attachmentGapM'] = parent, gap
-        (keep if retain else drop).append(part)
+    keep = [part for part in parts if part['id'] in selected_ids]
+    drop = [part for part in parts if part['id'] not in selected_ids]
     return keep, drop, selected
 
 
-def compact_fans(obj, keep, drop, selected, anchor, key):
-    _, horizontal, vertical, _ = EARLY_PROFILES[key]
+def compact_fans(obj, selected, anchor, key):
+    _, horizontal = EARLY_PROFILES[key]
     original_bases, adjusted_bases, offsets = [], [], {}
     for fan in selected:
         base = fan['lo']
         relative = base - anchor
-        target = anchor + Vector((relative.x * horizontal, relative.y * horizontal, relative.z * vertical))
+        target = anchor + Vector((relative.x * horizontal, relative.y * horizontal, 0.))
         offsets[fan['id']] = target - base
         original_bases.append(base)
         adjusted_bases.append(target)
-    # Preserve the tested scratch cohort lookup order for ties between source
-    # attachment candidates.
-    tree, lookup = fan_index([part for part in keep + drop if part['label'] == 'leaf-fan'])
     matrix = obj.matrix_world.copy()
     inverse = matrix.inverted()
-    attachment_gaps = []
-    for part in keep:
-        if part['label'] == 'leaf-fan':
-            parent = part['id']
-        else:
-            parent, distance = nearest_fan(tree, lookup, part)
-            attachment_gaps.append(distance)
-        if parent not in offsets:
-            raise RuntimeError('Retained source component lacks its selected fan.')
-        offset = offsets[parent]
+    base_errors = []
+    for part in selected:
+        offset = offsets[part['id']]
         for vertex in part['verts']:
             vertex.co = inverse @ (matrix @ vertex.co + offset)
+        base_errors.append(abs(min((matrix @ vertex.co).z for vertex in part['verts']) - anchor.z))
+    if max(base_errors, default=0.) > 1e-6:
+        raise RuntimeError('Siberian iris retained leaf base does not reach the common ground plane.')
 
     def radial_span(points):
         return max(math.hypot(point.x - anchor.x, point.y - anchor.y) for point in points)
@@ -138,14 +105,14 @@ def compact_fans(obj, keep, drop, selected, anchor, key):
     def vertical_span(points):
         return max(point.z for point in points) - min(point.z for point in points)
 
-    return {'rootHorizontalFraction': horizontal, 'rootVerticalFraction': vertical,
+    return {'rootHorizontalFraction': horizontal, 'rootVerticalFraction': 0.,
             'sourceBaseRadiusM': radial_span(original_bases),
             'candidateBaseRadiusPreResizeM': radial_span(adjusted_bases),
             'sourceBaseVerticalRangeM': vertical_span(original_bases),
             'candidateBaseVerticalRangePreResizeM': vertical_span(adjusted_bases),
-            'attachedComponentCount': len(attachment_gaps),
-            'maxInferredAttachmentGapM': max(attachment_gaps, default=0.),
-            'method': 'Rigid source fan and inferred attached-component translation toward common basal cluster; no new organs'}
+            'groundedFanCount': len(selected), 'maxFanBaseGapPreResizeM': max(base_errors, default=0.),
+            'attachedComponentCount': 0,
+            'method': 'Whole source leaf groups translated to a shared basal cluster and ground plane; unproven upper attachments omitted; no new organs'}
 
 
 def generate_stage(source, growth, key, out, profile, include_usdz, include_preview):
@@ -174,29 +141,32 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
             if len(fans) != SOURCE_EXPECTED_FANS:
                 raise RuntimeError('Siberian iris source fan inventory did not match the tested source.')
             keep, drop, selected = select(parts, fans, key, anchor, height)
-            detail.update(compact_fans(obj, keep, drop, selected, anchor, key))
-            detail.update({'variant': 'vegetative-basal-cluster' if key == 'atPlanting' else 'illustrative-nursery-stock',
+            detail.update(compact_fans(obj, selected, anchor, key))
+            detail.update({'variant': 'vegetative-basal-cluster',
                            'retainedFanCount': len(selected), 'selectedFanIDs': sorted(part['id'] for part in selected),
                            'sourceComponents': dict(collections.Counter(part['label'] for part in parts)),
                            'retainedComponents': dict(collections.Counter(part['label'] for part in keep)),
                            'removedComponents': dict(collections.Counter(part['label'] for part in drop))})
+            expected_triangles = sum(part['triangles'] for part in keep)
             if drop:
                 bmesh.ops.delete(bm, geom=[vertex for part in drop for vertex in part['verts']], context='VERTS')
             bm.to_mesh(obj.data)
             obj.data.update()
         finally:
             bm.free()
-        expected_triangles = EARLY_PROFILES[key][3]
-        flower_changes = ('Vegetative illustration; upper reproductive-or-foliage components omitted.' if key == 'atPlanting'
-                          else 'Illustrative nursery-stock scenario; upper reproductive-or-foliage components follow retained fan attachments. Flower timing and cultivar are unverified.')
+        flower_changes = 'Vegetative illustration with unproven upper reproductive-or-foliage attachments omitted. Actual flowering depends on season and establishment; this is not a no-bloom prediction for the stage year.'
     else:
         expected_triangles = original['triangles']
         detail.update({'variant': 'full-source-geometry', 'retainedFanCount': SOURCE_EXPECTED_FANS,
+                       'sourceAttachmentStatus': 'Original full source retained; upper anatomical contacts and base grounding are unverified.',
                        'method': 'Retain complete original source geometry at catalog stage dimensions'})
         flower_changes = 'Full source morphology, including source flower appearance; actual season, age and cultivar unverified.'
     # The refined scenario already defines morphology; final fit is affine, so
     # the same transformation applies to each fan and its attached components.
     transformation = transform_stage(objects, milestone, milestone, anchor, original)
+    if key in EARLY_PROFILES and detail['maxFanBaseGapPreResizeM'] * transformation['heightScale'] > 2e-6:
+        raise RuntimeError('Siberian iris final resized leaf base is outside the ground tolerance.')
+    original_geometry = world_triangles(objects)
     for scene_object in list(bpy.context.scene.objects):
         if scene_object not in objects:
             bpy.data.objects.remove(scene_object, do_unlink=True)
@@ -206,7 +176,17 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
                                       export_normals=True, export_extras=True)
     if 'FINISHED' not in result or not glb.is_file():
         raise RuntimeError('Siberian iris stage GLB export failed.')
-    actual = snapshot(reset_and_import(glb))
+    actual_objects = reset_and_import(glb)
+    actual = snapshot(actual_objects)
+    geometry_tolerance = max(3e-7, 5e-7 * max(milestone['heightFt'], milestone['spreadFt']) * .3048)
+    serialization_error = match_triangles(original_geometry, world_triangles(actual_objects), geometry_tolerance)
+    if key in EARLY_PROFILES:
+        detail['maxSerializedFanBaseGapBoundM'] = detail['maxFanBaseGapPreResizeM'] * transformation['heightScale'] + serialization_error
+        if detail['maxSerializedFanBaseGapBoundM'] > 2e-6:
+            raise RuntimeError('Siberian iris serialized leaf bases failed ground-plane verification.')
+    detail.update({'serializedGeometryTrianglesVerified': len(original_geometry),
+                   'maxLiveToSerializedTriangleCornerErrorM': serialization_error,
+                   'serializedGeometryToleranceM': geometry_tolerance})
     if not matches(actual, milestone) or actual['triangles'] != expected_triangles:
         raise RuntimeError('Siberian iris stage differs from tested topology or exact growth placement.')
     detail.update({'sourceSha256': file_hash(source), 'scriptSha256': file_hash(__file__),

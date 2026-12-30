@@ -100,7 +100,7 @@ export function createGrowthController(api) {
     $('growth-component-description').textContent = asset()?.growthComponentProfile === 'japanese-laceleaf-maple'
       ? 'Develops inferred rooted branch groups and foliage from an open juvenile scaffold to the mature source. Plant age remains an estimate.'
       : asset()?.growthComponentProfile === 'siberian-iris'
-        ? 'Clusters early leaf fans at their base, then restores the full source form. Age and flowering remain estimates.'
+        ? 'Clusters and grounds early leaf fans in a vegetative scenario, then shows the full source form. Flowering depends on season and establishment.'
         : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
     const seedAvailable = asset()?.growthComponentProfile === 'douglas-iris' && $('growth-component').checked;
     $('growth-seed-label').hidden = !seedAvailable;
@@ -628,6 +628,8 @@ export function createGrowthController(api) {
       (technical?detailList:list).append(dt, dd);
     }
     append('Stage', stage() ? stageCaption() : null);
+    append('Scientific age verification', 'Unverified · exact ages require identity, site and age-specific plant evidence.', true);
+    append('Mature envelope', evidence.matureEnvelopeRepeated ? 'Catalog repeats its mature target for this stage. Plant survival, renewal and seasonal appearance are unverified.' : null, true);
     append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · pre-flowering early stages' : null);
     append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
     append('Stage source', evidence.ageSource?.sourceName);
@@ -638,6 +640,8 @@ export function createGrowthController(api) {
     append('Branch development evidence', evidence.componentMorphology?.branchRetentionEstimate, true);
     append('Inferred flowering groups', evidence.componentMorphology?.retainedInferredFlowerGroups);
     append('Source leaf fans retained', evidence.componentMorphology?.retainedFanCount);
+    append('Grounded early leaf groups', evidence.componentMorphology?.groundedFanCount);
+    append('Growth evidence hold', evidence.componentMorphology?.scienceHold, true);
     append('Source basal cluster radius (m)', evidence.componentMorphology?.sourceBaseRadiusM, true);
     append('Adjusted basal radius before scaling (m)', evidence.componentMorphology?.candidateBaseRadiusPreResizeM, true);
     append('Source foliage cards retained', evidence.componentMorphology?.retainedCardComponents);

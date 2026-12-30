@@ -21,7 +21,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
     const extra=[['silver-bush-lupine','silver-bush-lupine:model:1'],['douglas-iris','douglas-iris:model:1'],['pineapple-guava','pineapple-guava:model:0']];
     const maple=['japanese-laceleaf-maple','japanese-laceleaf-maple:model:1'];
     const siberian=['siberian-iris','siberian-iris:model:0'];
-    const specimens=cohort==='expanded'?extra:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:['siberian','siberian-photo'].includes(cohort)?[siberian]:['maple','maple-ar','maple-visual','maple-lod'].includes(cohort)?[maple]:first;
+    const specimens=cohort==='expanded'?extra:cohort==='other-species'?[...first,...extra,siberian]:cohort==='all'?[...first,...extra,maple]:cohort==='iris'?[extra[1]]:['siberian','siberian-photo'].includes(cohort)?[siberian]:['maple','maple-ar','maple-visual','maple-lod'].includes(cohort)?[maple]:first;
     for(const [slug,id] of specimens){
       const imported=await page.evaluate(([slug,id])=>window.gen3d.catalogImport(slug,[id]),[slug,id]);
       assert.ok(imported[0].asset?.growth,JSON.stringify(imported));
@@ -55,6 +55,8 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.equal(stage.evidence.componentMorphology.candidateSha256,stage.evidence.candidateSha256);
         assert.equal(stage.evidence.arStatus,'verified-structure-and-bounds');
         assert.ok(stage.evidence.actual.triangles<=stage.evidence.source.triangles);
+        assert.equal(stage.evidence.scientificAgeStatus,'unverified');
+        assert.equal(typeof stage.evidence.matureEnvelopeRepeated,'boolean');
       }
       const early=job.stages[0].evidence;
       if (slug===maple[0]) {
@@ -78,9 +80,18 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.ok(retained.every((count,index)=>!index||count>retained[index-1]));
         assert.ok(early.componentMorphology.morphologyStrength>job.stages.at(-1).evidence.componentMorphology.morphologyStrength);
       } else if(slug===siberian[0]){
-        assert.deepEqual(job.stages.map(item=>item.evidence.actual.triangles),[506,4050,7206,7206,7206,7206,7206]);
+        assert.ok(job.stages[0].evidence.actual.triangles < job.stages[1].evidence.actual.triangles);
+        assert.ok(job.stages[1].evidence.actual.triangles < 7206);
+        assert.deepEqual(job.stages.slice(2).map(item=>item.evidence.actual.triangles),[7206,7206,7206,7206,7206]);
         assert.equal(early.componentMorphology.retainedFanCount,29);
         assert.equal(job.stages[1].evidence.componentMorphology.retainedFanCount,97);
+        for(const {evidence} of job.stages.slice(0,2)){
+          const detail=evidence.componentMorphology;
+          assert.equal(detail.groundedFanCount,detail.retainedFanCount);
+          assert.equal(detail.attachedComponentCount,0);
+          assert.ok(detail.maxSerializedFanBaseGapBoundM <= 2e-6);
+          assert.equal(detail.serializedGeometryTrianglesVerified,evidence.actual.triangles);
+        }
         assert.ok(early.componentMorphology.candidateBaseRadiusPreResizeM<early.componentMorphology.sourceBaseRadiusM);
       } else {
         assert.ok(early.actual.triangles<early.source.triangles,'Profile did not remove components');
