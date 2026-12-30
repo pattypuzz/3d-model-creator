@@ -65,6 +65,9 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
           assert.equal(detail.sourceStructuralComponents,detail.retainedStemSegments+detail.removedStemSegments);
           assert.equal(detail.retainedOrphanBranchComponents,0);
           assert.equal(detail.newWoodCuts,0);
+          assert.equal(detail.serializedGeometryTrianglesVerified,evidence.actual.triangles);
+          assert.ok(detail.maxPredictedToSerializedTriangleCornerErrorM<=detail.serializedGeometryToleranceM);
+          if(evidence.key!=='mature' && detail.retainedStemSegments<767)assert.ok(detail.maxSerializedBranchContactUpperBoundM<=detail.finalBranchContactToleranceM);
           assert.equal(detail.retainedCardComponents+detail.removedCardComponents,2784);
           assert.equal(evidence.actual.triangles,evidence.source.triangles-detail.removedStructuralTriangles-2*detail.removedCardComponents);
           assert.ok(detail.cardAttachmentCount>0);

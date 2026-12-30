@@ -29,3 +29,21 @@ assert last==set(parents)
 `,worker],{encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
 });
+
+test('triangle multiset roundtrip allows reordering and tiny seam split errors but rejects changed topology',()=>{
+  const worker=path.resolve(__dirname,'../lib/plant-worker');
+  const result=spawnSync('python3',['-B','-c',`
+import sys
+sys.path.insert(0,sys.argv[1])
+from triangle_roundtrip import match_triangles
+p=(0.,0.,0.); q=(1.,0.,0.); r=(0.,1.,0.); s=(1.,1.,0.)
+expected=[(p,q,r),(r,q,s)]
+actual=[((1.+1e-8,1.,0.),q,r),(r,p,q)]
+assert 0 < match_triangles(expected,actual,1e-6) < 2e-8
+for altered in [[(p,q,s),(p,r,s)],[(p,q,r),(p,q,r)]]:
+    try: match_triangles(expected,altered,1e-6)
+    except ValueError: pass
+    else: raise AssertionError('changed triangle topology passed')
+`,worker],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+});

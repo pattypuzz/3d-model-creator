@@ -118,10 +118,15 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
         assert.equal(detail.sourceStructuralComponents,767);
         assert.equal(detail.retainedStemSegments+detail.removedStemSegments,767);
         assert.equal(detail.newWoodCuts,0);
+        assert.equal(detail.serializedGeometryTrianglesVerified,growth.stages[index].evidence.actual.triangles);
+        assert.ok(detail.maxPredictedToSerializedTriangleCornerErrorM<=detail.serializedGeometryToleranceM);
+        assert.ok(detail.maxLiveToSerializedTriangleCornerErrorM<=detail.serializedGeometryToleranceM);
         assert.equal(detail.retainedOrphanBranchComponents,0);
         if(index<morphology.length-1) {
           assert.equal(detail.retainedUnresolvedSourceWoodComponents,0);
           assert.equal(detail.retainedAmbiguousCardComponents,0);
+          assert.equal(detail.finalBranchContactVerifiedCount,detail.retainedStemSegments-1);
+          assert.ok(detail.maxSerializedBranchContactUpperBoundM<=detail.finalBranchContactToleranceM);
         }
         if(index)assert.ok(detail.retainedStemSegments>morphology[index-1].retainedStemSegments,'Expected distinct increasing rooted branch structure');
         assert.equal(growth.stages[index].evidence.actual.triangles,growth.stages[index].evidence.source.triangles-detail.removedStructuralTriangles-2*detail.removedCardComponents);

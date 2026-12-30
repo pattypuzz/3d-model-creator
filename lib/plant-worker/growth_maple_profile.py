@@ -25,6 +25,7 @@ from growth_stages import (
 
 from maple_growth_source import SOURCE_HASH, verifies_maple_pbr_source
 from maple_branch_selection import branch_selection
+from triangle_roundtrip import match_triangles
 PROFILE = 'japanese-laceleaf-maple'
 # Visual weights only, independent of botanical age validation. The early
 # estimates slim the lower trunk and redistribute the crown; later stages
@@ -321,6 +322,10 @@ def reshape(obj, anchor, height, strength, density, key):
         retain = max(1, math.ceil(len(group) * retain_fraction))
         ordered = sorted(group, key=lambda item: (item[0], item[1][0]))
         removed_cards.extend(indices for _, indices in ordered[retain:])
+    removed_vertices = {index for indices in removed_cards for index in indices}
+    removed_vertices.update(index for group in removed_wood for index in structure[group][0])
+    retained_faces = [tuple(triangle.vertices) for triangle in mesh.loop_triangles
+                      if not any(index in removed_vertices for index in triangle.vertices)]
     if strength or removed_cards or removed_wood:
         if mesh.has_custom_normals:
             # Custom source normals describe the undeformed shape. Recompute
@@ -379,11 +384,11 @@ def reshape(obj, anchor, height, strength, density, key):
         'attachmentHeuristic': 'Existing wood boundary and adjacent base-triangle edges matched to grounded source surfaces; whole retained subtrees translated to tight surface contact; cards follow their retained wood; no wood cuts',
         'organIdentity': 'Inferred mesh component groups, not verified botanical organs',
     }
-    return detail, (structure,geometry,parents,retained_wood,transformed)
+    return detail, (structure,geometry,parents,retained_wood,transformed,retained_faces)
 
 
 def verify_scaled_contacts(contact_data, transformation, mature):
-    structure, geometry, parents, retained_wood, points = contact_data
+    structure, geometry, parents, retained_wood, points, _ = contact_data
     sx, sz = transformation['spreadScale'], transformation['heightScale']
     scaled = [Vector((point.x*sx,point.y*sx,point.z*sz)) for point in points]
     surfaces = {}
@@ -408,6 +413,23 @@ def verify_scaled_contacts(contact_data, transformation, mature):
             'sourceMatureContactUnmodified': mature}
 
 
+def world_triangles(objects):
+    result = []
+    for obj in objects:
+        obj.data.calc_loop_triangles()
+        points = [tuple(obj.matrix_world @ vertex.co) for vertex in obj.data.vertices]
+        result.extend(tuple(points[index] for index in triangle.vertices) for triangle in obj.data.loop_triangles)
+    return result
+
+
+def predicted_triangles(contact_data, transformation, anchor):
+    _, _, _, _, points, faces = contact_data
+    sx, sz = transformation['spreadScale'], transformation['heightScale']
+    base = min(points[index].z for face in faces for index in face)
+    scaled = [((point.x-anchor.x)*sx,(point.y-anchor.y)*sx,(point.z-base)*sz) for point in points]
+    return [tuple(scaled[index] for index in face) for face in faces]
+
+
 def generate_stage(source, growth, key, out, profile, include_usdz, include_preview, original_source=None):
     profile_for_source(source, profile, original_source)
     objects = reset_and_import(source)
@@ -427,6 +449,12 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     # attached cards and their supports undergo exactly the same resize.
     transformation = transform_stage(objects, milestone, milestone, anchor, original)
     detail.update(verify_scaled_contacts(contact_data, transformation, key == 'mature'))
+    expected_geometry = predicted_triangles(contact_data, transformation, anchor)
+    before_export_geometry = world_triangles(objects)
+    # Float32 coordinate round-trip allowance, scaled to the stage extent.
+    # The independent measured corner error additionally bounds contact drift.
+    geometry_tolerance = max(3e-7, max(milestone['heightFt'],milestone['spreadFt'])*.3048*5e-7)
+    predicted_to_live = match_triangles(expected_geometry,before_export_geometry,geometry_tolerance)
     for scene_object in list(bpy.context.scene.objects):
         if scene_object not in objects:
             bpy.data.objects.remove(scene_object, do_unlink=True)
@@ -436,7 +464,23 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
                                         export_texcoords=True, export_normals=True, export_extras=True)
     if 'FINISHED' not in exported or not glb.is_file():
         raise RuntimeError('Failed to export maple morphology stage ' + key)
-    actual = snapshot(reset_and_import(glb))
+    exported_objects = reset_and_import(glb)
+    actual = snapshot(exported_objects)
+    exported_geometry = world_triangles(exported_objects)
+    measured_error = match_triangles(expected_geometry,exported_geometry,geometry_tolerance)
+    roundtrip_error = match_triangles(before_export_geometry,exported_geometry,geometry_tolerance)
+    # Every matched triangle corner moved by at most the measured error. A
+    # point on either triangle is a convex combination of its corners, so
+    # the gap between the two contacting surfaces can grow by at most twice it.
+    exported_contact_bound = detail['maxFinalBranchContactGapM'] + 2*measured_error
+    if key != 'mature' and exported_contact_bound > detail['finalBranchContactToleranceM']:
+        raise RuntimeError('Serialized maple branch contact upper bound exceeds tolerance.')
+    detail.update({'serializedGeometryTrianglesVerified': len(exported_geometry),
+                   'serializedGeometryToleranceM': geometry_tolerance,
+                   'maxPredictedToLiveTriangleCornerErrorM': predicted_to_live,
+                   'maxPredictedToSerializedTriangleCornerErrorM': measured_error,
+                   'maxLiveToSerializedTriangleCornerErrorM': roundtrip_error,
+                   'maxSerializedBranchContactUpperBoundM': exported_contact_bound})
     expected_triangles = original['triangles'] - detail['removedStructuralTriangles'] - 2 * detail['removedCardComponents']
     if not matches(actual, milestone) or actual['triangles'] != expected_triangles:
         raise RuntimeError('Maple stage did not match whole-component triangle accounting, grounding and target dimensions.')
