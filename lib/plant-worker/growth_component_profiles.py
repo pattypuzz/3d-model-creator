@@ -532,6 +532,8 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
         'juvenileShootCompression':kind=='lavender',
+        **({'visualHold':'Planting source retains gray-brown upper raceme-like geometry. Exact atlas evidence cannot distinguish its botanical role; juvenile visual fidelity remains unapproved.'} if kind=='silver-bush-lupine' and key=='atPlanting' else {}),
+        **({'visualReviewNote':'Source has exposed angular lower wood. Its intact source branching is retained; exact cultivar and juvenile naturalism require visual review.'} if kind=='hydrangea' and key in ('atPlanting','year1') else {}),
         'seasonScenario':'Illustrative vegetative season' if variant=='pre-flowering' else 'Illustrative flowering-season source cohorts; independent of landscape age',
         'attachmentHeuristic':'Source boundary and neighboring face-surface contacts, root-cohort ground translations and inherited offsets; flowers retained in supported source cohorts',
     }
