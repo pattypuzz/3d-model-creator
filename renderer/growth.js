@@ -98,7 +98,7 @@ export function createGrowthController(api) {
     $('growth-component-label').hidden = !asset()?.growthComponentProfile;
     $('growth-component').disabled = busy || Boolean($('growth-young-source').value);
     $('growth-component-description').textContent = asset()?.growthComponentProfile === 'japanese-laceleaf-maple'
-      ? 'Reshapes the crown, preserves source branches, and adjusts foliage density. Plant age remains an estimate.'
+      ? 'Develops inferred rooted branch groups and foliage from an open juvenile scaffold to the mature source. Plant age remains an estimate.'
       : asset()?.growthComponentProfile === 'siberian-iris'
         ? 'Clusters early leaf fans at their base, then restores the full source form. Age and flowering remain estimates.'
         : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
@@ -634,6 +634,8 @@ export function createGrowthController(api) {
     append('Assigned age source', evidence.ageSource ? evidence.ageSource.role + ' · age unverified' : null);
     append('Scale review', evidence.scaleReview);
     append('Source stem parts retained', evidence.componentMorphology?.retainedStemSegments);
+    append('Inferred grounded branch components retained', evidence.componentMorphology?.retainedRootConnectedComponents);
+    append('Branch development evidence', evidence.componentMorphology?.branchRetentionEstimate, true);
     append('Inferred flowering groups', evidence.componentMorphology?.retainedInferredFlowerGroups);
     append('Source leaf fans retained', evidence.componentMorphology?.retainedFanCount);
     append('Source basal cluster radius (m)', evidence.componentMorphology?.sourceBaseRadiusM, true);

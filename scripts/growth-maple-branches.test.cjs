@@ -1,0 +1,31 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {spawnSync}=require('node:child_process');
+
+test('maple developmental scaffold selection is nested and parent closed with a dominant early crown',()=>{
+  const worker=path.resolve(__dirname,'../lib/plant-worker');
+  const result=spawnSync('python3',['-B','-c',`
+import sys
+sys.path.insert(0,sys.argv[1])
+from maple_branch_selection import branch_selection
+parents={0:None}
+for primary in range(1,9):
+    parents[primary]=0
+    for twig in range(1,13):
+        parents[primary*100+twig]=primary
+        parents[primary*1000+twig]=primary*100+twig
+order=list(parents)
+last=set()
+for fraction in (.09,.18,.34,.52,.73,.94,1):
+    selected=branch_selection(parents,0,order,fraction)
+    assert last < selected
+    assert all(parents[group] is None or parents[group] in selected for group in selected)
+    if not last:
+        assert len(selected & set(range(1,9)))<=3
+        assert len(selected)<len(parents)*.2
+    last=selected
+assert last==set(parents)
+`,worker],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+});

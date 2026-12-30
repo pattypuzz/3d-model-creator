@@ -30,7 +30,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.locator('#growth-refresh').click();
       await page.locator('#growth-asset').selectOption(asset.assetId);
       await page.locator('#growth-component').check();
-      if(slug===maple[0]) assert.match(await page.locator('#growth-component-description').innerText(),/preserves source branches.*foliage density/);
+      if(slug===maple[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops inferred rooted branch groups/);
       if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Clusters early leaf fans/);
       if(cohort==='siberian-photo'){
         if(!photoManifest)throw new Error('Provide actual local photo manifest for appearance review.');
@@ -62,12 +62,17 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         for(const {evidence} of job.stages){
           const detail=evidence.componentMorphology;
           assert.equal(detail.sourceCardComponents,2784);
-          assert.equal(detail.sourceStructuralComponents,detail.retainedStemSegments);
+          assert.equal(detail.sourceStructuralComponents,detail.retainedStemSegments+detail.removedStemSegments);
+          assert.equal(detail.retainedOrphanBranchComponents,0);
+          assert.equal(detail.newWoodCuts,0);
           assert.equal(detail.retainedCardComponents+detail.removedCardComponents,2784);
-          assert.equal(evidence.actual.triangles,evidence.source.triangles-2*detail.removedCardComponents);
+          assert.equal(evidence.actual.triangles,evidence.source.triangles-detail.removedStructuralTriangles-2*detail.removedCardComponents);
           assert.ok(detail.cardAttachmentCount>0);
         }
         assert.equal(job.stages.at(-1).evidence.componentMorphology.retainedCardComponents,2784);
+        const retained=job.stages.map(stage=>stage.evidence.componentMorphology.retainedStemSegments);
+        assert.ok(retained[0]<767*.2 && retained.at(-1)===767);
+        assert.ok(retained.every((count,index)=>!index||count>retained[index-1]));
         assert.ok(early.componentMorphology.morphologyStrength>job.stages.at(-1).evidence.componentMorphology.morphologyStrength);
       } else if(slug===siberian[0]){
         assert.deepEqual(job.stages.map(item=>item.evidence.actual.triangles),[506,4050,7206,7206,7206,7206,7206]);

@@ -113,6 +113,21 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
         assert.equal(stage.evidence.componentMorphology.sourceApplicability,'verified direct PBR derivative');
         assert.equal(stage.evidence.componentMorphology.sourceCardComponents,2784);
       }
+      const morphology=growth.stages.map(stage=>stage.evidence.componentMorphology);
+      for(const [index,detail] of morphology.entries()) {
+        assert.equal(detail.sourceStructuralComponents,767);
+        assert.equal(detail.retainedStemSegments+detail.removedStemSegments,767);
+        assert.equal(detail.newWoodCuts,0);
+        assert.equal(detail.retainedOrphanBranchComponents,0);
+        if(index<morphology.length-1) {
+          assert.equal(detail.retainedUnresolvedSourceWoodComponents,0);
+          assert.equal(detail.retainedAmbiguousCardComponents,0);
+        }
+        if(index)assert.ok(detail.retainedStemSegments>morphology[index-1].retainedStemSegments,'Expected distinct increasing rooted branch structure');
+        assert.equal(growth.stages[index].evidence.actual.triangles,growth.stages[index].evidence.source.triangles-detail.removedStructuralTriangles-2*detail.removedCardComponents);
+      }
+      assert.ok(morphology[0].retainedStemSegments<767*.2,'Planting should have a substantially reduced woody scaffold');
+      assert.equal(morphology.at(-1).retainedStemSegments,767);
       assert.ok(growth.stages[0].evidence.componentMorphology.removedCardComponents>0);
       assert.equal(growth.stages.at(-1).evidence.componentMorphology.removedCardComponents,0);
       await wait('growth-evidence','Target canopy density');await wait('growth-evidence','age-specific foliage counts are unmeasured');
