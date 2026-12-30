@@ -412,6 +412,19 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
             return (-leaves/max(span,.01*height),-leaves,rank_key(stem,anchor,height),index)
         leaf_rich=sorted(roots,key=leafy_shoot_order)
         chosen=set(leaf_rich[:max(2,round(fraction*len(leaf_rich)))])
+    if kind=='hydrangea':
+        # Favor actual lower-crown leaf-bearing source branches. This fills the
+        # exposed basal area using existing connected foliage, without changing
+        # the adult source's angular woody scaffold or inventing organs.
+        def lower_crown_order(index):
+            leaves=[part for part in cohorts[index] if part['label']=='foliage' and part['distance']<=2*cap]
+            low=sum(part['center'].z-anchor.z<=.55*height for part in leaves)
+            return (-low,-len(leaves),rank_key(by_id[index],anchor,height),index)
+        lower_crown=sorted(parents,key=lower_crown_order)
+        chosen=set(lower_crown[:max(2,round(fraction*len(lower_crown)))])
+        for index in tuple(chosen):
+            while parents[index] is not None:
+                index=parents[index];chosen.add(index)
     supported_flower={index for index in chosen if any(part['label']=='flower' and part['distance']<=2*cap for part in cohorts[index])}
     variant='rooted-source-cohorts'
     if (kind=='hydrangea' and key=='atPlanting') or (kind=='lavender' and key in ('atPlanting','year1','year3')) or (kind=='silver-bush-lupine' and key in ('atPlanting','year1')):
@@ -592,7 +605,7 @@ def rooted_stage_parts(obj, parts, kind, key, anchor, height):
         **({'vegetativeStemTipsShortened':stem_tips_shortened,'vegetativeTipMethod':'Compress only stem vertices above all measured foliage support triangles; lower contact triangles unchanged.'} if kind=='lavender' else {}),
         **({'juvenileShootTransform':'Single whole-shoot affine shared by stem, foliage and connected flowering cards; leafy short source shoots ranked first.'} if kind=='lavender' else {}),
         **({'sourceReproductiveAtlasBound':True,'reproductiveScenario':'Source gray bud tiles and purple petals both classified as reproductive; stem-strip details alone do not justify retaining unsupported terminal stems.'} if kind=='silver-bush-lupine' else {}),
-        **({'visualReviewNote':'Source has exposed angular lower wood. Its intact source branching is retained; exact cultivar and juvenile naturalism require visual review.'} if kind=='hydrangea' and key in ('atPlanting','year1') else {}),
+        **({'visualReviewNote':'Source has angular lower wood; actual lower-crown leaf-bearing rooted branches are prioritized while preserving the intact woody scaffold. Exact cultivar and juvenile naturalism require visual review.'} if kind=='hydrangea' and key in ('atPlanting','year1') else {}),
         'seasonScenario':'Illustrative vegetative season' if variant=='pre-flowering' else 'Illustrative flowering-season source cohorts; independent of landscape age',
         'attachmentHeuristic':'Source boundary and neighboring face-surface contacts, root-cohort ground translations and inherited offsets; flowers retained in supported source cohorts',
     }
