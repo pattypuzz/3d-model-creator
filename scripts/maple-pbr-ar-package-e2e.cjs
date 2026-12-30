@@ -88,7 +88,7 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
     await shot('material-export');
     await walk('animation',async()=>{
       await loc('animation-asset').selectOption(maple.assetId);await loc('animation-mode').selectOption('wind');await loc('animation-duration').fill('2');
-      await loc('animation-generate').click();await wait('animation-generation-status','Candidate saved.',180000);await loc('animation-preview').locator('canvas').waitFor();
+      await loc('animation-generate').click();await wait('animation-generation-status',/Candidate saved\.|Error invoking remote method|failed/i,180000);assert.match(await loc('animation-generation-status').innerText(),/Candidate saved\./);await loc('animation-preview').locator('canvas').waitFor();
       await loc('animation-scrub').evaluate(input=>{input.value='1';input.dispatchEvent(new Event('input',{bubbles:true}));});await loc('animation-approve:enabled').waitFor();await shot('animation');
       await loc('animation-approve').click();await loc('animation-glb:enabled').waitFor();await loc('animation-glb').click();await wait('animation-export-status','Exported GLB');
     });

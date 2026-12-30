@@ -2,7 +2,7 @@
 
 Wind is an elastic geometric approximation. Growth interpolates a shared
 topology between envelope estimates; independent stage meshes cannot be fused.
-Only untransformed static GLB meshes are supported by this direct exporter.
+Flat static GLB meshes may have rigid rotation/translation; morph deltas are written in their original local coordinates.
 """
 from collections import defaultdict
 import hashlib
@@ -33,9 +33,39 @@ def load_glb(path):
     require(len(doc['buffers']) == 1 and 'uri' not in doc['buffers'][0], 'External buffers unsupported.')
     require(not doc.get('animations') and not doc.get('skins'), 'Source must be static and unskinned.')
     for node in doc['nodes']:
-        require(not any(key in node for key in ('matrix', 'translation', 'rotation', 'scale', 'children', 'skin', 'weights')),
-                'Bake node hierarchy/transforms and existing deformation before animating.')
+        require(not any(key in node for key in ('matrix', 'scale', 'children', 'skin', 'weights')),
+                'Bake node hierarchy, scale and existing deformation before animating.')
     return data, doc, binary
+
+
+def rotate(vector, quaternion):
+    """Apply a normalized glTF XYZW quaternion without changing source vertices."""
+    x, y, z, w = quaternion
+    a, b, c = vector
+    cross = (y*c-z*b, z*a-x*c, x*b-y*a)
+    double_cross = (y*cross[2]-z*cross[1], z*cross[0]-x*cross[2], x*cross[1]-y*cross[0])
+    return tuple(v + 2*(w*t+u) for v,t,u in zip(vector,cross,double_cross))
+
+
+def mesh_transforms(doc):
+    """World motion for flat rigid nodes. Differently transformed instances need separate meshes."""
+    transforms = {}
+    for node in doc['nodes']:
+        if 'mesh' not in node:
+            continue
+        rotation = node.get('rotation', [0,0,0,1])
+        translation = node.get('translation', [0,0,0])
+        require(len(rotation)==4 and len(translation)==3 and all(math.isfinite(v) for v in rotation+translation),
+                'Invalid rigid node transform.')
+        length = math.sqrt(sum(v*v for v in rotation))
+        require(abs(length-1) <= 1e-4, 'Expected a normalized glTF rotation.')
+        normalized = tuple(v/length for v in rotation)
+        transform = (normalized,tuple(translation))
+        mesh = node['mesh']
+        require(mesh not in transforms or transforms[mesh]==transform,
+                'Bake differently transformed instances into separate meshes before animating.')
+        transforms[mesh] = transform
+    return transforms
 
 
 class Builder:
@@ -394,7 +424,7 @@ def stage_for_dimensions(points, bounds, target_height, target_spread, intensity
     return (vertical,target_spread/width,taper)
 
 
-def measured_dimensions(points, stage, bounds):
+def measured_dimensions(points, stage, bounds, inverse_rotations):
     base_x,ground,base_z,height,_ = bounds
     vertical,horizontal,taper = stage
     # Match the actual float32 target deltas used by glTF.
@@ -402,12 +432,16 @@ def measured_dimensions(points, stage, bounds):
         return struct.unpack('<f',struct.pack('<f',value))[0]
     minimum = [math.inf]*3
     maximum = [-math.inf]*3
-    for x,y,z in points:
+    for (x,y,z),inverse in zip(points,inverse_rotations):
         h = clip((y-ground)/height)
         scale = horizontal*(1-taper+taper*h)
-        coordinates = (x+f32((x-base_x)*(scale-1)),
-                       y+f32((y-ground)*(vertical-1)),
-                       z+f32((z-base_z)*(scale-1)))
+        delta = ((x-base_x)*(scale-1),(y-ground)*(vertical-1),(z-base_z)*(scale-1))
+        if inverse == (0,0,0,1):
+            world = tuple(f32(v) for v in delta)
+        else:
+            local = tuple(f32(v) for v in rotate(delta,inverse))
+            world = rotate(local,(-inverse[0],-inverse[1],-inverse[2],inverse[3]))
+        coordinates = tuple(p+d for p,d in zip((x,y,z),world))
         for i,value in enumerate(coordinates):
             minimum[i] = min(minimum[i],value)
             maximum[i] = max(maximum[i],value)
@@ -447,7 +481,9 @@ def generate(source, config, output, receipt):
 
     primitives = []
     total_vertices = 0
-    for mesh in doc['meshes']:
+    transforms = mesh_transforms(doc)
+    inverses = []
+    for mesh_index, mesh in enumerate(doc['meshes']):
         require(not mesh.get('weights'), 'Pre-existing morphs unsupported.')
         for primitive in mesh['primitives']:
             require(not primitive.get('targets') and not primitive.get('extensions') and primitive.get('mode',4)==4,
@@ -459,7 +495,14 @@ def generate(source, config, output, receipt):
             points = builder.read_vectors(attrs['POSITION'])
             normals = builder.read_vectors(attrs['NORMAL']) if 'NORMAL' in attrs else None
             require(normals is None or len(normals)==len(points), 'Normals and positions must align.')
+            rotation, translation = transforms.get(mesh_index, ((0,0,0,1),(0,0,0)))
+            inverse = (-rotation[0],-rotation[1],-rotation[2],rotation[3])
+            if rotation != (0,0,0,1) or translation != (0,0,0):
+                points = [tuple(v+t for v,t in zip(rotate(p,rotation),translation)) for p in points]
+                if normals is not None:
+                    normals = [rotate(n,rotation) for n in normals]
             primitives.append((primitive,points,normals))
+            inverses.append(inverse)
     require(primitives, 'No geometry.')
     all_points = [p for _,points,_ in primitives for p in points]
     ground = min(p[1] for p in all_points)
@@ -511,7 +554,8 @@ def generate(source, config, output, receipt):
                                   'groundM':min(extrema[1])})
             endpoints = [measured_stages[0],measured_stages[-1]]
         else:
-            endpoints = [measured_dimensions(all_points,stage,bounds) for stage in stages]
+            all_inverses = [inverse for (_,points,_),inverse in zip(primitives,inverses) for _ in points]
+            endpoints = [measured_dimensions(all_points,stage,bounds,all_inverses) for stage in stages]
         for endpoint, requested_height, requested_spread in zip(endpoints,dimensions[::2],dimensions[1::2]):
             require(abs(endpoint['heightM']-requested_height) <= max(.00001,requested_height*1e-5)
                     and abs(endpoint['spreadM']-requested_spread) <= max(.00001,requested_spread*1e-5),
@@ -536,8 +580,11 @@ def generate(source, config, output, receipt):
                     delta = tuple(shape[j]-p[j]+delta[j] for j in range(3))
                 else:
                     delta,nd = growth(p,n,stage,bounds)
-                position_deltas.append(delta)
-                normal_deltas.append(nd)
+                # Morph accessors are local to the original mesh node. Compute
+                # wind/growth around world-space up, then rotate deltas back.
+                inverse = inverses[index]
+                position_deltas.append(rotate(delta,inverse) if inverse!=(0,0,0,1) else delta)
+                normal_deltas.append(rotate(nd,inverse) if inverse!=(0,0,0,1) else nd)
                 distance = math.sqrt(sum(d*d for d in delta))
                 peak = max(peak,distance)
                 moving += distance>1e-8
@@ -583,7 +630,7 @@ def generate(source, config, output, receipt):
     output.write_bytes(encoded)
     result = {'mode':mode,'sourceSHA256':hashlib.sha256(raw).hexdigest(),
               'outputSHA256':hashlib.sha256(encoded).hexdigest(),'sourceBufferExact':True,
-              'sourceMaterialsAttributesIndicesPreserved':True,'durationSeconds':duration,
+              'sourceMaterialsAttributesIndicesPreserved':True,'sourceNodeTransformsPreserved':True,'durationSeconds':duration,
               'keyframes':key_count,'morphTargets':size,'loopEndpointsExact':weights[0]==weights[-1],
               'sourceHeightNativeUnits':height,'maxVertexDisplacementNativeUnits':peak,
               'maxVertexDisplacementRelativeHeight':peak/height,'groundErrorNativeUnits':ground_error,
