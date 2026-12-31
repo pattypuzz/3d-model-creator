@@ -14,7 +14,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 const gl = renderer.getContext();
 const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-const draco = new DRACOLoader().setDecoderPath(new URL('../../node_modules/three/examples/jsm/libs/draco/gltf/',import.meta.url).href);
+const draco = new DRACOLoader().setDecoderPath(new URL('/three/examples/jsm/libs/draco/gltf/',import.meta.url).href);
 const portableReaders = new Map();
 const camera = new THREE.PerspectiveCamera(42, 1, 0.0001, 10000);
 const pct = (array, fraction) => [...array].sort((a,b) => a-b)[Math.ceil(array.length * fraction) - 1];

@@ -12,19 +12,25 @@ const shotsRoot = path.join(os.homedir(),'Developer','_shots',`asset-prototype-b
 let failures = 0;
 let origin, familyScope, activeHttp;
 const repo = path.resolve(__dirname, '../..');
-const roots = new Map([['repo', { directory: repo, allowed: new Set([
-  'scripts/asset-prototype-bench/render.html',
-  'scripts/asset-prototype-bench/render.mjs',
-  'renderer/asset-prototype.mjs',
-  'node_modules/three/build/three.module.js',
-  'node_modules/three/examples/jsm/loaders/GLTFLoader.js',
-  'node_modules/three/examples/jsm/loaders/DRACOLoader.js',
-  'node_modules/three/examples/jsm/utils/BufferGeometryUtils.js',
-  'node_modules/three/examples/jsm/libs/meshopt_decoder.module.js',
-  'node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.js',
-  'node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.wasm',
-  'node_modules/three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js'
-]) }]]);
+const roots = new Map([
+  ['repo', {directory:repo, allowed:new Set([
+    'scripts/asset-prototype-bench/render.html',
+    'scripts/asset-prototype-bench/render.mjs',
+    'renderer/asset-prototype.mjs'
+  ])}],
+  // The worktree may have a shared node_modules symlink. Resolve this one trusted
+  // package root explicitly; no requests can follow arbitrary repo symlinks.
+  ['three', {directory:fs.realpathSync(path.join(repo,'node_modules','three')), allowed:new Set([
+    'build/three.module.js',
+    'examples/jsm/loaders/GLTFLoader.js',
+    'examples/jsm/loaders/DRACOLoader.js',
+    'examples/jsm/utils/BufferGeometryUtils.js',
+    'examples/jsm/libs/meshopt_decoder.module.js',
+    'examples/jsm/libs/draco/gltf/draco_decoder.js',
+    'examples/jsm/libs/draco/gltf/draco_decoder.wasm',
+    'examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js'
+  ])}]
+]);
 const mime = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.gltf':'model/gltf+json',
   '.glb':'model/gltf-binary', '.wasm':'application/wasm', '.png':'image/png' };
 function resolveFile(route,relative) {
@@ -45,7 +51,7 @@ function registerFile(route, relative, compress) {
 }
 function url(filename) {
   const directory = path.dirname(filename);
-  let key = [...roots].find(([id,value]) => id !== 'repo' && value.directory === directory && value.familyScope === familyScope)?.[0];
+  let key = [...roots].find(([id,value]) => id.startsWith('files') && value.directory === directory && value.familyScope === familyScope)?.[0];
   if (!key) {
     key = `files${roots.size}`;
     roots.set(key, { directory, familyScope, allowed: new Set(), compressed: new Map() });
