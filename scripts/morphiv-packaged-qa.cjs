@@ -90,8 +90,9 @@ async function makeBoulder(file, io, Document, secondary = false) {
     }
     const waitStatus = async (success, timeout = 120000, allowError = false) => {
       const message = await poll(async () => {
-        const text = await loc('status').innerText();
-        const isError = (await loc('status').getAttribute('class') || '').split(' ').includes('me-error');
+        const { text, isError } = await loc('status').evaluate(node => ({
+          text: node.innerText, isError: node.classList.contains('me-error'),
+        }));
         return success.test(text) || (!allowError && isError) ? text : false;
       }, timeout, String(success));
       assert.match(message, success, message);
@@ -111,6 +112,33 @@ async function makeBoulder(file, io, Document, secondary = false) {
       const doc = await readJson(path.join(directory, 'revisions', head.history[head.cursor] + '.json'));
       assert.equal(doc.revision, head.history[head.cursor]);
       return { doc, head, directory };
+    }
+    async function currentPreview() {
+      const { doc } = await current();
+      return page.evaluate(async id => {
+        const { preview } = await window.gen3d.morphivOpen(id);
+        return { components: preview.components, bounds: preview.bounds };
+      }, doc.id);
+    }
+    async function assertFullyFramed(label) {
+      const uri = await page.locator('#me-render canvas').evaluate(canvas => canvas.toDataURL('image/png'));
+      const { data, info } = await require('sharp')(Buffer.from(uri.split(',')[1], 'base64'))
+        .removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const background = Array.from(data.subarray(0, info.channels));
+      let minX = info.width, minY = info.height, maxX = -1, maxY = -1, occupied = 0;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          const offset = (y * info.width + x) * info.channels;
+          if (background.every((base, channel) => Math.abs(base - data[offset + channel]) <= 6)) continue;
+          minX = Math.min(minX, x); minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+          occupied++;
+        }
+      }
+      assert.ok(occupied > info.width * info.height * 0.01, 'No meaningful model rendered');
+      const margin = Math.min(minX, minY, info.width - 1 - maxX, info.height - 1 - maxY);
+      assert.ok(margin >= 2, `${label} clips geometry in the actual rendered framebuffer`);
+      record(label + ' fully framed', { width: info.width, height: info.height, minX, minY, maxX, maxY, occupied, margin });
     }
     async function currentGeometry(meshId) {
       const { doc } = await current();
@@ -247,6 +275,7 @@ async function makeBoulder(file, io, Document, secondary = false) {
     assert.equal(heightState.doc.operations.at(-1).kind, 'set-height');
     close(Number(await loc('height').inputValue()), 2.4);
     record('real-world height', { meters: 2.4, revision: heightState.doc.revision });
+    await assertFullyFramed('height edit');
     await shot('model-editor-height');
     await tool('translate');
     await fill('x', 0.25);
@@ -259,10 +288,11 @@ async function makeBoulder(file, io, Document, secondary = false) {
     await fill('z', 0);
     await edit('transform', 'set-transform', rootId);
     await tool('scale');
-    await fill('x', 1.5);
-    await fill('y', 1.5);
-    await fill('z', 1.5);
-    vector((await edit('transform', 'set-transform', rootId)).operation.scale, [1.5, 1.5, 1.5]);
+    await fill('x', 1.7);
+    await fill('y', 1.7);
+    await fill('z', 1.7);
+    vector((await edit('transform', 'set-transform', rootId)).operation.scale, [1.7, 1.7, 1.7]);
+    await assertFullyFramed('scale edit');
     await shot('model-editor-transform');
 
     await tool('select');
@@ -368,7 +398,7 @@ async function makeBoulder(file, io, Document, secondary = false) {
     const rootNode = exported.getRoot().listNodes().find(node => node.getName() === rootMaster.getName());
     assert.ok(rootNode, 'Source root missing from desktop GLB');
     vector(rootNode.getTranslation(), [0.25, 0, -0.1]);
-    vector(rootNode.getScale(), [1.5, 1.5, 1.5]);
+    vector(rootNode.getScale(), [1.7, 1.7, 1.7]);
     vector(rootNode.getRotation(), [0, Math.sin(10 * Math.PI / 180), 0, Math.cos(10 * Math.PI / 180)]);
     const mesh = modelNode.getMesh().listPrimitives()[0];
     const initial = original.getRoot().listMeshes()[0].listPrimitives()[0];
@@ -402,6 +432,10 @@ async function makeBoulder(file, io, Document, secondary = false) {
         await exportFormat('usdz', afterPlan.doc.revision, 330000);
         assert.equal(receipt.exports.usdz.output.evidence.verified, true);
         assert.equal(receipt.exports.usdz.output.evidence.alphaVerified, true);
+        assert.equal(receipt.exports.usdz.output.evidence.nativeMaterialAudit.status, 'verified-scalar-bindings');
+        assert.equal(receipt.exports.usdz.output.evidence.nativeMaterialAudit.opticalAppearance, 'unverified');
+        assert.equal(receipt.exports.usdz.output.evidence.nativeMaterialAudit.devicePlayback, 'unverified');
+        record('native scalar material bindings verified', receipt.exports.usdz.output.evidence.nativeMaterialAudit);
       } catch (error) {
         const status = await loc('status').innerText();
         if (!/busy|unverified|unsupported|cannot verify|requires independent review|material.*(changed|differ|lost)|optical/i.test(status)) throw error;
@@ -429,6 +463,10 @@ async function makeBoulder(file, io, Document, secondary = false) {
     await fill('y', 0);
     await fill('z', 0);
     await edit('transform', 'set-transform', secondRoot);
+    assert.equal(await objects().count(), 2);
+    const sceneList = await loc('objects').boundingBox();
+    const projectDetails = await page.locator('.me-projects').boundingBox();
+    assert.ok(sceneList.y + sceneList.height <= projectDetails.y + 1, 'Scene list overlaps open project controls');
     await objects().first().click();
     await objects().nth(1).click({ modifiers: ['Meta'] });
     await edit('group', 'group');
@@ -442,6 +480,62 @@ async function makeBoulder(file, io, Document, secondary = false) {
     assert.equal(await page.locator('.me-group-name').count(), 1);
     await tool('select');
     await shot('model-editor-grouped');
+
+    const beforeGroupMove = await current();
+    const oldGroupPreview = await currentPreview();
+    await page.locator('.me-group-row').getByRole('button', { name: 'Move', exact: true }).click();
+    assert.equal(await loc('transform-label').innerText(), 'Move group by (m)');
+    const groupOffset = [0.15, 0, 0.2];
+    await fill('x', groupOffset[0]);
+    await fill('y', groupOffset[1]);
+    await fill('z', groupOffset[2]);
+    await click('transform');
+    await waitStatus(/Group moved/);
+    const movedGroup = await current();
+    const movedGroupPreview = await currentPreview();
+    assert.equal(movedGroup.head.cursor, beforeGroupMove.head.cursor + 1);
+    assert.equal(movedGroup.doc.operations.length, beforeGroupMove.doc.operations.length + 2);
+    for (const target of [rootId, secondRoot]) {
+      const originalComponent = oldGroupPreview.components.find(component => component.id === target);
+      const movedComponent = movedGroupPreview.components.find(component => component.id === target);
+      vector(movedComponent.translation, originalComponent.translation.map((value, index) => value + groupOffset[index]));
+    }
+    record('atomic group movement', { revision: movedGroup.doc.revision });
+    await shot('model-editor-group-moved');
+
+    await page.locator(`[data-me-object="${secondRoot}"]`).click();
+    await loc('remove-object').waitFor({ state: 'visible' });
+    const beforeRemoval = await current();
+    const removedSource = withTwo.doc.sources[1];
+    const removed = await edit('remove-object', 'remove-source', secondRoot);
+    const { activeSourceIds, getGroups } = require('../lib/morphivSemantic');
+    assert.deepEqual(activeSourceIds(removed.doc), [source.id]);
+    assert.deepEqual(removed.doc.sources, beforeRemoval.doc.sources);
+    assert.deepEqual(getGroups(removed.doc)[0].targets, [rootId]);
+    assert.equal(await objects().count(), 1);
+    const activePreview = await currentPreview();
+    assert.equal(activePreview.components.length, movedGroupPreview.components.length - removedSource.components.length);
+    assert.ok(activePreview.components.every(component => !component.id.startsWith(removedSource.id + ':')));
+    assert.equal(sha(await fs.readFile(path.join(removed.directory, 'sources', removedSource.sha256 + '.glb'))), removedSource.sha256);
+    const removedArchive = await exportFormat('master', removed.doc.revision);
+    assert.equal(loadPrototype(removedArchive).representations.length, 4);
+    assert.equal(sha(restoreRepresentation(removedArchive, 'source-' + removedSource.id)), removedSource.sha256);
+    record('removed group member remains immutably archived; geometry and membership updated', { inactive: secondRoot, archive: removedArchive });
+    await shot('model-editor-removed-member');
+
+    await loc('undo').focus();
+    await page.keyboard.press('Meta+z');
+    await waitStatus(/Edit undone/);
+    assert.deepEqual((await current()).doc, beforeRemoval.doc);
+    assert.equal(await objects().count(), 2);
+    assert.equal((await currentPreview()).components.length, movedGroupPreview.components.length);
+    await loc('redo').focus();
+    await page.keyboard.press('Meta+Shift+z');
+    await waitStatus(/Edit restored/);
+    assert.deepEqual((await current()).doc, removed.doc);
+    assert.equal(await objects().count(), 1);
+    record('keyboard undo and redo restore and remove actual group member');
+    await shot('model-editor-keyboard-redo');
 
     await click('new');
     await waitStatus(/New editable model/);

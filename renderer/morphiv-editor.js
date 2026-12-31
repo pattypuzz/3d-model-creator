@@ -20,8 +20,8 @@ export function createMorphivEditor(api, showTab) {
         <h2 id="me-name">Untitled model</h2><p id="me-identity">Create or import a 3D object</p>
       </div>
       <div class="me-history">
-        <button id="me-undo" disabled data-morph-help="Undo|Restore the previous model revision.">Undo</button>
-        <button id="me-redo" disabled data-morph-help="Redo|Restore the edit you just undid.">Redo</button>
+        <button id="me-undo" disabled data-morph-help="Undo|Restore the previous model revision.|Command-Z or Control-Z">Undo</button>
+        <button id="me-redo" disabled data-morph-help="Redo|Restore the edit you just undid.|Command-Shift-Z or Control-Shift-Z">Redo</button>
         <button id="me-save" class="me-primary" disabled data-morph-help="Save model|Save the editable master or export the selected representation.">Save model</button>
       </div>
     </header>
@@ -30,8 +30,8 @@ export function createMorphivEditor(api, showTab) {
         <h3>Create</h3><p class="me-caption">Describe the object you want.</p>
         <textarea id="me-prompt" rows="4" maxlength="4000" aria-label="Describe the object" placeholder="Describe a plant, stone, planter, or other object…" data-morph-help="Describe an object|Include its shape, visible features and surface. Generate uses the configured paid 3D provider."></textarea>
         <div class="me-row"><button id="me-generate" data-morph-help="Generate|Create a new editable 3D object from your description using the configured provider.">Generate</button><button id="me-import" data-morph-help="Import a model|Choose a self-contained GLB file to add to this scene.">Import</button></div>
-        <hr><div class="me-section-title"><h3>Scene</h3><button id="me-group" data-morph-help="Group objects|Command-click or Control-click two or more scene objects to organize them in a named group. Move and edit each object individually.">+ Group</button></div>
-        <div id="me-objects" class="me-objects"></div>
+        <hr><div class="me-section-title"><h3>Scene</h3><button id="me-group" data-morph-help="Group objects|Command-click or Control-click two or more scene objects to organize them in a named group. Use Move beside a group to move its objects together.">+ Group</button></div>
+        <div id="me-objects" class="me-objects"></div><button id="me-remove-object" class="me-remove-object" hidden data-morph-help="Remove selected object|Remove this source object from the scene. Undo restores it and its edits.">Remove selected object</button>
         <details class="me-projects"><summary>Open or start a model</summary><select id="me-project-list" aria-label="Saved models"></select><div class="me-row"><button id="me-open">Open</button><button id="me-new">New model</button></div><button id="me-open-archive">Open .morphiv folder</button></details>
         <hr><h3>Catalog</h3>
         <input id="me-catalog-search" type="search" placeholder="Search plants or hardscape" aria-label="Search catalog assets" data-morph-help="Find an object|Search your locally imported catalog assets or press Return to search the connected catalog.|Press Return to search the catalog">
@@ -88,7 +88,7 @@ export function createMorphivEditor(api, showTab) {
           <label>Part name<input id="me-part-name" type="text" maxlength="100"></label><button id="me-rename">Rename part</button>
           <details><summary>Texture coordinates (UVs)</summary><div class="me-pair"><label>U offset<input id="me-uv-u" type="number" step="any" value="0"></label><label>V offset<input id="me-uv-v" type="number" step="any" value="0"></label><label>U scale<input id="me-uv-su" type="number" step="any" value="1"></label><label>V scale<input id="me-uv-sv" type="number" step="any" value="1"></label></div><button id="me-uv-apply" data-morph-help="Apply texture coordinates|Change the selected mesh's texture placement and repeat.">Apply UVs</button></details>
           <details><summary>Sculpt</summary><p class="me-caption">Click a point on a mesh to set the brush center.</p><div class="me-pair"><label>Radius (m)<input id="me-sculpt-radius" type="number" min="0.001" step="any" value="0.1"></label><label>Strength (m)<input id="me-sculpt-strength" type="number" step="any" value="0.02"></label></div><button id="me-sculpt-apply" data-morph-help="Sculpt surface|Displace vertices radially away from or toward your selected point.">Apply sculpt</button></details>
-          <details><summary>AI edit instructions</summary><p class="me-caption">Copy this model’s description, current revision and part IDs for your AI agent. Paste its JSON edit plan below. The complete plan must match the current revision.</p><button id="me-copy-model" data-morph-help="Copy model description|Copy the semantic document and actual component and material values for an AI agent.">Copy model description</button><textarea id="me-copy-fallback" rows="6" readonly hidden aria-label="Model description JSON"></textarea><p class="me-caption">Example plan</p><pre id="me-plan-example" class="me-plan-example"></pre><label>AI edit plan<textarea id="me-ai-plan" rows="6" aria-label="AI edit plan JSON" placeholder="Paste JSON with expectedRevision and operations"></textarea></label><button id="me-apply-plan" data-morph-help="Apply AI edit plan|Validate and apply all typed operations together against the exact model revision. The plan only edits this local model.">Apply AI edit plan</button><p id="me-plan-status" class="me-caption" role="status"></p></details>
+          <details><summary>AI edit instructions</summary><p class="me-caption">Copy this model’s description, current revision and part IDs for your AI agent. Paste its JSON edit plan below. The complete plan must match the current revision.</p><button id="me-copy-model" data-morph-help="Copy model description|Copy the semantic document and actual component and material values for an AI agent.">Copy model description</button><textarea id="me-copy-fallback" rows="6" readonly hidden spellcheck="false" aria-label="Model description JSON"></textarea><p class="me-caption">Example plan</p><pre id="me-plan-example" class="me-plan-example"></pre><label>AI edit plan<textarea id="me-ai-plan" rows="6" spellcheck="false" aria-label="AI edit plan JSON" placeholder="Paste JSON with expectedRevision and operations"></textarea></label><button id="me-apply-plan" data-morph-help="Apply AI edit plan|Validate and apply all typed operations together against the exact model revision. The plan only edits this local model.">Apply AI edit plan</button><p id="me-plan-status" class="me-caption" role="status"></p></details>
         </details><p class="me-footnote">Description, components, UVs and sculpt</p>
       </aside>
     </div>`;
@@ -136,6 +136,7 @@ export function createMorphivEditor(api, showTab) {
   ];
   host.querySelectorAll('#me-advanced > details > summary').forEach((summary, index) => { summary.dataset.morphHelp = advancedHelp[index]; });
   const setText = (id, text) => { $(id).textContent = text; };
+  const errorMessage = error => (error.message || String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
   const notice = (text, failure = false) => { setText('status', text); $('status').classList.toggle('me-error', failure); };
   const numeric = id => {
     const input = $(id);
@@ -179,7 +180,8 @@ export function createMorphivEditor(api, showTab) {
   const heightOf = node => new THREE.Box3().setFromObject(node, true).getSize(new THREE.Vector3()).y;
   const colorOf = mat => mat?.color ? '#' + new THREE.Color(mat.color[0], mat.color[1], mat.color[2]).getHexString() : '#a7b0b8';
   const selectedMesh = () => Boolean(component(selectedId)?.mesh);
-  const sourceRoots = () => (state?.document.sources ?? []).map(source => `${source.id}:root`);
+  const sourceRoots = () => (state?.document.sources ?? []).map(source => `${source.id}:root`).filter(id => component(id));
+  const movingGroup = () => mode === 'translate' && multi.size > 1;
   const render = () => { if (active && renderer && camera) renderer.render(scene, camera); };
 
   function initViewport() {
@@ -239,18 +241,38 @@ export function createMorphivEditor(api, showTab) {
     resizeObserver.observe($('render'));
   }
 
+  function previewBox(preview) {
+    const bounds = preview?.bounds;
+    if (!bounds || !bounds.min?.every(Number.isFinite) || !bounds.max?.every(Number.isFinite)) return null;
+    const box = new THREE.Box3(new THREE.Vector3().fromArray(bounds.min), new THREE.Vector3().fromArray(bounds.max));
+    return box.isEmpty() ? null : box;
+  }
+
+  function projectedClipping(box) {
+    if (!box || !camera) return false;
+    camera.updateMatrixWorld(true);
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const point = new THREE.Vector3(x, y, z).project(camera);
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z) || Math.abs(point.x) > 0.92 || Math.abs(point.y) > 0.92 || Math.abs(point.z) > 1) return true;
+    }
+    return false;
+  }
+
   function resize() {
     const { clientWidth: width, clientHeight: height } = $('render');
     if (!active || !renderer || !width || !height) return;
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
+    const aspect = width / height;
+    const changed = Math.abs(camera.aspect - aspect) > 0.001;
+    camera.aspect = aspect;
     camera.updateProjectionMatrix();
-    render();
+    if (changed && model && projectedClipping(previewBox(state?.preview))) fit();
+    else render();
   }
 
   function fit() {
     if (!model || !camera) return;
-    const box = new THREE.Box3().setFromObject(model);
+    const box = previewBox(state?.preview) || new THREE.Box3().setFromObject(model, true);
     if (box.isEmpty()) return;
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
@@ -277,8 +299,10 @@ export function createMorphivEditor(api, showTab) {
     if (!next) return;
     const oldProject = state?.document.id;
     const oldRevision = state?.document.revision;
-    const oldSources = new Set(state?.document.sources.map(source => source.id) || []);
+    const oldBounds = previewBox(state?.preview);
+    const oldSources = new Set(sourceRoots());
     state = next;
+    multi = new Set([...multi].filter(id => component(id)));
     if (oldRevision !== state.document.revision) thumbnails.clear();
     const epoch = ++previewEpoch;
     if (oldProject !== state.document.id) {
@@ -286,7 +310,6 @@ export function createMorphivEditor(api, showTab) {
       pairedCutout = null;
       selectedId = null; selectedMaterial = null; multi.clear(); collapsedGroups.clear(); thumbnails.clear(); resetView = true;
     }
-    const previousSize = model ? new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).length() : 0;
     clearModel();
     sculptPoint = null;
     if (next.preview.bytes) {
@@ -296,13 +319,24 @@ export function createMorphivEditor(api, showTab) {
       model = result.scene;
       scene.add(model);
       model.updateMatrixWorld(true);
-      const addedSource = next.document.sources.find(source => !oldSources.has(source.id));
+      const addedSource = next.document.sources.find(source => component(`${source.id}:root`) && !oldSources.has(`${source.id}:root`));
       if (addedSource) { selectedId = `${addedSource.id}:root`; selectedMaterial = null; multi.clear(); }
       if (!selectedId || !component(selectedId)) selectedId = sourceRoots()[0] || next.preview.components[0]?.id;
-      const newSize = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).length();
+      const newBounds = previewBox(next.preview) || new THREE.Box3().setFromObject(model, true);
       resize();
-      if (resetView || !previousSize || newSize > previousSize * 1.5 || newSize < previousSize / 1.5) fit();
-      else render();
+      let reframe = resetView || !oldBounds;
+      if (oldBounds && !newBounds.isEmpty()) {
+        const oldSize = oldBounds.getSize(new THREE.Vector3());
+        const newSize = newBounds.getSize(new THREE.Vector3());
+        const oldCenter = oldBounds.getCenter(new THREE.Vector3());
+        const newCenter = newBounds.getCenter(new THREE.Vector3());
+        const span = Math.max(oldSize.length(), 0.000001);
+        const sizeChange = oldSize.distanceTo(newSize) / span;
+        const centerChange = oldCenter.distanceTo(newCenter) / span;
+        const boundsChanged = !oldBounds.equals(newBounds);
+        reframe ||= sizeChange >= 0.1 || centerChange >= 0.08 || (boundsChanged && projectedClipping(newBounds));
+      }
+      if (reframe) fit(); else render();
     }
     if (!component(selectedId)) selectedId = null;
     const bindings = materialsFor(findNode(selectedId));
@@ -321,7 +355,7 @@ export function createMorphivEditor(api, showTab) {
     if (busy) return;
     busy = true; syncControls(); notice(message);
     try { await action(); }
-    catch (error) { notice(error.message || String(error), true); if (model && state?.preview.bytes) await load(state).catch(() => {}); }
+    catch (error) { notice(errorMessage(error), true); if (model && state?.preview.bytes) await load(state).catch(() => {}); }
     finally { busy = false; syncControls(); }
   }
 
@@ -341,7 +375,7 @@ export function createMorphivEditor(api, showTab) {
       if (op.kind === 'group') result.set(op.id, op);
       if (op.kind === 'ungroup') result.delete(op.id);
     }
-    return [...result.values()];
+    return [...result.values()].map(group => ({ ...group, targets: group.targets.filter(id => component(id)) })).filter(group => group.targets.length);
   }
   function objectButton(id) {
     const name = component(id)?.name || state.document.sources.find(source => `${source.id}:root` === id)?.name || '3D object';
@@ -379,7 +413,16 @@ export function createMorphivEditor(api, showTab) {
       const ungroup = element('button', 'Ungroup', 'me-ungroup');
       ungroup.dataset.morphHelp = 'Ungroup|Release these objects from their logical scene group.';
       ungroup.addEventListener('click', () => apply({ kind: 'ungroup', id: group.id }));
-      row.append(toggle, ungroup); list.append(row);
+      const move = element('button', 'Move', 'me-ungroup');
+      move.dataset.morphHelp = 'Move group|Move every member by the same local-meter offset using one undoable edit.';
+      move.dataset.meGroupMove = String(roots.length);
+      toggle.dataset.meGroupControl = 'true';
+      ungroup.dataset.meGroupControl = 'true';
+      move.addEventListener('click', () => {
+        select(roots[0]); multi = new Set(roots); mode = 'translate'; $('curve-panel').hidden = true;
+        syncControls(); notice('Enter a movement offset for all group members.');
+      });
+      row.append(toggle, move, ungroup); list.append(row);
       if (!collapsedGroups.has(group.id)) for (const id of roots) list.append(objectButton(id));
     }
     for (const id of allRoots) if (!grouped.has(id)) list.append(objectButton(id));
@@ -442,16 +485,18 @@ export function createMorphivEditor(api, showTab) {
     const catalogId = provenance?.catalogAssetId;
     const hold = provenance?.identityReview || provenance?.identityStatus || provenance?.reviewHold;
     setText('whole', state?.document.kind === 'plant' ? 'Whole plant' : 'Whole object');
-    setText('identity', catalogId ? `Catalog asset · ${catalogId}${hold ? ' · Identity review' : ''}` : ready ? `${state.document.sources.length} editable ${state.document.sources.length === 1 ? 'object' : 'objects'}` : 'Create or import a 3D object');
-    setText('inspect-name', item?.name || 'No object selected');
+    setText('identity', catalogId ? `Catalog asset · ${catalogId}${hold ? ' · Identity review' : ''}` : ready ? `${sourceRoots().length} editable ${sourceRoots().length === 1 ? 'object' : 'objects'}` : 'Create or import a 3D object');
+    setText('inspect-name', movingGroup() ? `${multi.size} objects selected` : item?.name || 'No object selected');
     $('empty').hidden = ready;
     $('selection').hidden = !item;
-    setText('selection', item?.name || '');
+    setText('selection', movingGroup() ? `${multi.size} objects selected` : item?.name || '');
     $('undo').disabled = busy || !state?.canUndo;
     $('redo').disabled = busy || !state?.canRedo;
     $('save').disabled = isLocked;
     $('generate').disabled = busy;
     $('import').disabled = busy;
+    $('remove-object').hidden = !root || selectedId !== root || multi.size > 1;
+    $('remove-object').disabled = busy || !root;
     const grouped = new Set(groups().flatMap(group => group.targets));
     $('group').disabled = busy || sourceRoots().filter(id => !grouped.has(id)).length < 2;
     $('open').disabled = busy || !$('project-list').value;
@@ -462,19 +507,19 @@ export function createMorphivEditor(api, showTab) {
     $('whole').classList.toggle('me-selected', Boolean(root && root === selectedId));
     $('parts-toggle').disabled = isLocked;
     const tilted = Boolean(rootNode) && !verticalAxis(rootNode);
-    $('height').disabled = isLocked || !rootNode || (!proportions && tilted);
+    $('height').disabled = isLocked || !rootNode || movingGroup() || (!proportions && tilted);
     $('height-note').hidden = proportions || !tilted;
     const height = rootNode ? heightOf(rootNode) : NaN;
     if (document.activeElement !== $('height')) $('height').value = Number.isFinite(height) ? round(height) : '';
-    $('proportions').disabled = isLocked;
+    $('proportions').disabled = isLocked || movingGroup();
     $('proportions').setAttribute('aria-pressed', String(proportions));
     $('proportions').querySelector('strong').textContent = proportions ? 'On' : 'Off';
     const hasTransform = ['translate', 'rotate', 'scale'].includes(mode);
     $('transform-panel').hidden = !hasTransform;
     for (const control of $('transform-panel').querySelectorAll('input,button')) control.disabled = isLocked || !item;
     if (hasTransform && item) {
-      setText('transform-label', { translate: 'Position (m)', rotate: 'Rotation (°)', scale: 'Scale' }[mode]);
-      let values = mode === 'translate' ? item.translation : item.scale;
+      setText('transform-label', movingGroup() ? 'Move group by (m)' : { translate: 'Position (m)', rotate: 'Rotation (°)', scale: 'Scale' }[mode]);
+      let values = movingGroup() ? [0, 0, 0] : mode === 'translate' ? item.translation : item.scale;
       if (mode === 'rotate') values = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().fromArray(item.rotation)).toArray().slice(0, 3).map(THREE.MathUtils.radToDeg);
       for (const [index, axis] of ['x', 'y', 'z'].entries()) if (document.activeElement !== $(axis)) $(axis).value = values?.[index] ?? (mode === 'scale' ? 1 : 0);
     }
@@ -485,19 +530,19 @@ export function createMorphivEditor(api, showTab) {
     if (!bindings.has(selectedMaterial)) selectedMaterial = bindings.keys().next().value || null;
     const mat = material(selectedMaterial);
     const unlit = Boolean(bindings.get(selectedMaterial)?.isMeshBasicMaterial);
-    $('material-toggle').disabled = isLocked || !bindings.size;
-    $('apply-material').disabled = isLocked || !mat;
-    $('materials').disabled = isLocked || !bindings.size;
-    $('color').disabled = isLocked || !mat;
-    $('roughness').disabled = isLocked || !mat || unlit;
-    $('metallic').disabled = isLocked || !mat || unlit;
+    $('material-toggle').disabled = isLocked || movingGroup() || !bindings.size;
+    $('apply-material').disabled = isLocked || movingGroup() || !mat;
+    $('materials').disabled = isLocked || movingGroup() || !bindings.size;
+    $('color').disabled = isLocked || movingGroup() || !mat;
+    $('roughness').disabled = isLocked || movingGroup() || !mat || unlit;
+    $('metallic').disabled = isLocked || movingGroup() || !mat || unlit;
     for (const id of ['roughness', 'metallic']) $(id).dataset.morphDisabled = unlit ? 'An unlit material has no roughness or metallic surface response.' : '';
     $('height').dataset.morphDisabled = !proportions && tilted ? 'Keep proportions on to change the height of a tilted object.' : '';
     $('details-save').disabled = busy || !state;
     $('copy-model').disabled = isLocked;
     $('apply-plan').disabled = isLocked;
     setText('plan-example', state && root ? JSON.stringify({ expectedRevision: state.document.revision, operations: [{ kind: 'set-height', target: root, meters: 2 }] }, null, 2) : 'Select a source object to view an example plan.');
-    $('rename').disabled = busy || !item;
+    $('rename').disabled = busy || !item || movingGroup();
     if (document.activeElement !== $('part-name')) $('part-name').value = item?.name || '';
     const parts = $('parts');
     parts.replaceChildren(...(state?.preview.components ?? []).map(item => new Option(item.name || item.id, item.id)));
@@ -516,11 +561,13 @@ export function createMorphivEditor(api, showTab) {
       const chosen = id === root || multi.has(id);
       button.classList.toggle('me-selected', chosen); button.setAttribute('aria-pressed', String(chosen)); button.disabled = busy;
     }
+    for (const button of host.querySelectorAll('[data-me-group-move]')) button.disabled = busy || Number(button.dataset.meGroupMove) < 2;
+    for (const button of host.querySelectorAll('[data-me-group-control]')) button.disabled = busy;
     for (const button of host.querySelectorAll('[data-me-tool]')) { const chosen = button.dataset.meTool === mode; button.classList.toggle('me-selected', chosen); button.setAttribute('aria-pressed', String(chosen)); button.disabled = busy || !ready; }
     for (const button of host.querySelectorAll('[data-me-output]')) { const chosen = button.dataset.meOutput === output; button.classList.toggle('me-selected', chosen); button.setAttribute('aria-pressed', String(chosen)); button.disabled = busy; }
     setText('preview', 'Master · perspective');
     gizmo?.detach();
-    if (gizmo && selectedNode && hasTransform && !isLocked) { gizmo.setMode(mode); gizmo.attach(selectedNode); }
+    if (gizmo && selectedNode && hasTransform && !isLocked && !movingGroup()) { gizmo.setMode(mode); gizmo.attach(selectedNode); }
     render();
   }
 
@@ -546,7 +593,7 @@ export function createMorphivEditor(api, showTab) {
     const results = $('catalog-results'); results.replaceChildren();
     setText('matches-label', query ? 'Local matches' : activeAsset ? 'Matched asset' : 'Available assets');
     for (const asset of matches.slice(0, 8)) {
-      const source = state?.document.sources.find(source => source.provenance?.assetId === asset.assetId || source.provenance?.catalogAssetId === asset.catalogAssetId && asset.catalogAssetId);
+      const source = state?.document.sources.find(source => component(`${source.id}:root`) && (source.provenance?.assetId === asset.assetId || source.provenance?.catalogAssetId === asset.catalogAssetId && asset.catalogAssetId));
       const subtitle = source?.provenance?.identityReview ? 'Linked · identity review' : source ? 'Linked to scene' : asset.catalogAssetId ? 'Catalog asset · add to scene' : 'Local model · add to scene';
       const button = catalogButton(asset.plantName || asset.name, subtitle, () => source ? select(`${source.id}:root`) : openAsset(asset.assetId, asset.acceptedVersionId, true));
       if (source) {
@@ -608,7 +655,7 @@ export function createMorphivEditor(api, showTab) {
     await run(async () => {
       const asset = (await api.plantList()).find(item => item.assetId === assetId);
       const name = asset?.plantName || asset?.name || 'Imported object';
-      if (!appendToScene && state?.document.sources.length) await load(await api.morphivCreate({ name, description: asset?.catalogDescription || '', kind: 'other' }), true);
+      if (!appendToScene && sourceRoots().length) await load(await api.morphivCreate({ name, description: asset?.catalogDescription || '', kind: 'other' }), true);
       else await ensureProject(name, asset?.catalogDescription || '', 'other');
       await load(await api.morphivAddAsset({ ...request(), assetId, versionId: versionId || asset?.acceptedVersionId }), true);
       await refreshProjects(); await refreshCatalog(); notice('Object added to the scene.');
@@ -676,6 +723,10 @@ export function createMorphivEditor(api, showTab) {
     apply({ kind: 'group', id: crypto.randomUUID(), name: `Group ${groups().length + 1}`, targets });
     multi.clear();
   });
+  on('remove-object', () => {
+    const target = rootId(selectedId);
+    if (target && selectedId === target && multi.size <= 1) apply({ kind: 'remove-source', target });
+  });
   on('catalog', () => {
     const source = state?.document.sources.find(item => `${item.id}:root` === rootId(selectedId));
     const query = source?.provenance?.catalogRecordId || source?.provenance?.plantName;
@@ -690,6 +741,7 @@ export function createMorphivEditor(api, showTab) {
   $('catalog-search').addEventListener('keydown', event => { if (event.key === 'Enter') searchCatalog(); });
   for (const button of host.querySelectorAll('[data-me-tool]')) button.addEventListener('click', () => {
     mode = button.dataset.meTool;
+    if (mode !== 'translate' && mode !== 'select') multi.clear();
     $('curve-panel').hidden = mode !== 'curve';
     if (mode === 'curve' && !selectedMesh()) { $('parts-panel').hidden = false; $('parts-toggle').setAttribute('aria-expanded', 'true'); }
     if (mode === 'curve' && !selectedMesh()) notice('Choose a mesh part to edit its curves.');
@@ -711,7 +763,7 @@ export function createMorphivEditor(api, showTab) {
         scale[1] *= meters / current;
         apply({ kind: 'set-transform', target, scale });
       }
-    } catch (error) { notice(error.message, true); }
+    } catch (error) { notice(errorMessage(error), true); }
   });
   $('height').addEventListener('keydown', event => { if (event.key === 'Enter') $('height').blur(); });
   on('transform', () => {
@@ -721,6 +773,12 @@ export function createMorphivEditor(api, showTab) {
       const values = ['x', 'y', 'z'].map(numeric);
       const property = { translate: 'translation', rotate: 'rotation', scale: 'scale' }[mode];
       if (!property) return;
+      if (movingGroup()) {
+        if (values.every(value => value === 0)) { notice('Group offset is unchanged.'); return; }
+        const operations = [...multi].map(target => ({ kind: 'set-transform', target, translation: component(target).translation.map((value, index) => value + values[index]) }));
+        run(async () => { await load(await api.morphivApplyPlan({ ...request(), operations })); notice('Group moved.'); });
+        return;
+      }
       let next;
       if (property === 'rotation') {
         const radians = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().fromArray(item.rotation)).toArray().slice(0, 3);
@@ -733,10 +791,10 @@ export function createMorphivEditor(api, showTab) {
         next = item[property].map((value, index) => values[index] === value ? value : values[index]);
       }
       apply({ kind: 'set-transform', target: selectedId, [property]: next });
-    } catch (error) { notice(error.message, true); }
+    } catch (error) { notice(errorMessage(error), true); }
   });
-  on('curve-open', () => { mode = 'curve'; $('curve-panel').hidden = !$('curve-panel').hidden; if (!selectedMesh()) { $('parts-panel').hidden = false; $('parts-toggle').setAttribute('aria-expanded', 'true'); } syncControls(); });
-  on('apply-bend', () => { try { apply({ kind: 'bend', target: selectedId, axis: $('bend-axis').value, amount: numeric('bend') }); } catch (error) { notice(error.message, true); } });
+  on('curve-open', () => { mode = 'curve'; multi.clear(); $('curve-panel').hidden = !$('curve-panel').hidden; if (!selectedMesh()) { $('parts-panel').hidden = false; $('parts-toggle').setAttribute('aria-expanded', 'true'); } syncControls(); });
+  on('apply-bend', () => { try { apply({ kind: 'bend', target: selectedId, axis: $('bend-axis').value, amount: numeric('bend') }); } catch (error) { notice(errorMessage(error), true); } });
   on('whole', () => select(rootId(selectedId) || sourceRoots()[0]));
   on('parts-toggle', () => { $('parts-panel').hidden = !$('parts-panel').hidden; $('parts-toggle').setAttribute('aria-expanded', String(!$('parts-panel').hidden)); });
   $('parts').addEventListener('change', () => select($('parts').value));
@@ -758,7 +816,7 @@ export function createMorphivEditor(api, showTab) {
       }
       if (Object.keys(operation).length > 2) apply(operation);
       else notice('Material values are unchanged.');
-    } catch (error) { notice(error.message, true); }
+    } catch (error) { notice(errorMessage(error), true); }
   });
   on('details-save', () => run(async () => {
     const name = $('edit-name').value.trim(); if (!name) throw new Error('Enter a model name.');
@@ -766,8 +824,8 @@ export function createMorphivEditor(api, showTab) {
     await refreshProjects(); notice('Object details saved.');
   }));
   on('rename', () => { const name = $('part-name').value.trim(); if (name) apply({ kind: 'rename', target: selectedId, name }); });
-  on('uv-apply', () => { try { apply({ kind: 'uv-transform', target: selectedId, offset: [numeric('uv-u'), numeric('uv-v')], scale: [numeric('uv-su'), numeric('uv-sv')] }); } catch (error) { notice(error.message, true); } });
-  on('sculpt-apply', () => { try { if (!sculptPoint || sculptPoint.id !== selectedId) throw new Error('Click a point on the selected mesh first.'); apply({ kind: 'sculpt', target: selectedId, center: sculptPoint.center, radius: numeric('sculpt-radius'), strength: numeric('sculpt-strength') }); } catch (error) { notice(error.message, true); } });
+  on('uv-apply', () => { try { apply({ kind: 'uv-transform', target: selectedId, offset: [numeric('uv-u'), numeric('uv-v')], scale: [numeric('uv-su'), numeric('uv-sv')] }); } catch (error) { notice(errorMessage(error), true); } });
+  on('sculpt-apply', () => { try { if (!sculptPoint || sculptPoint.id !== selectedId) throw new Error('Click a point on the selected mesh first.'); apply({ kind: 'sculpt', target: selectedId, center: sculptPoint.center, radius: numeric('sculpt-radius'), strength: numeric('sculpt-strength') }); } catch (error) { notice(errorMessage(error), true); } });
   on('copy-model', async () => {
     if (!state) return;
     const { bounds, components, materials, warnings, triangles } = state.preview;
@@ -787,6 +845,7 @@ export function createMorphivEditor(api, showTab) {
           { kind: 'rename', target: 'component or material ID', name: 'new name' },
           { kind: 'group', id: 'new unique group ID', name: 'group name', targets: ['source root IDs'] },
           { kind: 'ungroup', id: 'existing group ID' },
+          { kind: 'remove-source', target: 'source root ID; remove from the current scene while retaining the immutable source for undo' },
         ],
       },
     }, null, 2);
@@ -815,7 +874,7 @@ export function createMorphivEditor(api, showTab) {
         await load(await api.morphivApplyPlan({ id: state.document.id, ...plan }));
         setText('plan-status', 'All plan operations applied.');
         notice('AI edit plan applied.');
-      } catch (error) { setText('plan-status', error.message); throw error; }
+      } catch (error) { setText('plan-status', errorMessage(error)); throw error; }
     }, 'Validating AI edit plan…');
   });
 
@@ -856,6 +915,13 @@ export function createMorphivEditor(api, showTab) {
   host.addEventListener('focusin', event => showHelp(event.target));
   host.addEventListener('focusout', event => { if (tooltipTarget && !tooltipTarget.contains(event.relatedTarget)) hideHelp(); });
   host.addEventListener('keydown', event => { if (event.key === 'Escape') hideHelp(); });
+  document.addEventListener('keydown', event => {
+    if (!active || busy || event.defaultPrevented || event.altKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
+    if (event.target.closest?.('input, textarea, select, [contenteditable=true]')) return;
+    if (event.shiftKey ? !state?.canRedo : !state?.canUndo) return;
+    event.preventDefault();
+    $(event.shiftKey ? 'redo' : 'undo').click();
+  });
 
   async function show() {
     active = true; host.hidden = false;
@@ -866,7 +932,7 @@ export function createMorphivEditor(api, showTab) {
         await run(async () => { await load(await api.morphivOpen(list[0].id), true); }, 'Opening model…');
       }
       await refreshCatalog();
-    } catch (error) { notice(error.message, true); }
+    } catch (error) { notice(errorMessage(error), true); }
     syncControls();
   }
   function hide() {

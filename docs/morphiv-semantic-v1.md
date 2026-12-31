@@ -61,10 +61,11 @@ Provenance is a bounded map of primitive JSON values. Record source attribution,
 | `uv-transform` | Mesh-bearing component | `offset` (2 UV coordinates), `scale` (2 nonzero signed factors). |
 | `material` | Source material | One or more of `color` (4 linear RGBA values), `roughness`, `metallic` (each 0 through 1). |
 | `rename` | Component, source root, or material | `name` (new display label). |
+| `remove-source` | Source root | Removes the object from the active scene; original source and prior edits remain recoverable. |
 | `group` | Source root IDs | Unique `id`, `name`, `targets` (array of source root IDs). |
 | `ungroup` | Active group ID | `id`. |
 
-Except for `group` and `ungroup`, all operations also contain `target` with the exact ID from the source inventory. Groups describe associations between roots. Every root can belong to one active group, and a group ID can only be introduced once in the recipe. Ungrouping removes its association and makes its roots eligible for grouping again.
+Except for `group` and `ungroup`, all operations also contain `target` with the exact ID from the source inventory. Groups describe associations between roots. Every root can belong to one active group, and a group ID can only be introduced once in the recipe. Ungrouping removes its association and makes its roots eligible for grouping again. Removing an object also removes its group membership and deactivates its component/material IDs. A removed source remains in the document and archive for provenance and undo. Its previous operations are inactive in the current materialized scene. Removing the last visible object leaves an empty editable project until another object is added.
 
 Example recipe proposals:
 
@@ -113,7 +114,7 @@ Numeric operations require finite values. Translation and sculpt center componen
 
 ## Creator and command-line authoring
 
-The **Model Editor** exposes scene objects, physical dimensions, transform controls, local mesh bend/sculpt, UV placement, materials, source groups, undo/redo and revision-aware AI instructions. Source groups organize related objects. Each member remains independently editable. The editor uses local source GLBs, managed catalog GLBs, and raw prompt-generated candidates when the configured provider is available. Catalog and original source files are read-only.
+The **Model Editor** exposes scene objects, physical dimensions, transform controls, local mesh bend/sculpt, UV placement, materials, source groups, undoable object removal, undo/redo and revision-aware AI instructions. Source groups organize related objects. Each member remains independently editable. The editor uses local source GLBs, managed catalog GLBs, and raw prompt-generated candidates when the configured provider is available. Catalog and original source files are read-only.
 
 Open Object details & advanced → AI edit instructions to copy the current document, physical bounds, component/material inventory and operation vocabulary. Paste a JSON object with `expectedRevision` and `operations`. The editor validates the complete plan and materializes the result before publishing any change. Stale or invalid plans leave the previous model and history available.
 

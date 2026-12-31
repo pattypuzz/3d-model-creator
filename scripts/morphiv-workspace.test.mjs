@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { Document, NodeIO } from '@gltf-transform/core';
 import sharp from 'sharp';
-import { MorphivWorkspace, readMorphivArchive, readModelFile } from '../lib/morphivWorkspace.mjs';
+import { MorphivWorkspace, readMorphivArchive, readModelFile, writeMorphivArchive } from '../lib/morphivWorkspace.mjs';
 import { exportMorphiv } from '../lib/morphivExport.mjs';
 import prototype from '../lib/assetPrototype.js';
 import enhancement from '../lib/plantEnhancement.js';
@@ -103,6 +103,10 @@ test('archive contains canonical AI-readable document, exact source and actual e
   assert.equal(fork.document.sources[0].id,sourceId);
   assert.deepEqual(fork.preview.bytes,newer.preview.bytes);
   assert.equal((await other.open(id)).document.revision,edited.document.revision);
+  const invalidDestination = path.join(directory,'failed.morphiv');
+  await assert.rejects(writeMorphivArchive(invalidDestination,edited.document,() => source,{bytes:Buffer.from('not a GLB')}));
+  await assert.rejects(fs.lstat(invalidDestination),{code:'ENOENT'});
+  assert.ok(!(await fs.readdir(directory)).some(name => name.startsWith('.morphiv-partial-')));
 });
 
 test('actual multi-source grouping and GLB/PNG output are tied to the current revision', async t => {
@@ -129,6 +133,23 @@ test('actual multi-source grouping and GLB/PNG output are tied to the current re
   assert.deepEqual(await readModelFile(file),source);
   const alias = path.join(directory,'alias.glb'); await fs.symlink(file,alias);
   await assert.rejects(readModelFile(alias));
+  const removed = await workspace.apply(id,grouped.document.revision,{kind:'remove-source',target:roots[1]});
+  assert.equal(removed.document.sources.length,2);
+  assert.equal(removed.preview.bounds.size[0],1);
+  assert.ok(removed.preview.components.every(component => component.id.startsWith(roots[0].split(':')[0] + ':')));
+  assert.equal((await workspace.list())[0].sourceCount,1);
+  const archive = path.join(directory,'removed-object.morphiv');
+  await workspace.save(id,removed.document.revision,archive);
+  const restored = await readMorphivArchive(archive);
+  assert.equal(restored.sources.size,2);
+  assert.deepEqual(restored.preview.bytes,Buffer.from(removed.preview.bytes));
+  const undo = await workspace.moveHistory(id,removed.document.revision,-1);
+  assert.deepEqual(undo.preview.bytes,grouped.preview.bytes);
+  const redo = await workspace.moveHistory(id,undo.document.revision,1);
+  const empty = await workspace.apply(id,redo.document.revision,{kind:'remove-source',target:roots[0]});
+  assert.equal(empty.preview.bytes,null);
+  assert.equal((await workspace.list())[0].sourceCount,0);
+  await assert.rejects(workspace.save(id,empty.document.revision,path.join(directory,'empty.morphiv')),/add model geometry/i);
 });
 
 test('external agent CLI creates, inspects and edits real geometry using the same revision protocol', async t => {

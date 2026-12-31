@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const {
   createDocument, validateDocument, appendOperation, addSource,
-  reviseDescription, encodeDocument, decodeDocument, getGroups
+  reviseDescription, encodeDocument, decodeDocument, getGroups, activeSourceIds
 } = require('../lib/morphivSemantic');
 
 function source(id = 'oak') {
@@ -121,6 +121,20 @@ test('semantic grouping resolves current groups with unique roots and group iden
   assert.throws(() => append(ungrouped, group), /duplicate group/);
   const regrouped = append(ungrouped, {...group, id: 'grove2', targets: ['oak:root', 'birch:root']});
   assert.deepEqual(getGroups(regrouped), [{id: 'grove2', name: 'Grove', targets: ['oak:root', 'birch:root']}]);
+});
+
+test('source removal deactivates its parts and group membership without discarding provenance', () => {
+  const original = createDocument(input([source('oak'),source('maple')]));
+  const grouped = append(original,{kind:'group',id:'pair',name:'Pair',targets:['oak:root','maple:root']});
+  const removed = append(grouped,{kind:'remove-source',target:'oak:root'});
+  assert.deepEqual(removed.sources,original.sources);
+  assert.deepEqual(activeSourceIds(removed),['maple']);
+  assert.deepEqual(getGroups(removed),[{id:'pair',name:'Pair',targets:['maple:root']}]);
+  assert.throws(() => append(removed,{kind:'remove-source',target:'oak:root'}),/source root/);
+  assert.throws(() => append(removed,{kind:'material',target:'oak:m0',roughness:0.1}),/material target/);
+  const empty = append(removed,{kind:'remove-source',target:'maple:root'});
+  assert.deepEqual(getGroups(empty),[]);
+  assert.deepEqual(activeSourceIds(empty),[]);
 });
 
 test('closed operation vocabulary rejects invalid quantities, fields and targets', () => {

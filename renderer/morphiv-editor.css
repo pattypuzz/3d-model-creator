@@ -149,3 +149,17 @@
 .morphiv-editor .me-plan-example { margin: 9px 0; padding: 8px; color: var(--me-muted); border-radius: 8px; background: var(--me-raised); white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.4 ui-monospace, monospace; }
 .morphiv-editor #me-copy-fallback { margin-top: 7px; }
 .morphiv-editor #me-open-archive { margin-top: 8px; }
+.morphiv-editor #me-ai-plan, .morphiv-editor #me-copy-fallback { font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.morphiv-editor .me-remove-object { min-height: 28px; margin-top: 6px; padding: 4px 8px; color: var(--me-muted); background: transparent; font-size: 12px; }
+.morphiv-editor .me-group-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.morphiv-editor .me-ungroup { padding: 6px; flex: 0 0 auto; }
+@media (max-height: 900px) {
+  .morphiv-editor .me-inspector hr { margin: 10px 0; }
+  .me-inspector > h3 + .me-caption { margin-bottom: 8px; }
+  .morphiv-editor .me-inspector .me-description-button { min-height: 60px; }
+  .me-inspector .me-material-card { min-height: 56px; }
+}
+/* Side panels scroll their contents instead of flex-compressing adjacent controls. */
+.me-left > *, .me-inspector > * { flex-shrink: 0; }
+.me-objects { max-height: 260px; overflow-y: auto; scrollbar-width: thin; align-content: start; }
+.me-left .me-projects { position: relative; flex: 0 0 auto; }
