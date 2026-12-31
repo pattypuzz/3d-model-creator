@@ -104,7 +104,7 @@ export function createGrowthController(api) {
       : asset()?.growthComponentProfile === 'siberian-iris'
         ? 'Develops a foliage-season clump; compare the original flowering source separately. Age remains estimated.'
         : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
-    const seedAvailable = asset()?.growthComponentProfile === 'douglas-iris' && $('growth-component').checked;
+    const seedAvailable = asset()?.growthSeedScenarioEligible === true && $('growth-component').checked;
     $('growth-seed-label').hidden = !seedAvailable;
     $('growth-seed').disabled = busy || !seedAvailable;
     if (!seedAvailable) $('growth-seed').checked = false;

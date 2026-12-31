@@ -220,3 +220,25 @@ test('Douglas iris seed stock scenario constrains only planting size and preserv
   assert.equal(growthAgeEvidence(scenario,'atPlanting').scientificAgeStatus,'unverified');
   assert.deepEqual(validateGrowth(scenario),scenario);
 });
+
+test('seedling scenario requires the Douglas iris source and matched species record', () => {
+  const {seedGrownIrisEligible}=require('../lib/plantGrowth');
+  const hash='420da1ca8cf92571992507a4954952643ac852a152f1fa11a6403fe55fc80c71';
+  const asset={catalogRecordId:'douglas-iris',botanicalName:'Iris douglasiana',cultivar:null};
+  assert.equal(seedGrownIrisEligible(asset,hash),true);
+  assert.equal(seedGrownIrisEligible({...asset,botanicalName:'Iris sibirica'},hash),false);
+  assert.equal(seedGrownIrisEligible({...asset,cultivar:'Black Joker'},hash),false);
+  assert.equal(seedGrownIrisEligible({...asset,catalogRecordId:'siberian-iris'},hash),false);
+  assert.equal(seedGrownIrisEligible(asset,'f'.repeat(64)),false);
+});
+
+test('public cultivar references exclude a contradictory botanical name', async () => {
+  const source=await require('node:fs/promises').readFile(require('node:path').join(__dirname,'../renderer/growth-cultivar-evidence.js'),'utf8');
+  const {observationsForAsset}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+  const sample={catalogRecordId:'wild-hydrangea',botanicalName:'Hydrangea arborescens',cultivar:'Abetwo'};
+  assert.ok(observationsForAsset(sample).length);
+  assert.equal(observationsForAsset({...sample,botanicalName:'Hydrangea arborescens Annabelle'}).length,0);
+  assert.equal(observationsForAsset({...sample,botanicalName:'Salvia'}).length,0);
+  assert.ok(observationsForAsset({catalogRecordId:'japanese-laceleaf-maple',botanicalName:'Acer palmatum dissectum',cultivar:'Abigail Rose'}).length);
+  assert.equal(observationsForAsset({catalogRecordId:'douglas-iris',botanicalName:'Iris douglasiana',cultivar:'other cultivar'}).length,0);
+});

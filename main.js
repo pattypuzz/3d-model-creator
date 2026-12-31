@@ -23,7 +23,7 @@ const catalogHub = require('./lib/catalogHub.js');
 const { runAi, getJobStatus, cancelJob, runExclusive, shutdownJobs, capabilities } = require('./lib/plantAi.js');
 const { exportAccepted } = require('./lib/plantExport.js');
 const { GrowthWorkspace } = require('./lib/growthWorkspace.js');
-const { componentProfileForHash } = require('./lib/plantGrowth.js');
+const { componentProfileForHash, seedGrownIrisEligible } = require('./lib/plantGrowth.js');
 const { hasDirectMaplePbrParent, maplePbrOriginal } = require('./lib/mapleGrowthSource.js');
 let growthWorkspace;
 let growthVisualWorkspace;
@@ -202,6 +202,7 @@ ipcMain.handle('plant:list', async () => {
   for(const asset of assets) {
     const version=asset.versions?.find(v=>v.versionId===asset.acceptedVersionId);
     asset.growthComponentProfile=componentProfileForHash(version?.sha256);
+    asset.growthSeedScenarioEligible=seedGrownIrisEligible(asset,version?.sha256);
     if(!asset.growthComponentProfile&&hasDirectMaplePbrParent(asset,version)) {
       try {
         const {bytes}=await workspace.readVersion(asset.assetId,version.versionId);
