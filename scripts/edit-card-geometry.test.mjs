@@ -14,11 +14,23 @@ async function makeFixture(cards, { morph = false, alpha = 'MASK' } = {}) {
   for (const [index, card] of cards.entries()) {
     const start = position.length / 3;
     const x = index * 5;
-    position.push(x, 0, 0, x + 2, 0, 0, x, 1, 0, x + (card.bent ? 3 : 2), 1, 0);
-    normal.push(0, 0, 1, 0, 0, 1, 0, 0, 1, ...(card.varyNormal ? [0.6, 0, 0.8] : [0, 0, 1]));
-    uv.push(0, 0, 0.25, 0, 0, 0.25, ...(card.nonAffineUV ? [0.8, 0.25] : [0.25, 0.25]));
-    color.push(0.25, 0.4, 0.5, 0.5, 0.4, 0.5, 0.25, 0.5, 0.5, 0.5, 0.5, 0.5);
-    indices.push(start, start + 1, start + 2, start + 1, start + 3, start + 2);
+    position.push(x, 0, 0, x + 2, 0, 0, x, 1, 0, x + (card.bent ? 3 : 2) + (card.positionDelta ?? 0), 1, 0);
+    const normalDelta = card.varyNormal ? 0.6 : card.normalDelta ?? 0;
+    normal.push(0, 0, 1, 0, 0, 1, 0, 0, 1, normalDelta, 0, Math.sqrt(1 - normalDelta ** 2));
+    uv.push(0, 0, 0.25, 0, 0, 0.25, (card.nonAffineUV ? 0.8 : 0.25) + (card.uvDelta ?? 0), 0.25);
+    color.push(...(card.constantColor ? Array.from({ length: 4 }, () => [0.25, 0.4, 0.5]).flat() :
+      [0.25, 0.4, 0.5, 0.5, 0.4, 0.5, 0.25, 0.5, 0.5, 0.5, 0.5, 0.5]));
+    indices.push(start, start + 1, start + 2);
+    if (card.seamUVDelta || card.seamNormalDelta) {
+      const seamNormalDelta = card.seamNormalDelta ?? 0;
+      position.push(x + 2, 0, 0, x, 1, 0);
+      normal.push(seamNormalDelta, 0, Math.sqrt(1 - seamNormalDelta ** 2), 0, 0, 1);
+      uv.push(0.25 + (card.seamUVDelta ?? 0), 0, 0, 0.25);
+      color.push(...color.slice((start + 1) * 3, (start + 3) * 3));
+      indices.push(start + 4, start + 3, start + 5);
+    } else {
+      indices.push(start + 1, start + 3, start + 2);
+    }
   }
   const acc = (type, values, Type = Float32Array) => document.createAccessor().setBuffer(buffer).setType(type).setArray(Type.from(values));
   const primitive = document.createPrimitive().setMaterial(mat).setAttribute('POSITION', acc('VEC3', position))
@@ -95,4 +107,52 @@ test('morphed or opaque source geometry remains byte-identical', async () => {
     assert.equal(result.receipt.cards, 0);
     assert.deepEqual(result.bytes, bytes);
   }
+});
+
+test('bounded profile verifies encoded position, UV and normal errors at all six physical source corners', async () => {
+  const tiny = { constantColor: true, positionDelta: 4e-5, normalDelta: 2e-5, uvDelta: 2e-7,
+    seamUVDelta: 2e-7, seamNormalDelta: 3e-5 };
+  const { bytes, io } = await makeFixture([
+    tiny, { ...tiny, positionDelta: 6e-4 }, { ...tiny, uvDelta: 2e-6 },
+    { ...tiny, normalDelta: 2e-4 }, { ...tiny, seamUVDelta: 2e-6 },
+    { ...tiny, seamNormalDelta: 2e-4 }, { ...tiny, constantColor: false },
+  ]);
+  const strict = await compileCardGeometry(bytes);
+  assert.equal(strict.receipt.cards, 0);
+  const result = await compileCardGeometry(bytes, { profile: 'bounded' });
+  assert.equal(result.receipt.profile, 'bounded');
+  assert.equal(result.receipt.boundedLoss, true);
+  assert.equal(result.receipt.isolatedPairs, 7);
+  assert.equal(result.receipt.cards, 1);
+  assert.equal(result.receipt.candidateTriangles, 13);
+  const { bounds, observedBounds } = result.receipt;
+  assert.ok(observedBounds.maxRelativePositionError > 0 && observedBounds.maxRelativePositionError <= bounds.relativePosition);
+  assert.ok(observedBounds.maxAbsoluteUVError > 0 && observedBounds.maxAbsoluteUVError <= bounds.absoluteUV);
+  assert.ok(observedBounds.maxNormalError >= 2.9e-5 && observedBounds.maxNormalError <= bounds.normal);
+  assert.ok(observedBounds.minRelativeArea > bounds.minRelativeArea);
+  const document = await io.readBinary(result.bytes);
+  assert.equal(document.getRoot().getExtras().morphivCardGeometry.profile, 'bounded');
+  const primitive = document.getRoot().listNodes()[0].getMesh().listPrimitives()[0];
+  const indices = primitive.getIndices().getArray();
+  for (const index of indices.subarray(3)) assert.deepEqual(element(primitive, CARD_CLIP_SEMANTIC, index), [0.5, 0.5]);
+});
+
+test('bounded-fit uses the least-squares projection with the same verified tolerances', async () => {
+  const { bytes, io } = await makeFixture([
+    { constantColor: true, positionDelta: 5e-4, uvDelta: 1e-6, normalDelta: 2e-5 },
+    { constantColor: true, positionDelta: 3e-3 },
+  ]);
+  const anchored = await compileCardGeometry(bytes, { profile: 'bounded' });
+  assert.equal(anchored.receipt.cards, 0);
+  const result = await compileCardGeometry(bytes, { profile: 'bounded-fit' });
+  assert.equal(result.receipt.cards, 1);
+  assert.equal(result.receipt.candidateTriangles, 3);
+  assert.deepEqual(result.receipt.bounds, anchored.receipt.bounds);
+  assert.ok(result.receipt.observedBounds.maxRelativePositionError > 0 &&
+    result.receipt.observedBounds.maxRelativePositionError <= result.receipt.bounds.relativePosition);
+  const document = await io.readBinary(result.bytes);
+  assert.equal(document.getRoot().getExtras().morphivCardGeometry.profile, 'bounded-fit');
+  const primitive = document.getRoot().listNodes()[0].getMesh().listPrimitives()[0];
+  assert.ok(element(primitive, 'POSITION', 0)[0] < 0, 'The fitted origin should shift to share corner error');
+  assert.ok(element(primitive, 'NORMAL', 0)[0] > 0, 'The fitted normal should be the normalized source mean');
 });

@@ -36,6 +36,17 @@ const CONFIRMATION_COLOR_VIEWS = [
   {id:'confirmation-high',azimuth:4.51,elevation:0.62,light:3},
   {id:'confirmation-close',azimuth:0.97,elevation:0.46,light:2,close:true},
 ];
+// Fresh higher-resolution confirmation angles, chosen before the follow-up renders.
+const CHALLENGE_VISIBILITY_VIEWS = [
+  {id:'challenge-fit-east',azimuth:0.54,elevation:0.49},
+  {id:'challenge-fit-west',azimuth:3.55,elevation:0.06},
+  {id:'challenge-fit-north',azimuth:5.22,elevation:0.31},
+];
+const CHALLENGE_COLOR_VIEWS = [
+  {id:'challenge-wide',azimuth:2.01,elevation:0.18,light:4},
+  {id:'challenge-backlit',azimuth:5.39,elevation:0.41,light:5},
+  {id:'challenge-close',azimuth:3.69,elevation:0.31,light:4,close:true},
+];
 const renderer = new THREE.WebGLRenderer({antialias:false, preserveDrawingBuffer:true});
 renderer.setPixelRatio(1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -59,6 +70,8 @@ function light(view) {
     {sky:0xd7eaff, ground:0x9a8876, fill:1.6, sun:0xffe6cc, key:2.5, position:[-4,3,-2]},
     {sky:0xf0f4ff, ground:0x8c9680, fill:1.3, sun:0xf4edda, key:3.1, position:[-3,2,5]},
     {sky:0xd6deee, ground:0xc2ad93, fill:2.4, sun:0xffffff, key:1.9, position:[5,4,-3]},
+    {sky:0xf8efe0, ground:0x8d8581, fill:1.5, sun:0xffe6be, key:2.8, position:[2,6,-4]},
+    {sky:0xd1e5ff, ground:0x84908c, fill:0.9, sun:0xf7f6e7, key:3.6, position:[-5,3,2]},
   ];
   const preset=lightPresets[view.light ?? 0];
   fill.color.setHex(preset.sky); fill.groundColor.setHex(preset.ground); fill.intensity = preset.fill;
@@ -560,7 +573,7 @@ window.benchmarkModel = async (input,options) => {
   const thresholds=options.thresholds;
   const controls=input.controls;
   const viewSets={training:[VISIBILITY_VIEWS,TRAINING_COLOR_VIEWS],heldout:[HELDOUT_VISIBILITY_VIEWS,HELDOUT_COLOR_VIEWS],
-    confirmation:[CONFIRMATION_VISIBILITY_VIEWS,CONFIRMATION_COLOR_VIEWS],
+    confirmation:[CONFIRMATION_VISIBILITY_VIEWS,CONFIRMATION_COLOR_VIEWS],challenge:[CHALLENGE_VISIBILITY_VIEWS,CHALLENGE_COLOR_VIEWS],
     all:[[...VISIBILITY_VIEWS,...HELDOUT_VISIBILITY_VIEWS,...CONFIRMATION_VISIBILITY_VIEWS],[...TRAINING_COLOR_VIEWS,...HELDOUT_COLOR_VIEWS,...CONFIRMATION_COLOR_VIEWS]]};
   const [visibilityViews,colorViews]=viewSets[options.viewSet];
   const output={id:input.id,controls,visibilityViews,colorViews,thresholds,profiles:[],contactSheets:[]};

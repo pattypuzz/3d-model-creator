@@ -2,7 +2,7 @@
  * node scripts/edit-geometry-bench/run.cjs MANIFEST_JSON NEW_OUTPUT_DIR
  * Manifest fields: {models:[{id,original,reference,controls:[nodeNames],
  * profiles:[{id,file,uneditedOnly?,analyticCards?}]}], resolution?:256,
- * viewSet?:'training'|'heldout'|'confirmation'|'all', thresholds?:{foregroundMAE,
+ * viewSet?:'training'|'heldout'|'confirmation'|'challenge'|'all', thresholds?:{foregroundMAE,
  * foregroundIoU,globalDisagreement,localDisagreement,minTilePixels}}
  * Input GLB paths are resolved relative to the manifest. Binary mask files in
  * the report contain one little-endian uint16 per sample, lower-left origin,
@@ -46,7 +46,7 @@ function readManifest() {
   const resolution=source.resolution ?? 256;
   if (!Number.isInteger(resolution) || resolution<128 || resolution>1024) throw new Error('resolution must be an integer from 128 to 1024');
   const viewSet=source.viewSet ?? 'all';
-  if (!['training','heldout','confirmation','all'].includes(viewSet)) throw new Error('viewSet must be training, heldout, confirmation, or all');
+  if (!['training','heldout','confirmation','challenge','all'].includes(viewSet)) throw new Error('viewSet must be training, heldout, confirmation, challenge, or all');
   const thresholds={foregroundMAE:4,foregroundIoU:0.97,globalDisagreement:0.035,localDisagreement:0.15,minTilePixels:64,controlIoU:0.90,revealedIoU:0.90,minRevealPixels:64,localColorMAE:12,localColorIoU:0.90,sparseCoverageMismatch:4,...source.thresholds};
   // These alternate field names accommodate earlier experiment manifests.
   if (source.colorThreshold!==undefined) thresholds.foregroundMAE=source.colorThreshold;
