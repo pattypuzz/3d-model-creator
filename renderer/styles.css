@@ -548,6 +548,8 @@ hr {
 .plant-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; }
 .plant-heading h2 { margin:0; font-size:26px; font-weight:700; }
 .plant-heading p { margin:3px 0; color:var(--muted); }
+.plant-identity-review { border-left:3px solid var(--accent); padding:8px 12px; margin:10px 0; color:var(--ink); background:var(--panel-2); overflow-wrap:anywhere; }
+.plant-identity-review[hidden] { display:none; }
 .plant-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:18px; }
 .plant-toolbar input { flex:1; min-width:180px; }
 .plant-toolbar select { min-width:145px; max-width:290px; }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { showIdentityReview } from './asset-identity.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -144,6 +145,7 @@ export function createPlantController(api, navigate){
     comparedAssetId=selected?.assetId??null;
     comparedVersionId=versionId;
     clearPreview();
+    showIdentityReview($('plant-identity-review'),selected);
     choice=null;savedChoice=null;setChoices();
     const current=epoch;
     status('plant-review-guidance','Compare the exact parent and candidate before saving the local decision.');
@@ -249,7 +251,7 @@ export function createPlantController(api, navigate){
       if(current!==epoch)return;
       const state=decision ? `Saved decision: ${decision.action==='accept'?'Use candidate':'Keep current'}.` : 'Inspect both views before choosing a decision.';
       savedChoice=decision?.action||null;
-      const resolution = candidate.recipe==='upscale' && candidate.evidence?.dimensions && candidate.evidence?.sourceDimensions ? `Resolution ${candidate.evidence.sourceDimensions.join(' × ')} → ${candidate.evidence.dimensions.join(' × ')}. Local resampling preserves source opacity at the new scale. ` : '';
+      const resolution = ['upscale','detail'].includes(candidate.recipe) && candidate.evidence?.dimensions && candidate.evidence?.sourceDimensions ? `Resolution ${candidate.evidence.sourceDimensions.join(' × ')} → ${candidate.evidence.dimensions.join(' × ')}. ${candidate.recipe==='detail'?'Learned detail is estimated. Keep current if the appearance does not improve. ':'Local resampling preserves source opacity at the new scale. '}` : '';
       status('plant-evidence',isCandidate?`Compared ${labelVersion(parent)} → ${labelVersion(candidate)}. ${resolution}${candidate.evidence?.preservedNonJsonChunksSha256?'Binary geometry and non-material data preserved. ':''}${state}`:'Original version verified.');
       $('plant-keep').disabled=!isCandidate||Boolean(decision)||candidate.versionId===asset.acceptedVersionId;
       baseCandidateEligible=isCandidate&&!decision;

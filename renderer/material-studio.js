@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { showIdentityReview } from './asset-identity.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { parse, disposeObject } from './plant.js';
@@ -214,6 +215,7 @@ export function createMaterialStudioController(api, navigate) {
     const token = ++request;
     clearPanes();
     const current = asset();
+    showIdentityReview($('material-identity-review'),current);
     const versions = glbs(current);
     const candidate = versions.find(version => version.versionId === $('material-candidate').value);
     const before = versions.find(version => version.versionId === (candidate?.parentVersionId || current?.originalVersionId));

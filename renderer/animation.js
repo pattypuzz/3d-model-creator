@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { showIdentityReview } from './asset-identity.js';
 import { parse, pairedModelPane, disposeObject } from './plant.js';
 
 const $ = id => document.getElementById(id);
@@ -31,6 +32,7 @@ export function createAnimationController(api) {
   const rejected = () => ['reject', 'rejected'].includes(job?.decision);
   const availableUSDZ = () => ['validated', 'qa-verified'].includes(job?.usdzStatus);
   function sync() {
+    showIdentityReview($('animation-identity-review'),assets.find(item=>item.assetId===$('animation-asset').value));
     $('animation-asset').disabled = busy;
     $('animation-mode').disabled = busy;
     $('animation-job').disabled = busy || !jobs.length;
