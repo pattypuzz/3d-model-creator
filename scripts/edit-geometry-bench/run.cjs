@@ -53,7 +53,7 @@ function readManifest() {
   const resolution=source.resolution ?? 256;
   if (!Number.isInteger(resolution) || resolution<128 || resolution>1024) throw new Error('resolution must be an integer from 128 to 1024');
   const viewSet=source.viewSet ?? 'all';
-  if (!['training','heldout','confirmation','challenge','delivery','all'].includes(viewSet)) throw new Error('viewSet must be training, heldout, confirmation, challenge, delivery, or all');
+  if (!['training','heldout','confirmation','challenge','delivery','macro','all'].includes(viewSet)) throw new Error('Unsupported benchmark view set');
   const timingResolutions=source.timingResolutions ?? [512];
   const timingRounds=source.timingRounds ?? 6;
   const timingFramesPerBatch=source.timingFramesPerBatch ?? 12;

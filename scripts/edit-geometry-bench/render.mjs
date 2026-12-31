@@ -60,6 +60,11 @@ const DELIVERY_COLOR_VIEWS = [
   {id:'delivery-high',azimuth:4.98,elevation:0.56,light:5},
   {id:'delivery-close',azimuth:0.29,elevation:0.35,light:3,close:true},
 ];
+const MACRO_COLOR_VIEWS = [
+  {id:'macro-wide',azimuth:0.37,elevation:0.22,light:2},
+  {id:'macro-front',azimuth:1.16,elevation:0.12,light:4,macro:true},
+  {id:'macro-back',azimuth:4.31,elevation:0.21,light:5,macro:true},
+];
 const renderer = new THREE.WebGLRenderer({antialias:false, preserveDrawingBuffer:true});
 renderer.setPixelRatio(1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -99,8 +104,23 @@ function frame(object) {
   if (!(Number.isFinite(sphere.radius) && sphere.radius > 0 && sphere.center.toArray().every(Number.isFinite))) throw new Error('Empty or nonfinite geometry bounds');
   return {center:sphere.center, radius:sphere.radius};
 }
+function macroFrame(model,sourceFrame) {
+  model.object.updateWorldMatrix(true,true);
+  const point=new THREE.Vector3(), center=new THREE.Vector3();
+  let best=Infinity;
+  for (const {mesh} of model.entries) {
+    const positions=mesh.geometry.getAttribute('position');
+    for (let i=0;i<positions.count;i++) {
+      point.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld);
+      const distance=point.distanceToSquared(sourceFrame.center);
+      if (distance<best) {best=distance;center.copy(point);}
+    }
+  }
+  if (!Number.isFinite(best)) throw new Error('No source surface for macro camera');
+  return {center,radius:sourceFrame.radius*0.10};
+}
 function aim(view, sourceFrame, closeFrame) {
-  const focus = view.close ? closeFrame : sourceFrame;
+  const focus = view.macro ? closeFrame.macro : view.close ? closeFrame : sourceFrame;
   const distance = focus.radius / Math.sin(THREE.MathUtils.degToRad(camera.fov/2)) * 1.18;
   const direction = new THREE.Vector3(Math.cos(view.elevation)*Math.sin(view.azimuth), Math.sin(view.elevation), Math.cos(view.elevation)*Math.cos(view.azimuth));
   camera.position.copy(focus.center).addScaledVector(direction,distance);
@@ -823,7 +843,7 @@ window.benchmarkModel = async (input,options) => {
   const controls=input.controls;
   const viewSets={training:[VISIBILITY_VIEWS,TRAINING_COLOR_VIEWS],heldout:[HELDOUT_VISIBILITY_VIEWS,HELDOUT_COLOR_VIEWS],
     confirmation:[CONFIRMATION_VISIBILITY_VIEWS,CONFIRMATION_COLOR_VIEWS],challenge:[CHALLENGE_VISIBILITY_VIEWS,CHALLENGE_COLOR_VIEWS],
-    delivery:[DELIVERY_VISIBILITY_VIEWS,DELIVERY_COLOR_VIEWS],
+    delivery:[DELIVERY_VISIBILITY_VIEWS,DELIVERY_COLOR_VIEWS],macro:[CHALLENGE_VISIBILITY_VIEWS,MACRO_COLOR_VIEWS],
     all:[[...VISIBILITY_VIEWS,...HELDOUT_VISIBILITY_VIEWS,...CONFIRMATION_VISIBILITY_VIEWS],[...TRAINING_COLOR_VIEWS,...HELDOUT_COLOR_VIEWS,...CONFIRMATION_COLOR_VIEWS]]};
   const [visibilityViews,colorViews]=viewSets[options.viewSet];
   const output={id:input.id,controls,visibilityViews,colorViews,thresholds,profiles:[],contactSheets:[]};
@@ -849,6 +869,10 @@ window.benchmarkModel = async (input,options) => {
     // the reference control center but clamp the minimum crop to the source scale.
     closeFrame.radius=Math.max(closeFrame.radius,sourceFrame.radius*0.20);
     output.closeFrame=frameData(closeFrame);
+    if(options.viewSet==='macro') {
+      closeFrame.macro=macroFrame(reference,sourceFrame);
+      output.macroFrame=frameData(closeFrame.macro);
+    }
     const states=[{id:'baseline',hidden:[]},{id:'hide-first',hidden:[first]}];
     const selectedPairs=[];
     if (second!==undefined) {
