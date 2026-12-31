@@ -634,7 +634,7 @@ async function refreshKeyStatus() {
     desc.textContent = ' — ' + meta.desc;
     name.appendChild(desc);
     const badge = document.createElement('span');
-    badge.className = 'status ' + (s.set ? 'set' : 'unset');
+    badge.className = 'status ' + (s.set ? 'set' : 'unset') + (s.sessionOnly ? ' session' : '');
     badge.textContent = s.set ? (s.sessionOnly ? 'session only' : 'set ✓') : 'not set';
     head.append(name, badge);
 

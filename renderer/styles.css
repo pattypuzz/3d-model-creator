@@ -445,8 +445,8 @@ hr {
   margin-top: 0;
 }
 .enc-warning {
-  border: 1px solid var(--bad);
-  background: rgba(255, 122, 122, 0.08);
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--ink);
   border-radius: 8px;
   padding: 12px 14px;
@@ -515,6 +515,10 @@ hr {
 .status.set {
   color: var(--good);
   border-color: rgba(74, 217, 145, 0.4);
+}
+.status.set.session {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .status.unset {
   color: var(--muted);
