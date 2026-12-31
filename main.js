@@ -360,8 +360,10 @@ ipcMain.handle('growth:visual-export', async (_event, {jobId,key,derivativeId,ki
   if(selection.canceled)return {canceled:true};
   return getGrowthVisualWorkspace().export(jobId,key,derivativeId,kind,selection.filePaths[0],getPlantWorkspace());
 });
-ipcMain.handle('plant:decision', (_event, { assetId, versionId, action }) =>
-  getPlantWorkspace().decide(assetId, versionId, action));
+ipcMain.handle('plant:base-audit', (_event, {assetId,versionId}) => getPlantWorkspace().auditPlantBase(assetId,versionId));
+ipcMain.handle('plant:base-clean', (_event, {assetId,versionId,polygons}) => runExclusive(() => getPlantWorkspace().cleanPlantBase(assetId,versionId,polygons)));
+ipcMain.handle('plant:decision', (_event, { assetId, versionId, action, plantOnlyBaseConfirmed }) =>
+  getPlantWorkspace().decide(assetId, versionId, action, plantOnlyBaseConfirmed));
 
 
 /** Which keys are set + masked hints (never the raw value) + whether OS encryption is available. */

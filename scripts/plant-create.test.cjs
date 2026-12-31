@@ -72,7 +72,8 @@ test('valid generated RGBA is pending review, rejected raw cannot export, accept
     await assert.rejects(workspace.createImageCandidate(asset.assetId,proposed.versionId,'restore',rgba,{}),/accept the generated transparent cutout/);
     await workspace.decide(asset.assetId,proposed.versionId,'reject');
     await assert.rejects(exportAccepted(workspace,asset.assetId,destination),/accept the transparent cutout/);
-    await workspace.decide(asset.assetId,proposed.versionId,'accept');
+    await assert.rejects(workspace.decide(asset.assetId,proposed.versionId,'accept'),/Confirm the plant-only base/);
+    await workspace.decide(asset.assetId,proposed.versionId,'accept',true);
     const result=await exportAccepted(workspace,asset.assetId,destination);
     assert.deepEqual(await fs.readFile(result.acceptedPath),rgba);
     assert.equal(result.receipt.files.accepted.hasAlpha,true);
@@ -80,7 +81,7 @@ test('valid generated RGBA is pending review, rejected raw cannot export, accept
     assert.equal(result.receipt.acceptedVersion.evidence.identityStatus,'unverified');
     await assert.rejects(workspace.createImageCandidate(asset.assetId,asset.originalVersionId,'restore',raw,{}),/accept the generated transparent cutout/);
     const improved=await workspace.createImageCandidate(asset.assetId,proposed.versionId,'restore',rgba,{});
-    await workspace.decide(asset.assetId,improved.versions.at(-1).versionId,'accept');
+    await workspace.decide(asset.assetId,improved.versions.at(-1).versionId,'accept',true);
     const descendant=await exportAccepted(workspace,asset.assetId,destination);
     assert.deepEqual(await fs.readFile(descendant.acceptedPath),rgba);
     await workspace.decide(asset.assetId,asset.originalVersionId,'rollback');

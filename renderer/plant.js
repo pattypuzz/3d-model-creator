@@ -7,7 +7,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const $ = id => document.getElementById(id);
 function element(tag, text, className) { const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n; }
 function action(text, fn, help) { const b=element('button',text,'ghost');b.type='button';if(help)b.dataset.help=help;b.addEventListener('click',fn);return b; }
-function labelVersion(version) {return version.recipe==='original'?'Original':`${version.recipe==='create-cutout'?'New plant cutout':version.recipe} · ${new Date(version.createdAt).toLocaleTimeString()}`;}
+function labelVersion(version) {return version.recipe==='original'?'Original':`${version.recipe==='create-cutout'?'New plant cutout':version.recipe==='base-cleanup'?'Base cleanup':version.recipe} · ${new Date(version.createdAt).toLocaleTimeString()}`;}
 function buffer(bytes) { const v=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);return v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength); }
 function glbJson(bytes) {const view=new DataView(buffer(bytes));const len=view.getUint32(12,true);return JSON.parse(new TextDecoder().decode(new Uint8Array(view.buffer,20,len)));}
 const loader=new GLTFLoader();loader.setMeshoptDecoder(MeshoptDecoder);
@@ -27,6 +27,7 @@ export function pairedModelPane(host,model,center,span,light){
 export function createPlantController(api, navigate){
   let assets=[],selected=null,versionId=null,choice=null,fromQueue=false,light=false,previews=[],urls=[],epoch=0,pageToken=null,plants=[],busy=false;
   let activePage=null, activeJob=null, savingDecision=false, exporting=false;
+  let baseNeedsConfirmation=false, baseReady=false, baseCandidateEligible=false;
   let catalogQuery = "", catalogRequest = 0;
   const status=(id,message)=>{$(id).textContent=message;};
 
@@ -45,13 +46,14 @@ export function createPlantController(api, navigate){
       $(id).classList.toggle('selected',choice===value);
       $(id).setAttribute('aria-pressed',String(choice===value));
     }
-    $('plant-save-decision').disabled=!choice||savingDecision;
+    $('plant-save-decision').disabled=!choice||savingDecision||(choice==='accept'&&baseNeedsConfirmation&&(!baseReady||!$('plant-base-confirm').checked));
   }
 
   function updateAccepted(){
     const accepted=selected?.versions.find(v=>v.versionId===selected.acceptedVersionId);
     const generatedRaw=selected?.generatedCutout&&accepted?.versionId===selected.originalVersionId;
-    const reviewed=accepted&&!generatedRaw&&selected.decisions.some(d=>d.acceptedVersionId===accepted.versionId);
+    const needsBase=selected?.generatedCutout||accepted?.recipe==='base-cleanup';
+    const reviewed=accepted&&!generatedRaw&&selected.decisions.some(d=>d.acceptedVersionId===accepted.versionId)&&(!needsBase||selected.decisions.some(d=>d.versionId===accepted.versionId&&d.action==='accept'&&d.baseReview?.sourceSha256===accepted.sha256&&d.plantOnlyBaseConfirmed));
     status('plant-accepted-label',generatedRaw?'Generated source — review transparent cutout before export.':accepted?`${labelVersion(accepted)}${reviewed?' · accepted after review':''}`:'No accepted candidate.');
     $('plant-export').disabled=!reviewed||exporting||typeof api.plantExport!=='function';
   }
@@ -109,6 +111,8 @@ export function createPlantController(api, navigate){
     status('plant-review-guidance','Compare the exact parent and candidate before saving the local decision.');
     $('plant-accept').dataset.help='Select this candidate as the new local version.';
     $('plant-cutout-controls').hidden=true;
+    $('plant-base-controls').hidden=true;$('plant-base-confirm-label').hidden=true;$('plant-base-confirm').checked=false;
+    baseNeedsConfirmation=false;baseReady=false;baseCandidateEligible=false;
     $('plant-material-controls').hidden=true;
     $('plant-zoom-label').hidden=true;
     $('plant-reset-view').hidden=true;
@@ -132,7 +136,9 @@ export function createPlantController(api, navigate){
     const parent=candidate.parentVersionId?asset.versions.find(v=>v.versionId===candidate.parentVersionId):candidate;
     if(!parent){status('plant-evidence','The exact parent version is unavailable.');return;}
     const isCandidate=candidate.versionId!==parent.versionId;
-    const decision=asset.decisions.findLast(d=>d.versionId===candidate.versionId&&d.action!=='rollback');
+    const savedDecision=asset.decisions.findLast(d=>d.versionId===candidate.versionId&&d.action!=='rollback');
+    const needsBase=isCandidate&&(asset.generatedCutout||candidate.recipe==='base-cleanup');
+    const decision=needsBase&&savedDecision?.action==='accept'&&!savedDecision.baseReview?null:savedDecision;
     status('plant-identity',`${asset.plantName||asset.name}${asset.generatedCutout&&asset.botanicalName?' · '+asset.botanicalName:''}${asset.catalogAssetId?' · '+asset.catalogAssetId:asset.generatedCutout&&asset.catalogRecordId?' · '+asset.catalogRecordId:''}`);
     status('plant-before-label',`Before · ${labelVersion(parent)}`);
     status('plant-after-label',isCandidate?`After · ${labelVersion(candidate)}`:'After · no new candidate');
@@ -147,10 +153,26 @@ export function createPlantController(api, navigate){
         else $('plant-after').appendChild(element('p','Create a candidate to compare.'));
         await Promise.all(pending);
         if(current!==epoch)return;
-        const hasApprovedCutout=asset.versions.some(v=>v.recipe==='create-cutout'&&asset.decisions.some(d=>d.action==='accept'&&d.versionId===v.versionId));
+        const hasApprovedCutout=asset.versions.some(v=>['create-cutout','base-cleanup'].includes(v.recipe)&&asset.decisions.some(d=>d.action==='accept'&&d.versionId===v.versionId&&d.baseReview?.sourceSha256===v.sha256&&d.plantOnlyBaseConfirmed));
         $('plant-cutout-controls').hidden=fromQueue||(asset.generatedCutout&&(!hasApprovedCutout||candidate.versionId===asset.originalVersionId));
         $('plant-zoom-label').hidden=false;
         $('plant-reset-view').hidden=false;
+        const cleanable=candidate.fileName.endsWith('.png')&&(!asset.generatedCutout||isCandidate);
+        if(cleanable){
+          $('plant-base-controls').hidden=false;
+          $('plant-base-remove').disabled=false;
+          baseNeedsConfirmation=needsBase;
+          $('plant-base-confirm-label').hidden=!needsBase;
+          status('plant-base-status',needsBase?'Checking the base for exposed roots or soil…':'Trace unwanted base material to make a separate local candidate.');
+          if(needsBase){
+            try{
+              const audit=await api.plantBaseAudit(asset.assetId,candidate.versionId);
+              if(current!==epoch)return;
+              baseReady=audit.status!=='base-risk';
+              status('plant-base-status',baseReady?'Inspect the crown, roots and ground. The color screen cannot certify a clean base.':'Possible root ball or earthy base detected. Remove it or regenerate before accepting.');
+            }catch(error){if(current!==epoch)return;baseReady=false;status('plant-base-status',error.message);}
+          }
+        }
       }else if(parent.fileName.endsWith('.glb')){
         const results=await Promise.allSettled([parse(before.bytes),isCandidate?parse(after.bytes):null]);
         const models=results.map(r=>r.status==='fulfilled'?r.value?.scene:null);
@@ -187,7 +209,8 @@ export function createPlantController(api, navigate){
       const resolution = candidate.recipe==='upscale' && candidate.evidence?.dimensions && candidate.evidence?.sourceDimensions ? `Resolution ${candidate.evidence.sourceDimensions.join(' × ')} → ${candidate.evidence.dimensions.join(' × ')}. Local resampling preserves source opacity at the new scale. ` : '';
       status('plant-evidence',isCandidate?`Compared ${labelVersion(parent)} → ${labelVersion(candidate)}. ${resolution}${candidate.evidence?.preservedNonJsonChunksSha256?'Binary geometry and non-material data preserved. ':''}${state}`:'Original version verified.');
       $('plant-keep').disabled=!isCandidate||Boolean(decision)||candidate.versionId===asset.acceptedVersionId;
-      $('plant-accept').disabled=!isCandidate||Boolean(decision);
+      baseCandidateEligible=isCandidate&&!decision;
+      $('plant-accept').disabled=!baseCandidateEligible||(baseNeedsConfirmation&&(!baseReady||!$('plant-base-confirm').checked));
       $('plant-rollback').disabled=asset.acceptedVersionId===asset.originalVersionId;
     }catch(error){
       if(current===epoch){clearPreview();status('plant-evidence',`Preview unavailable: ${error.message||error}`);}
@@ -289,6 +312,50 @@ export function createPlantController(api, navigate){
     }catch{} // The candidate request itself reports terminal failures.
   }
 
+  function openBaseEditor(){
+    if(!selected||busy)return;
+    const asset=selected,parentVersionId=versionId;
+    const original=$('plant-after').querySelector('img')||$('plant-before').querySelector('img');
+    if(!original||!original.naturalWidth)return;
+    const dialog=element('dialog');dialog.className='plant-base-dialog';
+    const heading=element('h3','Remove unwanted base');
+    const help=element('p','Click around the roots or soil to trace the removal area. Trace the natural crown carefully.','muted');
+    const info=element('p','Draw at least three points. Only the selected alpha will change.','muted');info.setAttribute('role','status');
+    const canvas=element('canvas');
+    const scale=Math.min(1,760/original.naturalWidth,560/original.naturalHeight);
+    canvas.width=Math.max(1,Math.round(original.naturalWidth*scale));canvas.height=Math.max(1,Math.round(original.naturalHeight*scale));
+    canvas.setAttribute('aria-label','Click around the unwanted plant base');
+    const context=canvas.getContext('2d');let points=[],regions=[];
+    function draw(){
+      context.clearRect(0,0,canvas.width,canvas.height);context.drawImage(original,0,0,canvas.width,canvas.height);
+      for(const region of [...regions,points]){
+        if(!region.length)continue;context.beginPath();region.forEach(([x,y],i)=>i?context.lineTo(x*canvas.width,y*canvas.height):context.moveTo(x*canvas.width,y*canvas.height));
+        if(region.length>=3){context.closePath();context.fillStyle='rgba(127,184,255,.28)';context.fill();}
+        context.strokeStyle='#7fb8ff';context.lineWidth=2;context.stroke();
+        for(const [x,y] of region){context.beginPath();context.arc(x*canvas.width,y*canvas.height,3,0,Math.PI*2);context.fillStyle='#7fb8ff';context.fill();}
+      }
+    }
+    const row=element('div',undefined,'row');
+    const addRegion=action('Add region',()=>{if(points.length<3||regions.length>=7){info.textContent='Draw three or more points around each unwanted region.';return;}regions.push(points);points=[];draw();});
+    const undo=action('Undo point',()=>{if(points.length)points.pop();else if(regions.length)points=regions.pop();draw();});
+    const cancel=action('Cancel',()=>dialog.close());
+    const apply=element('button','Create cleanup candidate','primary');apply.type='button';
+    canvas.onclick=event=>{if(points.length>=128)return;const rect=canvas.getBoundingClientRect();points.push([(event.clientX-rect.left)/rect.width,(event.clientY-rect.top)/rect.height]);draw();};
+    apply.onclick=async()=>{
+      const polygons=[...regions,...(points.length>=3?[points]:[])];
+      if(!polygons.length||points.length>0&&points.length<3){info.textContent='Draw at least three points to enclose the unwanted base.';return;}
+      apply.disabled=true;cancel.disabled=true;busy=true;setJobControls();info.textContent='Creating a local alpha-only cleanup…';
+      try{
+        const result=await api.plantBaseClean(asset.assetId,parentVersionId,polygons);
+        const created=result.versions.at(-1);dialog.close();
+        if(activePage==='enhance'&&selected?.assetId===asset.assetId&&versionId===parentVersionId){selected=result;versionId=created.versionId;versions();await compare();status('plant-job-status','Review the cleaned base before accepting.');}
+      }catch(error){info.textContent=error.message;apply.disabled=false;cancel.disabled=false;}
+      finally{busy=false;setJobControls();}
+    };
+    dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    row.append(cancel,undo,addRegion,apply);dialog.append(heading,help,canvas,info,row);document.body.append(dialog);draw();dialog.showModal();
+  }
+
   async function runCandidate(recipe){
     if(!selected||busy)return;
     const asset=selected;
@@ -369,6 +436,12 @@ export function createPlantController(api, navigate){
   $('plant-run-restore').onclick=()=>runCandidate('restore');
   $('plant-run-upscale').onclick=()=>runCandidate('upscale');
   $('plant-run-regenerate').onclick=()=>runCandidate('regenerate');
+  $('plant-base-confirm').onchange=()=>{
+    $('plant-accept').disabled=!baseCandidateEligible||(baseNeedsConfirmation&&(!baseReady||!$('plant-base-confirm').checked));
+    if(choice==='accept'&&!$('plant-base-confirm').checked)choice=null;
+    setChoices();
+  };
+  $('plant-base-remove').onclick=()=>openBaseEditor();
   $('plant-keep').onclick=()=>choose('reject');
   $('plant-accept').onclick=()=>choose('accept');
   function choose(next){choice=next;setChoices();}
@@ -378,7 +451,7 @@ export function createPlantController(api, navigate){
     const assetId=selected.assetId,candidateId=versionId,decision=choice;
     savingDecision=true;setChoices();
     try{
-      const result=await api.plantDecision(assetId,candidateId,decision);
+      const result=await api.plantDecision(assetId,candidateId,decision,$('plant-base-confirm').checked);
       if(activePage==='enhance'&&selected?.assetId===assetId&&versionId===candidateId){
         selected=result;await compare();
         status('plant-job-status','Review decision saved.');
