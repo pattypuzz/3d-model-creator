@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { crc32, deflateSync } = require('node:zlib');
-const { prepareCreation, publishCreation } = require('../lib/plantCreate');
+const { prepareCreation, loadCreationReference, publishCreation } = require('../lib/plantCreate');
 const { PlantWorkspace } = require('../lib/plantEnhancement');
 const { exportAccepted } = require('../lib/plantExport');
 
@@ -40,6 +40,18 @@ test('exact catalog identity stays associated and invalid requests fail', async(
   const fern=await prepareCreation({catalogSlug:'test-fern'},async()=>({...record,slug:'test-fern',category:'fern',visualTraits:{form:'Rosette'}}));
   assert.match(fern.prompt,/stated Rosette form/);
   assert.doesNotMatch(fern.prompt,/full spreading mat/);
+  const available={...record,assets:[{kind:'cutout',available:true,license:'owned',assetId:'ref-cutout',primary:true}]};
+  const guided=await prepareCreation({catalogSlug:record.slug,size:1024},async()=>available);
+  assert.equal(guided.referenceAssetId,'ref-cutout');
+  assert.match(guided.prompt,/exact supplied photograph/);
+  const reference=await loadCreationReference(guided,async (slug,id)=>{
+    assert.equal(slug,record.slug);assert.equal(id,'ref-cutout');
+    return {bytes:fixture(true),ext:'.png',metadata:{catalogAssetId:id,catalogRecordId:slug,license:'owned',botanicalName:record.botanicalName,catalogUpdateTime:record.updateTime,sourceUri:'gs://authorized/reference.png'}};
+  });
+  assert.equal(reference.provenance.catalogRecordId,record.slug);
+  assert.equal(reference.provenance.sourceSha256.length,64);
+  await assert.rejects(loadCreationReference(guided,async()=>({bytes:fixture(true),ext:'.png',metadata:{catalogAssetId:'other',catalogRecordId:record.slug,license:'owned'}})),/could not be verified/);
+  assert.equal((await prepareCreation({catalogSlug:record.slug,referenceMode:'description'},async()=>available)).referenceAssetId,null);
   await assert.rejects(prepareCreation({catalogSlug:record.slug,botanicalName:'Wrong species'},async()=>record),/differs/);
   await assert.rejects(prepareCreation({botanicalName:'Species',size:1024}),/visible plant form/);
   await assert.rejects(prepareCreation({catalogSlug:record.slug,size:2048},async()=>record),/1024 or 1536/);

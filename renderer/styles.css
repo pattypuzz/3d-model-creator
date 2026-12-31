@@ -719,3 +719,10 @@ hr {
 .plant-base-dialog::backdrop { background:rgba(17,20,24,.8); }
 .plant-base-dialog canvas { display:block; max-width:100%; max-height:58vh; object-fit:contain; background:#15191e; border-radius:8px; cursor:crosshair; }
 .plant-base-dialog .row { flex-wrap:wrap; gap:8px; }
+
+/* Creation is a local 2D workflow; the shared 3D canvas stays intact when hidden. */
+#create-cutout-panel { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line); }
+#create-cutout-fields { margin-top: 12px; }
+#create-cutout-notes { width: 100%; resize: vertical; min-height: 76px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); font: inherit; }
+.cutout-creation-active #view, .cutout-creation-active .stage .hint, .cutout-creation-active #stageEmpty { visibility: hidden; }
+#cutout-stage-empty[hidden] { display: none; }

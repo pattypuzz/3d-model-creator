@@ -91,6 +91,7 @@
             <input id="create-cutout-botanical" type="text" maxlength="200" placeholder="Genus species and cultivar"/>
             <label for="create-cutout-notes">Appearance notes</label>
             <textarea id="create-cutout-notes" maxlength="1500" rows="3" placeholder="Describe the visible habit, leaves, flowers and form; required without a record."></textarea>
+            <label class="check"><input id="create-cutout-reference" type="checkbox" checked/> Use owned catalog cutout as a guide when available</label>
             <label for="create-cutout-size">Image size</label>
             <select id="create-cutout-size"><option value="1024">1024 × 1024</option><option value="1536">1536 × 1536</option></select>
             <button id="create-cutout" class="ghost">Create cutout for review</button>
@@ -165,6 +166,7 @@
       <section class="stage">
         <canvas id="view"></canvas>
         <div class="hint">drag to orbit &middot; scroll to zoom</div>
+        <div id="cutout-stage-empty" class="stage-empty" hidden><p>New plant cutout</p><p class="muted">Create a candidate, then compare its whole plant, edges and natural base in Review.</p></div>
         <div id="stageEmpty" class="stage-empty">
           <p>Your 3D preview appears here.</p>
           <p class="muted">Pick an image or type a prompt, then Generate 3D — or open one from the Library.</p>

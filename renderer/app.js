@@ -23,6 +23,11 @@ let plantController;
 let growthController;
 let animationController;
 let materialController;
+function syncCutoutStage() {
+  const active = document.querySelector('.tab.active')?.dataset.tab === 'generate' && $('create-cutout-panel').open;
+  $('workspace').classList.toggle('cutout-creation-active', Boolean(active));
+  $('cutout-stage-empty').hidden = !active;
+}
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   const inWorkspace = name === 'generate' || name === 'library';
@@ -45,6 +50,7 @@ function showTab(name) {
   $('view-material-studio').classList.toggle('active', name === 'material');
   if (name === 'material') materialController?.show();
   else materialController?.hide();
+  syncCutoutStage();
   if (inWorkspace) resize();
   if (name === 'settings') { refreshKeyStatus(); refreshPlantEngines(); }
   if (name === 'library') refreshLibrary();
@@ -331,12 +337,15 @@ $('conceptBtn').addEventListener('click', async () => {
 });
 
 // A catalog record may prefill the local generation request. It is read again by the main process.
+$('create-cutout-panel').addEventListener('toggle', syncCutoutStage);
 window.addEventListener('plant-create-cutout', event => {
   showTab('generate');
   $('create-cutout-panel').open = true;
   $('create-cutout-slug').value = event.detail.slug;
   $('create-cutout-botanical').value = event.detail.botanicalName || '';
   $('create-cutout-notes').value = '';
+  $('create-cutout-reference').checked = true;
+  syncCutoutStage();
   $('create-cutout-status').textContent = 'Review the selected identity. Add appearance notes if needed.';
   $('create-cutout-notes').focus();
 });
@@ -352,6 +361,7 @@ $('create-cutout').addEventListener('click', async () => {
       catalogSlug:$('create-cutout-slug').value.trim(),
       botanicalName:$('create-cutout-botanical').value.trim(),
       notes:$('create-cutout-notes').value.trim(),
+      referenceMode:$('create-cutout-reference').checked?'auto':'description',
       size:Number($('create-cutout-size').value),
     });
     status.textContent = 'New cutout ready. Verify its botanical identity and natural base in Review.';
