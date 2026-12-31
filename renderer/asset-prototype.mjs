@@ -134,6 +134,33 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     check(total === rep.rawBytes, 'Representation is incomplete.');
   }
   check(links.every(id => ids.has(id)) && referenced.size === Object.keys(manifest.blobs).length, 'Missing dependency or unreferenced resource.');
+  const assemblies=manifest.assemblies ?? [];
+  check(Array.isArray(assemblies) && assemblies.length<=MAX_REPRESENTATIONS,'Invalid assemblies.');
+  const assemblyIds=new Set();
+  const vector=(value,count)=>Array.isArray(value) && value.length===count && value.every(Number.isFinite);
+  for (const assembly of assemblies) {
+    check(validLabel(assembly?.id) && !assemblyIds.has(assembly.id) && assembly.units==='m' &&
+      Array.isArray(assembly.instances) && assembly.instances.length>0 && assembly.instances.length<=MAX_CHUNKS &&
+      Array.isArray(assembly.constraints),'Invalid or duplicate assembly.');
+    assemblyIds.add(assembly.id);
+    const instanceIds=new Set();
+    for (const instance of assembly.instances) {
+      check(validLabel(instance?.id) && !instanceIds.has(instance.id) && ids.has(instance.representationId) &&
+        vector(instance.translationM,3) && vector(instance.rotationQuaternion,4) &&
+        Math.abs(Math.hypot(...instance.rotationQuaternion)-1)<1e-6 &&
+        vector(instance.scale,3) && instance.scale.every(value=>value>0),'Invalid assembly instance.');
+      instanceIds.add(instance.id);
+    }
+    check(assembly.constraints.every(constraint=>constraint?.status==='unverified' && constraint.evidence!==undefined),
+      'Unsupported assembly constraint certification.');
+  }
+  if(manifest.contentRevision!==undefined) {
+    const content={schema:manifest.schema,version:manifest.version,assetId:manifest.assetId,name:manifest.name,
+      representations:manifest.representations.map(({chunks,...rep})=>rep),assemblies};
+    check(HASH.test(manifest.contentRevision) && await digest(encoder.encode(canonical(content)))===manifest.contentRevision,
+      'Content revision integrity check failed.');
+  }
+
   const cache = new Map();
   const inFlight = new Map();
   const cacheLimit = 64 * 1024 * 1024;
@@ -185,6 +212,13 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
         rep.format===format && (request.role===undefined || rep.role===request.role));
       check(matches.length===1,matches.length ? 'Ambiguous representation.' : 'Requested representation is unavailable.');
       return {...structuredClone(matches[0]),status:'research-preview'};
+    },
+    selectAssembly(id) {
+      const assembly=assemblies.find(item=>item.id===id);
+      check(assembly,'Requested assembly is unavailable.');
+      const result=structuredClone(assembly);
+      return {...result,status:'research-preview',instances:result.instances.map(instance=>({...instance,
+        representation:{...structuredClone(manifest.representations.find(rep=>rep.id===instance.representationId)),status:'research-preview'}}))};
     },
     async restore(id) {
       const rep = manifest.representations.find(item => item.id === id);
