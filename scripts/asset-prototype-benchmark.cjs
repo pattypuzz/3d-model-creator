@@ -173,6 +173,7 @@ async function main() {
     }
   }
   if (flags.includes('--detail')) {
+    const report=JSON.parse(fs.readFileSync(reportPath,'utf8'));
     const {optimizeGlb}=await import('../lib/optimize.mjs');
     report.methods.detail='Opt-in conservative optimizer: preserve full texture source, no flatten/join, locked borders and protected animated meshes. Rendered pixel errors measured against original; exact equality is not required for this derivative.';
     for (const [index,family] of report.families.entries()) {
