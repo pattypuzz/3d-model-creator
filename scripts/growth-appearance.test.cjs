@@ -302,3 +302,28 @@ test('positive matched age evidence is required even when shapes differ; generic
   job.sourceSha256='8755dfdec8986bb3bd6365c2ed637c05a43b87a9bc7972154c0e4202f0e0ff6c';service.applyOwnerVisualHolds(job);
   assert.match(stage.ownerVisualHold,/generic growth cannot clear/);
 });
+
+test('geometry metrics require byte binding, view aggregates and exact chronological predecessor',()=>{
+  const {validVisualGeometryMetrics}=require('../lib/plantGrowth');
+  const source='a'.repeat(64), first='b'.repeat(64), second='c'.repeat(64);
+  const views=Object.fromEntries(['front','side','top'].map(name=>[name,{occupiedPixels:1024,coverage:.25,porosity:.5,projectedAreaM2:1}]));
+  const metrics={version:'geometry-silhouette-v1',sourceSha256:source,candidateSha256:first,gridSize:64,
+    limitation:'Geometry only.',normalized:{views,scaleM:2,meanCoverage:.25,meanPorosity:.5},comparison:null};
+  assert.ok(validVisualGeometryMetrics(metrics,source,first));
+  assert.equal(validVisualGeometryMetrics(metrics,source,second),false);
+  const prior={key:'year1',candidateSha256:first,visualGeometryMetrics:metrics};
+  const later={...metrics,candidateSha256:second,comparison:{previousStage:'year1',previousCandidateSha256:first,
+    views:Object.fromEntries(Object.keys(views).map(name=>[name,{iou:1,coverageDelta:0,projectedAreaDeltaM2:0}])),
+    minIoU:1,meanIoU:1,maxIoU:1}};
+  assert.ok(validVisualGeometryMetrics(later,source,second,prior));
+  assert.equal(validVisualGeometryMetrics({...later,comparison:{...later.comparison,meanIoU:.5}},source,second,prior),false);
+  assert.equal(validVisualGeometryMetrics(later,source,second,{...prior,key:'year3'}),false);
+  const service=new (require('../lib/growthWorkspace').GrowthWorkspace)('/private/tmp');
+  const stage={key:'year1',evidence:{key:'year1',sourceSha256:source,candidateSha256:first,visualGeometryMetrics:metrics}};
+  const job={schema:1,sourceSha256:source,stages:[stage],evidence:{stages:[stage.evidence]}};
+  service.applyOwnerVisualHolds(job);
+  assert.match(stage.ownerVisualHold,/technical geometry check/);
+  stage.evidence={...stage.evidence,visualGeometryMetrics:{...metrics,candidateSha256:second}};
+  service.applyOwnerVisualHolds(job);
+  assert.match(stage.ownerVisualHold,/lacks verified visual geometry/);
+});
