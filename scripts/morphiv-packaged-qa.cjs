@@ -68,6 +68,7 @@ async function makeBoulder(file, io, Document, secondary = false) {
     const identity = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, profile: app.getPath('userData'), package: app.getAppPath() }));
     assert.equal(identity.packaged, true);
     assert.equal(identity.profile, profile);
+    identity.asarSHA256 = sha(await fs.readFile(identity.package));
     record('signed package isolated', identity);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 860));
 
@@ -195,13 +196,31 @@ async function makeBoulder(file, io, Document, secondary = false) {
         const cards = [...document.querySelectorAll('.me-columns > *')].map(rect);
         const toolbar = [...document.querySelectorAll('.me-toolbar button')].map(rect);
         const outputs = [...document.querySelectorAll('.me-outputs button')].map(rect);
-        return { width: innerWidth, height: innerHeight, cards, toolbar, outputs };
+        const navigation = [...document.querySelectorAll('.tabs [data-tab]')].map(button => ({
+          name: button.textContent, ...rect(button),
+        }));
+        const tabs = document.querySelector('.tabs');
+        return { width: innerWidth, height: innerHeight, cards, toolbar, outputs, navigation,
+          navigationScrollWidth: tabs.scrollWidth, navigationClientWidth: tabs.clientWidth };
       });
       assert.ok(info.cards[1].width > 300);
       for (const row of [info.cards, info.toolbar, info.outputs]) {
         for (let i = 0; i < row.length; i++) {
           assert.ok(row[i].x >= -1 && row[i].right <= info.width + 1, 'Horizontal overflow');
           if (i) assert.ok(row[i - 1].right <= row[i].x + 1, 'Controls overlap');
+        }
+      }
+      assert.equal(info.navigation.length, 10);
+      assert.ok(info.navigationScrollWidth <= info.navigationClientWidth + 1, 'Navigation requires horizontal scrolling');
+      for (const button of info.navigation) {
+        assert.ok(button.width > 25 && button.height > 20, 'Navigation button hidden or collapsed');
+        assert.ok(button.x >= 0 && button.y >= 0 && button.right <= info.width + 1 && button.bottom <= info.height + 1, 'Navigation button outside viewport: ' + button.name);
+      }
+      for (let i = 0; i < info.navigation.length; i++) {
+        for (let j = i + 1; j < info.navigation.length; j++) {
+          const a = info.navigation[i], b = info.navigation[j];
+          assert.ok(a.right <= b.x + 1 || b.right <= a.x + 1 || a.bottom <= b.y + 1 || b.bottom <= a.y + 1,
+            'Navigation buttons overlap: ' + a.name + ' / ' + b.name);
         }
       }
       return info;
@@ -233,7 +252,8 @@ async function makeBoulder(file, io, Document, secondary = false) {
     await assert.rejects(fs.access(path.join(profile, 'keys.enc')), { code: 'ENOENT' });
     await fill('prompt', 'A small limestone boulder');
     await click('generate');
-    await waitStatus(/Save your fal\.ai key in Settings/);
+    const noKeyStatus = await waitStatus(/Save your fal\.ai key in Settings/);
+    assert.doesNotMatch(noKeyStatus, /Error invoking remote method/);
     const noKeyProjects = await page.evaluate(() => window.gen3d.morphivList());
     for (const project of noKeyProjects) {
       const saved = await page.evaluate(id => window.gen3d.morphivOpen(id), project.id);
@@ -278,16 +298,19 @@ async function makeBoulder(file, io, Document, secondary = false) {
     await assertFullyFramed('height edit');
     await shot('model-editor-height');
     await tool('translate');
+    assert.equal(await loc('selection').isVisible(), false, 'Selection tag must not cover move gizmo');
     await fill('x', 0.25);
     await fill('y', 0);
     await fill('z', -0.1);
     vector((await edit('transform', 'set-transform', rootId)).operation.translation, [0.25, 0, -0.1]);
     await tool('rotate');
+    assert.equal(await loc('selection').isVisible(), false, 'Selection tag must not cover rotation gizmo');
     await fill('x', 0);
     await fill('y', 20);
     await fill('z', 0);
     await edit('transform', 'set-transform', rootId);
     await tool('scale');
+    assert.equal(await loc('selection').isVisible(), false, 'Selection tag must not cover scale gizmo');
     await fill('x', 1.7);
     await fill('y', 1.7);
     await fill('z', 1.7);
@@ -296,6 +319,8 @@ async function makeBoulder(file, io, Document, secondary = false) {
     await shot('model-editor-transform');
 
     await tool('select');
+    assert.equal(await loc('selection').isVisible(), true);
+    record('selection tag stays clear of transform gizmos');
     await click('parts-toggle');
     await loc('parts').selectOption(meshId);
     assert.equal(await loc('inspect-name').innerText(), 'Stone surface');
@@ -551,6 +576,38 @@ async function makeBoulder(file, io, Document, secondary = false) {
       record('real owner GLB native import', { source: realState.doc.sources[0].sha256, name: realState.doc.name });
       await shot('model-editor-real-plant');
     }
+    // Exercise an archive produced externally by the actual agent CLI, when provided.
+    const externalArchive = process.env.MORPHIV_QA_EXTERNAL_ARCHIVE;
+    if (externalArchive) {
+      const archiveSemantic = JSON.parse(restoreRepresentation(externalArchive, 'semantic').toString());
+      assert.equal(archiveSemantic.revision, process.env.MORPHIV_QA_EXTERNAL_REVISION);
+      await pick(externalArchive);
+      await click('open-archive');
+      await waitStatus(/Saved model opened/);
+      const externallyOpened = await current();
+      assert.deepEqual(externallyOpened.doc, archiveSemantic);
+      const actualSources = activeSourceIds(externallyOpened.doc);
+      assert.equal(actualSources.length, 3);
+      assert.equal(await objects().count(), 3);
+      for (const source of externallyOpened.doc.sources) {
+        assert.equal(sha(restoreRepresentation(externalArchive, 'source-' + source.id)), source.sha256);
+        assert.equal(sha(await fs.readFile(path.join(externallyOpened.directory, 'sources', source.sha256 + '.glb'))), source.sha256);
+      }
+      const preview = await currentPreview();
+      assert.ok(preview.bounds && preview.components.length >= 6);
+      if (process.env.MORPHIV_QA_EXTERNAL_BOUNDS) {
+        const expectedBounds = JSON.parse(process.env.MORPHIV_QA_EXTERNAL_BOUNDS);
+        vector(preview.bounds.min, expectedBounds.min);
+        vector(preview.bounds.max, expectedBounds.max);
+      }
+      await click('fit');
+      await shot('model-editor-external-agent-scene');
+      record('actual external agent archive opens with all three active sources', {
+        revision: externallyOpened.doc.revision, sources: externallyOpened.doc.sources.map(source => source.sha256),
+        bounds: preview.bounds,
+      });
+    }
+
     // Actual connected catalog search and import. No fetch or asset backend is replaced.
     await click('new');
     await waitStatus(/New editable model/);
