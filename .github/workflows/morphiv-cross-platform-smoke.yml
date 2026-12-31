@@ -1,0 +1,65 @@
+name: Morphiv cross-platform smoke
+
+on:
+  push:
+    branches:
+      - 'qa/morphiv-cross-platform-*'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-and-reader:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+            executable: dist/linux-unpacked/3d-model-creator
+          - os: windows-2025
+            target: win
+            executable: dist/win-unpacked/3D Model Creator.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact product candidate
+        shell: bash
+        run: |
+          candidate=b5cda53555792842cbfac351974d2a816eb3fca9
+          git merge-base --is-ancestor "$candidate" HEAD
+          git diff --exit-code "$candidate" HEAD -- . \
+            ':(exclude).github/workflows/morphiv-cross-platform-smoke.yml' \
+            ':(exclude)scripts/morphiv-cross-platform-smoke.mjs'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        id: dependencies
+        run: npm ci --no-fund
+      - name: Portable semantic unit checks
+        run: node --test scripts/morphiv-semantic.test.cjs scripts/morphiv-model.test.mjs
+      - name: Build unpacked x64 package (no publication)
+        id: package
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: npx --no-install electron-builder --${{ matrix.target }} --dir --x64 --publish never
+      - name: Actual packaged editor smoke (Linux virtual display)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'Linux' }}
+        run: xvfb-run -a node scripts/morphiv-cross-platform-smoke.mjs desktop "${{ matrix.executable }}"
+      - name: Actual packaged editor smoke (Windows)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'Windows' }}
+        run: node scripts/morphiv-cross-platform-smoke.mjs desktop "${{ matrix.executable }}"
+      - name: Install Chromium for independent web reader
+        id: browser
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: npx --no-install playwright-core install chromium
+      - name: Restore synthetic semantic archive in Node and Chromium
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: node scripts/morphiv-cross-platform-smoke.mjs reader
