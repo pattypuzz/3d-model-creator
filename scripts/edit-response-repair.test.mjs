@@ -42,3 +42,15 @@ test('empty and malformed sample sets fail closed', () => {
   assert.throws(() => selectRepair({ views: [{ width: 1, height: 1, raw: [0], proxy: [0] }],
     controls: 1, referenceTriangles: [2], proxyTriangles: [1] }), /no editable foreground/);
 });
+
+// The original aggregate gate could accept an entirely missing tiny control.
+test('isolated small-control gate prevents hiding a deleted editable part behind permanent coverage', () => {
+  const raw = new Uint8Array(128), proxy = new Uint8Array(128), permanent = new Uint8Array(128);
+  raw.fill(1, 0, 4); proxy.fill(0, 0, 4); permanent.fill(1, 4);
+  const result = selectRepair({ views:[{width:16,height:8,raw,proxy,permanent}], controls:1,
+    referenceTriangles:[8], proxyTriangles:[2], minimumOccupied:64 });
+  assert.equal(result.selected.mask,1);
+  assert.equal(result.choices[0].restGlobalWorst,4/128);
+  assert.equal(result.choices[0].controlIoUPass,false);
+  assert.equal(result.choices[0].feasible,false);
+});

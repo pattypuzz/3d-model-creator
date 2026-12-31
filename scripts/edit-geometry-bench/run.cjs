@@ -2,7 +2,7 @@
  * node scripts/edit-geometry-bench/run.cjs MANIFEST_JSON NEW_OUTPUT_DIR
  * Manifest fields: {models:[{id,original,reference,controls:[nodeNames],
  * profiles:[{id,file,uneditedOnly?}]}], resolution?:256,
- * viewSet?:'training'|'heldout'|'all', thresholds?:{foregroundMAE,
+ * viewSet?:'training'|'heldout'|'confirmation'|'all', thresholds?:{foregroundMAE,
  * foregroundIoU,globalDisagreement,localDisagreement,minTilePixels}}
  * Input GLB paths are resolved relative to the manifest. Binary mask files in
  * the report contain one little-endian uint16 per sample, lower-left origin,
@@ -46,15 +46,15 @@ function readManifest() {
   const resolution=source.resolution ?? 256;
   if (!Number.isInteger(resolution) || resolution<128 || resolution>1024) throw new Error('resolution must be an integer from 128 to 1024');
   const viewSet=source.viewSet ?? 'all';
-  if (!['training','heldout','all'].includes(viewSet)) throw new Error('viewSet must be training, heldout, or all');
-  const thresholds={foregroundMAE:4,foregroundIoU:0.97,globalDisagreement:0.035,localDisagreement:0.15,minTilePixels:64,...source.thresholds};
+  if (!['training','heldout','confirmation','all'].includes(viewSet)) throw new Error('viewSet must be training, heldout, confirmation, or all');
+  const thresholds={foregroundMAE:4,foregroundIoU:0.97,globalDisagreement:0.035,localDisagreement:0.15,minTilePixels:64,controlIoU:0.90,revealedIoU:0.90,minRevealPixels:64,localColorMAE:12,localColorIoU:0.90,sparseCoverageMismatch:4,...source.thresholds};
   // These alternate field names accommodate earlier experiment manifests.
   if (source.colorThreshold!==undefined) thresholds.foregroundMAE=source.colorThreshold;
   if (source.iouThreshold!==undefined) thresholds.foregroundIoU=source.iouThreshold;
   if (source.visibilityThreshold!==undefined) thresholds.globalDisagreement=source.visibilityThreshold;
-  for (const key of ['foregroundIoU','globalDisagreement','localDisagreement']) if (!(Number.isFinite(thresholds[key]) && thresholds[key]>=0 && thresholds[key]<=1)) throw new Error(`Invalid ${key}`);
-  if (!(Number.isFinite(thresholds.foregroundMAE) && thresholds.foregroundMAE>=0 && thresholds.foregroundMAE<=255)) throw new Error('Invalid foregroundMAE');
-  if (!(Number.isInteger(thresholds.minTilePixels) && thresholds.minTilePixels>=1)) throw new Error('Invalid minTilePixels');
+  for (const key of ['foregroundIoU','globalDisagreement','localDisagreement','controlIoU','revealedIoU','localColorIoU']) if (!(Number.isFinite(thresholds[key]) && thresholds[key]>=0 && thresholds[key]<=1)) throw new Error(`Invalid ${key}`);
+  for (const key of ['foregroundMAE','localColorMAE']) if (!(Number.isFinite(thresholds[key]) && thresholds[key]>=0 && thresholds[key]<=255)) throw new Error(`Invalid ${key}`);
+  for (const key of ['minTilePixels','minRevealPixels','sparseCoverageMismatch']) if (!(Number.isInteger(thresholds[key]) && thresholds[key]>=1)) throw new Error(`Invalid ${key}`);
   if (!Array.isArray(source.models)||!source.models.length) throw new Error('Manifest must declare models');
   const models=source.models.map(model=>{
     const id=requireId(model.id,'model');
@@ -111,13 +111,14 @@ async function main() {
   ]);
   const three=fs.realpathSync(path.join(__dirname,'../../node_modules/three'));
   for (const relative of allowedThreeFiles) routes.set(`/three/${relative}`,fs.realpathSync(path.join(three,relative)));
-  const report={schemaVersion:1,manifest:path.resolve(manifestPath),options,methods:{
+  const report={schemaVersion:2,gateVersion:'edit-aware-fidelity-v2',manifest:path.resolve(manifestPath),options,methods:{
     maskEncoding:'one little-endian uint16 per pixel, bottom row first; bit i = controls[i]; bit n = permanent coverage',
     coverage:'single binary samples at fixed resolution, drawn independently using original alpha factors, UVs, decoded textures and MASK discard; unknown BLEND/transmission unsupported',
     visibility:'all hide subsets; subset zeta of raw, candidate and union blocker histograms; background-visible XOR and newly-revealed XOR; denominator is pixels covered by either model before edits',
-    local:'8x8 grid, minimum occupied pixels per tested tile, exact same subset test per tile',
-    color:'actual lit color renders at independently predeclared positions, including a control-focused closeup; RGB MAE over union of independently rasterized foreground, foreground IoU over same masks; raw original-to-partitioned baseline parity required',
-    sampling:'static GLB geometry at authored pose; training and heldout sets are disjoint and predetermined, source frame fixed, edit sequence chosen using only training reference control coverage',
+    local:'8x8 grid with min occupied samples and exact subset test, including sparse occupied tiles: reject >=4 coverage-XOR samples by default; direct per-control IoU and revealed-only IoU gate on sufficiently sampled reveals',
+    color:'actual lit color renders at independently predeclared positions, including a control-focused closeup; RGB MAE over union of independently rasterized foreground, foreground IoU over same masks; global and tilewise MAE/IoU plus sparse coverage-XOR gate; all singles and selected pair hide/reveal sequences; exact independent raw repeat and original-to-partitioned baseline parity required',
+    sampling:'static GLB geometry at authored pose; training, heldout, and confirmation sets are disjoint and predetermined, source frame fixed, edit sequence chosen using only training reference control coverage',
+    negatives:'An actual enlarged/translated control must fail both visibility and rendered color; actual omission of the smallest reference-visible control must independently fail direct control IoU',
     limits:'Geometric screen visibility only, no inferred physics or receiver ordering; binary masks reject BLEND; results apply to sampled camera positions, not continuous directions',
   },models:[]};
   const saveReport=()=>fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(report,null,2));
@@ -167,8 +168,8 @@ async function main() {
       } catch(error) {result={id:model.id,controls:model.controls,inputs:model,error:error.stack||String(error),pass:false};}
       report.models.push(result);
       saveReport();
-      if (result.error||!result.plantedMutation?.detected||result.profiles?.some(profile=>profile.error)) failure=true;
-      console.log(JSON.stringify({id:model.id,partitionParityPass:result.partitionParityPass,mutantDetected:result.plantedMutation?.detected,
+      if (result.error||!result.rawRepeatPass||!result.partitionParityPass||!result.plantedMutation?.detected||result.profiles?.some(profile=>profile.error)) failure=true;
+      console.log(JSON.stringify({id:model.id,partitionParityPass:result.partitionParityPass,rawRepeatPass:result.rawRepeatPass,mutantDetected:result.plantedMutation?.detected,
         profiles:result.profiles?.map(profile=>({id:profile.id,pass:profile.pass,error:profile.error})),error:result.error}));
       // Distinguish a rejected candidate (normal experiment result) from a
       // measurement fault or a planted mutant that the gate failed to catch.

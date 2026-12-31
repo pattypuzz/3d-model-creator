@@ -16,6 +16,11 @@ const HELDOUT_VISIBILITY_VIEWS = [
   {id:'heldout-fit-west', azimuth:3.11, elevation:0.10},
   {id:'heldout-fit-south', azimuth:5.71, elevation:0.45},
 ];
+const CONFIRMATION_VISIBILITY_VIEWS = [
+  {id:'confirmation-fit-low',azimuth:0.18,elevation:0.08},
+  {id:'confirmation-fit-high',azimuth:2.89,elevation:0.58},
+  {id:'confirmation-fit-diagonal',azimuth:4.89,elevation:0.24},
+];
 const TRAINING_COLOR_VIEWS = [
   {id:'training-wide', azimuth:0.81, elevation:0.29, light:0},
   {id:'training-rear', azimuth:3.83, elevation:0.37, light:1},
@@ -25,6 +30,11 @@ const HELDOUT_COLOR_VIEWS = [
   {id:'held-out-wide', azimuth:1.23, elevation:0.13, light:0},
   {id:'held-out-high', azimuth:5.09, elevation:0.52, light:1},
   {id:'held-out-close', azimuth:3.34, elevation:0.28, light:1, close:true},
+];
+const CONFIRMATION_COLOR_VIEWS = [
+  {id:'confirmation-wide',azimuth:1.85,elevation:0.21,light:2},
+  {id:'confirmation-high',azimuth:4.51,elevation:0.62,light:3},
+  {id:'confirmation-close',azimuth:0.97,elevation:0.46,light:2,close:true},
 ];
 const renderer = new THREE.WebGLRenderer({antialias:false, preserveDrawingBuffer:true});
 renderer.setPixelRatio(1);
@@ -44,9 +54,13 @@ const black = new THREE.Color(0);
 let resolution, target;
 
 function light(view) {
-  const preset = view.light === 1
-    ? {sky:0xd7eaff, ground:0x9a8876, fill:1.6, sun:0xffe6cc, key:2.5, position:[-4,3,-2]}
-    : {sky:0xe4ecff, ground:0xa5a191, fill:2.0, sun:0xfffaf0, key:2.7, position:[3,5,4]};
+  const lightPresets=[
+    {sky:0xe4ecff, ground:0xa5a191, fill:2.0, sun:0xfffaf0, key:2.7, position:[3,5,4]},
+    {sky:0xd7eaff, ground:0x9a8876, fill:1.6, sun:0xffe6cc, key:2.5, position:[-4,3,-2]},
+    {sky:0xf0f4ff, ground:0x8c9680, fill:1.3, sun:0xf4edda, key:3.1, position:[-3,2,5]},
+    {sky:0xd6deee, ground:0xc2ad93, fill:2.4, sun:0xffffff, key:1.9, position:[5,4,-3]},
+  ];
+  const preset=lightPresets[view.light ?? 0];
   fill.color.setHex(preset.sky); fill.groundColor.setHex(preset.ground); fill.intensity = preset.fill;
   key.color.setHex(preset.sun); key.intensity = preset.key; key.position.set(...preset.position);
 }
@@ -205,21 +219,21 @@ function maskPixels(model, predicate) {
   }
   return {mask,foreground};
 }
-function blockers(model, view, sourceFrame, closeFrame) {
+function blockers(model, view, sourceFrame, closeFrame, omittedControl = null) {
   aim(view,sourceFrame,closeFrame);
   activate(model);
   try {
     const codes = new Uint16Array(resolution * resolution);
     const partCoverage = [];
     for (let part=0; part<=model.controls.length; part++) {
-      const {mask,foreground} = maskPixels(model,control => control === part);
+      const {mask,foreground} = maskPixels(model,control => control === part && control !== omittedControl);
       partCoverage.push(foreground);
       for (let i=0; i<codes.length; i++) if (mask[i]) codes[i] |= 1<<part;
     }
     // A real all-parts render is an independent check on the per-mask union.
-    const combined = maskPixels(model,()=>true);
+    const combined = maskPixels(model,control=>control!==omittedControl);
     for (let i=0; i<codes.length; i++) if (Boolean(codes[i]) !== Boolean(combined.mask[i])) throw new Error('Independent blocker OR did not reproduce rendered full coverage');
-    if (!combined.foreground) throw new Error('No rendered model coverage');
+    if (!combined.foreground && omittedControl===null) throw new Error('No rendered model coverage');
     return {codes,partCoverage,foreground:combined.foreground};
   } finally { deactivate(model); }
 }
@@ -254,27 +268,40 @@ function compareRegion(a,b,n,x0,y0,x1,y1) {
     const visibleXor = hist[0][hide]+hist[1][hide]-2*hist[2][hide];
     const revealedXor = hist[3][hide]+hist[4][hide]-2*hist[5][hide];
     const revealedUnion=hist[3][hide]+hist[4][hide]-hist[5][hide];
-    rows.push({hide,visibleXor,revealedXor,revealedIoU:revealedUnion ? hist[5][hide]/revealedUnion : null,
+    rows.push({hide,visibleXor,revealedXor,revealedUnion,revealedIoU:revealedUnion ? hist[5][hide]/revealedUnion : null,
       disagreement:occupied ? Math.max(visibleXor,revealedXor)/occupied : 0,
       referenceVisible:hist[0][hide],candidateVisible:hist[1][hide],referenceRevealed:hist[3][hide],candidateRevealed:hist[4][hide]});
   }
   const worst = rows.reduce((best,row)=>row.disagreement>best.disagreement ? row : best,rows[0]);
   return {occupied,worst,rows};
 }
+function revealGate(rows,thresholds) {
+  const supported=rows.filter(row=>row.revealedUnion>=thresholds.minRevealPixels);
+  const tiny=rows.filter(row=>row.revealedUnion>0 && row.revealedUnion<thresholds.minRevealPixels);
+  const worst=supported.reduce((value,row)=>!value || row.revealedIoU<value.revealedIoU ? row : value,null);
+  return {tested:supported.length,tinyCases:tiny.length,tinyWorstXor:Math.max(0,...tiny.map(row=>row.revealedXor)),
+    worst,pass:!worst || worst.revealedIoU>=thresholds.revealedIoU};
+}
 function compareBlockers(ref,candidate,controls,thresholds) {
   const n=controls.length;
   const global=compareRegion(ref.codes,candidate.codes,n,0,0,resolution,resolution);
-  const tiles=[];
-  const tileSize=Math.max(16, Math.ceil(resolution/8));
-  let testedTiles=0, sparseTiles=0;
+  const tiles=[], sparse=[];
+  const tileSize=Math.ceil(resolution/8);
   for (let y=0;y<resolution;y+=tileSize) for (let x=0;x<resolution;x+=tileSize) {
-    const tile=compareRegion(ref.codes,candidate.codes,n,x,y,Math.min(x+tileSize,resolution),Math.min(y+tileSize,resolution));
-    if (tile.occupied < thresholds.minTilePixels) { if (tile.occupied) sparseTiles++; continue; }
-    testedTiles++;
-    tiles.push({x,y:resolution-Math.min(y+tileSize,resolution),occupied:tile.occupied,...tile.worst});
+    const bounds={x0:x,y0:y,x1:Math.min(x+tileSize,resolution),y1:Math.min(y+tileSize,resolution)};
+    const tile=compareRegion(ref.codes,candidate.codes,n,bounds.x0,bounds.y0,bounds.x1,bounds.y1);
+    if (!tile.occupied) continue;
+    const summary={x,y:resolution-bounds.y1,occupied:tile.occupied,...tile.worst,revealGate:revealGate(tile.rows,thresholds)};
+    if (tile.occupied<thresholds.minTilePixels) {
+      const mismatch=Math.max(...tile.rows.map(row=>Math.max(row.visibleXor,row.revealedXor)));
+      sparse.push({...summary,mismatch,pass:mismatch<thresholds.sparseCoverageMismatch});
+    } else {
+      tiles.push({...summary,pass:tile.worst.disagreement<=thresholds.localDisagreement && summary.revealGate.pass});
+    }
   }
   tiles.sort((a,b)=>b.disagreement-a.disagreement);
-  if (!testedTiles) throw new Error('No sufficiently occupied visibility tiles for local gate');
+  sparse.sort((a,b)=>b.mismatch-a.mismatch);
+  if (!tiles.length && !sparse.length) throw new Error('No occupied visibility tiles for local gate');
   const controlStats=controls.concat(['<permanent>']).map((id,index)=>{
     const bit=1<<index;
     let referencePixels=0,candidatePixels=0,intersection=0,union=0;
@@ -282,14 +309,26 @@ function compareBlockers(ref,candidate,controls,thresholds) {
       const a=Boolean(ref.codes[i]&bit), b=Boolean(candidate.codes[i]&bit);
       referencePixels+=Number(a); candidatePixels+=Number(b); intersection+=Number(a&&b); union+=Number(a||b);
     }
-    return {id,referencePixels,candidatePixels,intersection,union,disagreementPixels:union-intersection,iou:union ? intersection/union : null};
+    const iou=union ? intersection/union : null;
+    return {id,referencePixels,candidatePixels,intersection,union,disagreementPixels:union-intersection,iou,
+      pass:iou===null || iou>=thresholds.controlIoU};
   }).sort((a,b)=>b.disagreementPixels-a.disagreementPixels);
-  const hidden = row=>controls.filter((_,index)=>row.hide&(1<<index));
-  const decorate = row=>({...row,hiddenControls:hidden(row)});
+  const hidden=row=>controls.filter((_,index)=>row.hide&(1<<index));
+  const decorate=row=>row ? {...row,hiddenControls:hidden(row),...(row.revealGate ? {revealGate:decorateGate(row.revealGate)} : {})} : null;
+  const decorateGate=gate=>({...gate,worst:decorate(gate.worst)});
+  const globalReveal=decorateGate(revealGate(global.rows,thresholds));
+  const controlsPass=controlStats.every(item=>item.pass);
+  const localRevealPass=tiles.every(tile=>tile.revealGate.pass);
+  const sparsePass=sparse.every(tile=>tile.pass);
+  const localPass=tiles.every(tile=>tile.pass) && sparsePass;
   return {globalOccupied:global.occupied,globalWorst:decorate(global.worst),localWorst:decorate(tiles[0]),
-    globalHideSubsets:global.rows.map(decorate), testedTiles,sparseTiles,minTilePixels:thresholds.minTilePixels,tileSize,
-    worstTiles:tiles.slice(0,8).map(decorate),controlStats,
-    pass:global.worst.disagreement<=thresholds.globalDisagreement && tiles[0].disagreement<=thresholds.localDisagreement};
+    globalHideSubsets:global.rows.map(decorate),testedTiles:tiles.length,sparseTiles:sparse.length,minTilePixels:thresholds.minTilePixels,tileSize,
+    worstTiles:tiles.slice(0,8).map(decorate),failedTiles:tiles.filter(tile=>!tile.pass).map(decorate),
+    sparseWorst:decorate(sparse[0]),sparseFailedTiles:sparse.filter(tile=>!tile.pass).map(decorate),
+    globalReveal,localRevealPass,localTinyRevealCases:[...tiles,...sparse].reduce((sum,tile)=>sum+tile.revealGate.tinyCases,0),
+    localTinyRevealWorstXor:Math.max(0,...[...tiles,...sparse].map(tile=>tile.revealGate.tinyWorstXor)),
+    controlStats,controlsPass,sparsePass,localPass,
+    pass:global.worst.disagreement<=thresholds.globalDisagreement && globalReveal.pass && controlsPass && localPass};
 }
 function renderColor(model,hidden) {
   const visible = control => !hidden.includes(control);
@@ -304,23 +343,45 @@ function renderColor(model,hidden) {
   if (mask.foreground && (!calls || !triangles)) throw new Error('Covered pixels without actual triangle draw calls');
   return {...mask,rgba,calls,triangles};
 }
-function compareColor(a,b,thresholds) {
-  let union=0, intersection=0, absolute=0, changed=0;
-  for (let i=0;i<a.mask.length;i++) {
+function colorRegion(a,b,x0,y0,x1,y1) {
+  let union=0,intersection=0,absolute=0,changed=0;
+  for (let y=y0;y<y1;y++) for (let x=x0;x<x1;x++) {
+    const i=y*resolution+x;
     if (!(a.mask[i] || b.mask[i])) continue;
     union++;
     intersection+=Number(Boolean(a.mask[i] && b.mask[i]));
     let changedHere=false;
     for (let c=0;c<3;c++) {
       const diff=Math.abs(a.rgba[i*4+c]-b.rgba[i*4+c]);
-      absolute+=diff; changedHere ||= diff>0;
+      absolute+=diff;changedHere ||= diff>0;
     }
     changed+=Number(changedHere);
   }
   const mae=union ? absolute/(union*3) : 0, iou=union ? intersection/union : 1;
+  return {union,intersection,coverageXor:union-intersection,absolute,changed,mae,iou};
+}
+function compareColor(a,b,thresholds) {
+  const global=colorRegion(a,b,0,0,resolution,resolution);
+  const tested=[],sparse=[];
+  const tileSize=Math.ceil(resolution/8);
+  for (let y=0;y<resolution;y+=tileSize) for (let x=0;x<resolution;x+=tileSize) {
+    const x1=Math.min(x+tileSize,resolution),y1=Math.min(y+tileSize,resolution);
+    const tile={x,y:resolution-y1,...colorRegion(a,b,x,y,x1,y1)};
+    if (!tile.union) continue;
+    if (tile.union<thresholds.minTilePixels) sparse.push({...tile,pass:tile.coverageXor<thresholds.sparseCoverageMismatch});
+    else tested.push({...tile,pass:tile.mae<=thresholds.localColorMAE && tile.iou>=thresholds.localColorIoU});
+  }
+  const maeWorst=tested.reduce((best,tile)=>!best || tile.mae>best.mae ? tile : best,null);
+  const iouWorst=tested.reduce((best,tile)=>!best || tile.iou<best.iou ? tile : best,null);
+  const sparseWorst=sparse.reduce((best,tile)=>!best || tile.coverageXor>best.coverageXor ? tile : best,null);
+  const localPass=tested.every(tile=>tile.pass) && sparse.every(tile=>tile.pass);
+  const {union,intersection,mae,iou,changed,coverageXor,absolute}=global;
   return {referenceForeground:a.foreground,candidateForeground:b.foreground,foregroundUnion:union,foregroundIntersection:intersection,
-    changedForegroundPixels:changed,noForegroundEvidence:union===0,foregroundMeanAbsoluteChannelError:mae,foregroundMAE01:mae/255,foregroundIoU:iou,
-    drawCalls:b.calls,triangles:b.triangles,pass:mae<=thresholds.foregroundMAE && iou>=thresholds.foregroundIoU};
+    changedForegroundPixels:changed,coverageXor,absoluteChannelError: absolute,noForegroundEvidence:union===0,
+    foregroundMeanAbsoluteChannelError:mae,foregroundMAE01:mae/255,foregroundIoU:iou,
+    local:{testedTiles:tested.length,sparseTiles:sparse.length,tileSize,worstMAE:maeWorst,worstIoU:iouWorst,
+      sparseWorst,failedTiles:tested.filter(tile=>!tile.pass),sparseFailedTiles:sparse.filter(tile=>!tile.pass),pass:localPass},
+    drawCalls:b.calls,triangles:b.triangles,pass:mae<=thresholds.foregroundMAE && iou>=thresholds.foregroundIoU && localPass};
 }
 function makeSheet(columns) {
   const width = resolution * columns.length;
@@ -378,8 +439,10 @@ window.benchmarkModel = async (input,options) => {
   target=new THREE.WebGLRenderTarget(resolution,resolution,{depthBuffer:false,stencilBuffer:false});
   const thresholds=options.thresholds;
   const controls=input.controls;
-  const visibilityViews=options.viewSet==='training' ? VISIBILITY_VIEWS : options.viewSet==='heldout' ? HELDOUT_VISIBILITY_VIEWS : [...VISIBILITY_VIEWS,...HELDOUT_VISIBILITY_VIEWS];
-  const colorViews=options.viewSet==='training' ? TRAINING_COLOR_VIEWS : options.viewSet==='heldout' ? HELDOUT_COLOR_VIEWS : [...TRAINING_COLOR_VIEWS,...HELDOUT_COLOR_VIEWS];
+  const viewSets={training:[VISIBILITY_VIEWS,TRAINING_COLOR_VIEWS],heldout:[HELDOUT_VISIBILITY_VIEWS,HELDOUT_COLOR_VIEWS],
+    confirmation:[CONFIRMATION_VISIBILITY_VIEWS,CONFIRMATION_COLOR_VIEWS],
+    all:[[...VISIBILITY_VIEWS,...HELDOUT_VISIBILITY_VIEWS,...CONFIRMATION_VISIBILITY_VIEWS],[...TRAINING_COLOR_VIEWS,...HELDOUT_COLOR_VIEWS,...CONFIRMATION_COLOR_VIEWS]]};
+  const [visibilityViews,colorViews]=viewSets[options.viewSet];
   const output={id:input.id,controls,visibilityViews,colorViews,thresholds,profiles:[],contactSheets:[]};
   let original, reference;
   try {
@@ -390,7 +453,7 @@ window.benchmarkModel = async (input,options) => {
     output.original=textureEvidence(original); output.reference=textureEvidence(reference);
     const refBlockers=visibilityViews.map(view=>blockers(reference,view,sourceFrame));
     output.referenceMasks=visibilityViews.map((view,index)=>encodeBlockers(view,refBlockers[index]));
-    const trainingBlockers=options.viewSet==='heldout' ? VISIBILITY_VIEWS.map(view=>blockers(reference,view,sourceFrame)) : refBlockers.slice(0,VISIBILITY_VIEWS.length);
+    const trainingBlockers=['training','all'].includes(options.viewSet) ? refBlockers.slice(0,VISIBILITY_VIEWS.length) : VISIBILITY_VIEWS.map(view=>blockers(reference,view,sourceFrame));
     const ranked=rankControlCoverage(trainingBlockers,controls.length);
     const unseen=ranked.filter(item=>!item.pixels).map(item=>controls[item.index]);
     output.controlCoverage=ranked.map(item=>({id:controls[item.index],pixels:item.pixels}));
@@ -402,15 +465,41 @@ window.benchmarkModel = async (input,options) => {
     closeFrame.radius=Math.max(closeFrame.radius,sourceFrame.radius*0.20);
     output.closeFrame=frameData(closeFrame);
     const states=[{id:'baseline',hidden:[]},{id:'hide-first',hidden:[first]}];
-    if (second!==undefined) states.push({id:'hide-second',hidden:[first,second]},{id:'reveal-first',hidden:[second]});
-    else states.push({id:'reveal-first',hidden:[]});
-    output.multipleControlsTested=second!==undefined;
+    const selectedPairs=[];
+    if (second!==undefined) {
+      states.push({id:'hide-second',hidden:[first,second]},{id:'reveal-first',hidden:[second]});
+      selectedPairs.push([first,second]);
+    } else states.push({id:'reveal-first',hidden:[]});
+    for (const {index} of ranked.slice(2)) states.push({id:`hide-control-${index}`,hidden:[index]});
+    if (ranked.length>2) {
+      const last=ranked[ranked.length-1].index;
+      states.push({id:'hide-pair-anchor',hidden:[first]},{id:'hide-pair-low-coverage',hidden:[first,last]},
+        {id:'reveal-pair-anchor',hidden:[last]});
+      selectedPairs.push([first,last]);
+    }
+    output.multipleControlsTested=selectedPairs.length>0;
+    output.selectedColorPairs=selectedPairs.map(pair=>pair.map(index=>controls[index]));
     output.editSequence=states.map(state=>({id:state.id,hiddenControls:state.hidden.map(i=>controls[i])}));
     const originalSamples=colorSamples(original,sourceFrame,closeFrame,[states[0]],colorViews);
+    original.dispose();original=null;
+    // Independently reload the exact raw GLB and repeat every baseline capture.
+    // Repeat fidelity has an exact threshold and cannot excuse partition drift.
+    original=await load(input.original,[]);
+    const repeated=colorSamples(original,sourceFrame,closeFrame,[states[0]],colorViews);
+    const repeatThreshold={...thresholds,foregroundMAE:0,foregroundIoU:1};
+    output.rawRepeat=colorComparisons(originalSamples,repeated,controls,repeatThreshold);
+    output.rawRepeatPass=output.rawRepeat.every(record=>record.pass);
+    const repeatSheet=makeSheet(colorViews.map(view=>view.id));
+    repeatSheet.row(0,'Original source');repeatSheet.row(1,'Independently reloaded source');
+    for (const index of colorViews.keys()) {
+      repeatSheet.draw(0,index,originalSamples[index].rgba);repeatSheet.draw(1,index,repeated[index].rgba);
+    }
+    output.contactSheets.push({profile:'<raw-repeat>',view:'baseline',png:repeatSheet.png()});
+    original.dispose();original=null;
     const refSamples=colorSamples(reference,sourceFrame,closeFrame,states,colorViews);
     const refBaselines=refSamples.filter(sample=>sample.state==='baseline');
     // Original-vs-partitioned parity is a tighter gate than candidate quality.
-    const parityThreshold={foregroundMAE:0.1,foregroundIoU:0.999};
+    const parityThreshold={...thresholds,foregroundMAE:0.1,foregroundIoU:0.999};
     output.partitionParity=colorComparisons(originalSamples,refBaselines,controls,parityThreshold);
     output.partitionParityPass=output.partitionParity.every(record=>record.pass);
     const paritySheet=makeSheet(colorViews.map(view=>view.id));
@@ -420,8 +509,7 @@ window.benchmarkModel = async (input,options) => {
       paritySheet.draw(1,index,refBaselines[index].rgba);
     }
     output.contactSheets.push({profile:'<partition-parity>',view:'baseline',png:paritySheet.png()});
-    if (!output.partitionParityPass) throw new Error('Partitioned source failed visual parity with original');
-    original.dispose(); original=null;
+    if (!output.partitionParityPass || !output.rawRepeatPass) output.parityHold='Source/partitioned baseline or exact independent raw repeat failed';
     for (const profile of input.profiles) {
       const profileErrors=window.benchmarkErrors.length;
       const item={id:profile.id}; output.profiles.push(item);
@@ -445,7 +533,8 @@ window.benchmarkModel = async (input,options) => {
         const candidateSamples=colorSamples(candidate,sourceFrame,closeFrame,selectedStates,colorViews);
         item.color=colorComparisons(selectedReference,candidateSamples,controls,thresholds);
         item.colorPass=item.color.every(value=>value.pass);
-        item.pass=item.visibilityPass && item.colorPass;
+        item.relativePass=item.visibilityPass && item.colorPass;
+        item.pass=item.relativePass && output.partitionParityPass && output.rawRepeatPass;
         for (const view of colorViews) {
           const sheet=makeSheet(selectedStates.map(state=>state.id));
           sheet.row(0,'Partitioned source');sheet.row(1,profile.id);
@@ -488,8 +577,26 @@ window.benchmarkModel = async (input,options) => {
     } finally {
       altered.matrix.copy(originalLocal);altered.matrixAutoUpdate=oldAutoUpdate;altered.matrixWorldNeedsUpdate=true;
     }
+    // A second actual negative: disable the smallest covered control, selected
+    // using only the reference masks in the current camera set. It can occupy
+    // very few samples, so an object-wide normalized error might miss it. The
+    // direct per-control IoU gate must reject its disappearance regardless.
+    const smallest=rankControlCoverage(refBlockers,controls.length).filter(item=>item.pixels>0).at(-1);
+    if (!smallest) throw new Error('No covered control available for disappearance test');
+    const missingControl=controls[smallest.index];
+    const missingViews=visibilityViews.map((view,index)=>{
+      const changed=blockers(reference,view,sourceFrame,undefined,smallest.index);
+      const comparison=compareBlockers(refBlockers[index],changed,controls,thresholds);
+      return {view:view.id,control:comparison.controlStats.find(item=>item.id===missingControl),
+        pass:comparison.pass,controlsPass:comparison.controlsPass,globalWorst:comparison.globalWorst};
+    });
+    const disappearanceDetected=missingViews.some(result=>result.control.referencePixels>0 && result.control.candidatePixels===0 &&
+      result.control.iou===0 && !result.control.pass && !result.controlsPass && !result.pass);
+    output.smallControlMutation={control:missingControl,referenceSamples:smallest.pixels,visibility:missingViews,detected:disappearanceDetected};
+    output.plantedMutation.geometricDetected=output.plantedMutation.detected;
+    output.plantedMutation.detected=output.plantedMutation.geometricDetected && disappearanceDetected;
     assertPageErrors(errorsBefore);
-    output.pass=output.partitionParityPass && output.plantedMutation.detected && output.profiles.some(profile=>profile.pass);
+    output.pass=output.partitionParityPass && output.rawRepeatPass && output.plantedMutation.detected && output.profiles.some(profile=>profile.pass);
     return output;
   } catch(error) {output.error=error.stack||String(error);output.pass=false;return output;}
   finally {original?.dispose();reference?.dispose();}
