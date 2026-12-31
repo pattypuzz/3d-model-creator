@@ -3,7 +3,7 @@ import collections
 import math
 
 
-def branch_selection(parents, root, order, fraction):
+def branch_selection(parents, root, order, fraction, priority=()):
     """Nested parent-before-child ranking, emphasizing larger scaffold subtrees."""
     children = collections.defaultdict(list)
     rank = {group:i for i,group in enumerate(order)}
@@ -28,7 +28,17 @@ def branch_selection(parents, root, order, fraction):
         batch = cohorts[start:start+3]
         for i in range(max(len(cohort) for cohort in batch)):
             rooted.extend(cohort[i] for cohort in batch if i<len(cohort))
-    count = max(1, math.ceil(len(rooted)*fraction))
-    return set(rooted[:count])
+    # The intact leader reaches the source crown. Admit source apical shoots
+    # before filling the scaffold quota so we do not expose an artificial bare
+    # pole by retaining the trunk while omitting the foliage it supports.
+    required = {root}
+    for group in priority:
+        while group not in required:
+            required.add(group)
+            group = parents[group]
+    ordered = [group for group in rooted if group in required]
+    ordered.extend(group for group in rooted if group not in required)
+    count = max(len(required), math.ceil(len(rooted)*fraction))
+    return set(ordered[:count])
 
 

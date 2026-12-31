@@ -246,13 +246,36 @@ def reshape(obj, anchor, height, strength, density, key):
         raise RuntimeError('Maple woody-component inventory did not match the tested source.')
     parents, branch_attachments, owner, root, order, geometry = woody_hierarchy(mesh, structure, points, height)
     full_source = key == 'mature'
-    retained_wood = set(range(len(structure))) if full_source else branch_selection(parents, root, order, BRANCH_RETENTION[key])
-    removed_wood = [group for group in range(len(structure)) if group not in retained_wood]
     structural_indices = list(owner)
     tree = KDTree(len(structural_indices))
     for index in structural_indices:
         tree.insert(points[index], index)
     tree.balance()
+    # This source has an intact upper leader whose authored crown cards are
+    # supported by smaller woody components. Keep existing eligible cards
+    # along that upper crown and their complete parent chains in each estimate.
+    # An isolated tuft at the very top would leave a second artificial gap.
+    # No additional leaves, cut wood or unsupported branch movement is used.
+    card_supports = [(indices, base_point, *tree.find(base_point)[1:]) for indices, base_point in cards]
+    eligible_crown = [(max(points[index].z for index in card[0]), card)
+                      for card in card_supports
+                      if owner[card[2]] in parents and card[3] <= .045*height]
+    if not eligible_crown:
+        raise RuntimeError('Maple source has no eligible attached crown foliage.')
+    crown_top = max(item[0] for item in eligible_crown)
+    apical_cards = []
+    # Preserve a small sample per height band to carry foliage down the
+    # leading shoot. All ranks use source coordinates and remain fixed.
+    for band in range(4):
+        candidates = sorted((item for item in eligible_crown
+                             if band <= (crown_top-item[0])/(.06*height) < band+1),
+                            key=lambda item: (-item[0], item[1][0][0]))
+        apical_cards.extend(card for _, card in candidates[:6])
+    apical_indices = {card[0][0] for card in apical_cards}
+    apical_wood = {owner[card[2]] for card in apical_cards}
+    retained_wood = (set(range(len(structure))) if full_source else
+                     branch_selection(parents, root, order, BRANCH_RETENTION[key], sorted(apical_wood)))
+    removed_wood = [group for group in range(len(structure)) if group not in retained_wood]
     transformed = [displaced(point, anchor, height, strength) for point in points]
     contact_offsets = {root: Vector()}
     warped_surfaces = {}
@@ -292,8 +315,7 @@ def reshape(obj, anchor, height, strength, density, key):
     # cards, following the same attachment displacement as source wood. Cards
     # with ambiguous attachment are held out of juvenile stages; preserve all
     # authored mature source geometry.
-    for indices, base_point in cards:
-        _, attachment, distance = tree.find(base_point)
+    for indices, base_point, attachment, distance in card_supports:
         if distance > .045 * height:
             ambiguous += 1
         if not full_source and (owner[attachment] not in retained_wood or distance > .045 * height):
@@ -321,7 +343,8 @@ def reshape(obj, anchor, height, strength, density, key):
     for group in sectors.values():
         retain = max(1, math.ceil(len(group) * retain_fraction))
         ordered = sorted(group, key=lambda item: (item[0], item[1][0]))
-        removed_cards.extend(indices for _, indices in ordered[retain:])
+        removed_cards.extend(indices for _, indices in ordered[retain:]
+                             if indices[0] not in apical_indices)
     removed_vertices = {index for indices in removed_cards for index in indices}
     removed_vertices.update(index for group in removed_wood for index in structure[group][0])
     retained_faces = [tuple(triangle.vertices) for triangle in mesh.loop_triangles
@@ -369,6 +392,12 @@ def reshape(obj, anchor, height, strength, density, key):
         'sourceBranchBoundaryGapCapM': BOUNDARY_GAP_CAP_M,
         'removedDependentCardComponents': len(dependent_removed),
         'newWoodCuts': 0,
+        'retainedSourceApicalCards': sum(card[0] not in removed_cards for card in apical_cards),
+        'preResizeWoodApexM': max(transformed[index].z for group in retained_wood
+                                 for index in structure[group][0]),
+        'preResizeFoliageApexM': max(transformed[index].z for indices, _ in cards
+                                    if indices[0] not in removed_vertices for index in indices),
+        'prioritizedSourceApicalWoodComponents': len(apical_wood),
         'branchRetentionEstimate': 'Illustrative nested scaffold and twig retention; age-specific branch counts are unmeasured.',
         'sourceCardComponents': len(cards),
         'retainedCardComponents': len(cards) - len(removed_cards),

@@ -26,6 +26,18 @@ for fraction in (.09,.18,.34,.52,.73,.94,1):
         assert len(selected)<len(parents)*.2
     last=selected
 assert last==set(parents)
+# A leaf-supported leader on a low-ranking scaffold must be retained at
+# all ages with its source parent chain and leave the other scaffolds nested.
+priority=[8012]
+last=set()
+for fraction in (.09,.18,.34,.52,.73,.94,1):
+    selected=branch_selection(parents,0,order,fraction,priority)
+    assert {8012,812,8,0} <= selected
+    assert last < selected
+    assert all(parents[group] is None or parents[group] in selected for group in selected)
+    assert len(selected)==__import__('math').ceil(len(parents)*fraction)
+    last=selected
+assert last==set(parents)
 `,worker],{encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
 });
