@@ -65,8 +65,10 @@ if (!executable || !output || !shots) throw new Error('Provide packaged executab
     await mat('generate-albedo').check();await mat('generate').click();await wait('material-map-status','Candidate created',90000);await wait('material-status','pbr-maps');
     const manifests=()=>page.evaluate(()=>window.gen3d.plantList());
     const manifest=(await manifests()).find(item=>item.assetId===maple.assetId),candidate=manifest.versions.at(-1);
-    assert.equal(candidate.evidence.method,'V3 maple region-masked multiscale relief and pigment microcontrast');
+    assert.equal(candidate.evidence.method,'V4 maple region-masked relief, pigment microcontrast and lighting-calibrated foliage roughness');
     assert.ok(candidate.evidence.maps.albedo&&candidate.evidence.maps.normal&&candidate.evidence.maps.roughness);
+    assert.equal(candidate.evidence.profileEvidence.leaf.calibratedRoughnessChannelShift,43);
+    assert.ok(Math.abs(candidate.evidence.profileEvidence.leaf.roughnessBaseline-.66)<.002);
     const original=await fs.readFile(assetFile(maple,maple.versions[0])),derived=await fs.readFile(assetFile(maple,candidate));
     const before=parseGlb(original),after=parseGlb(derived);assert.ok(after.remaining.subarray(8,before.remaining.length).equals(before.remaining.subarray(8)));
     for(const key of ['meshes','accessors','nodes','scenes'])assert.deepEqual(after.json[key],before.json[key]);

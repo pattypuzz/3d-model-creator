@@ -30,6 +30,11 @@ MAPLE_PROFILES = {
     "bark": (0.86, 0.12, 0.56, 0.80, 0.18),
     "leaf": (0.49, 0.10, 0.32, 0.55, 0.15),
 }
+# The native lighting matrix compared exact V3 texture controls under four
+# photographed HDRIs and three directional light rigs. Shifting the foliage
+# roughness channel by 43/255 preserves the tested microvariation exactly,
+# while reducing concentrated pale highlights. Bark and other maps are unchanged.
+MAPLE_LEAF_ROUGHNESS_SHIFT = 43
 
 
 def png(rgb, mode="RGB"):
@@ -206,10 +211,14 @@ def main():
         packed = np.zeros((height, width, 3), dtype=np.uint8)
         packed[:, :, 0] = 255
         packed[:, :, 1] = np.rint(roughness * 255).astype(np.uint8)
+        if maple:
+            packed[~wood, 1] = np.clip(packed[~wood, 1].astype(np.int16) + MAPLE_LEAF_ROUGHNESS_SHIFT, 0, 255).astype(np.uint8)
+            quality["leaf"]["roughnessBaseline"] += MAPLE_LEAF_ROUGHNESS_SHIFT / 255
+            quality["leaf"]["calibratedRoughnessChannelShift"] = MAPLE_LEAF_ROUGHNESS_SHIFT
         roughness_bytes = png(packed)
 
     evidence = json.dumps({
-        "method": "V3 maple region-masked multiscale relief and pigment microcontrast" if maple else "V2 local band-pass albedo inference, robust per-region percentile normalization",
+        "method": "V4 maple region-masked relief, pigment microcontrast and lighting-calibrated foliage roughness" if maple else "V2 local band-pass albedo inference, robust per-region percentile normalization",
         "sourceDimensions": list(source_size), "mapDimensions": list(rgba.size),
         "sourceAlphaSha256": source_alpha, "sourceAtlasSha256": source_hash,
         "calibration": partition, "profileEvidence": quality,
