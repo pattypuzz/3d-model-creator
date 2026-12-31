@@ -43,7 +43,13 @@ test('exact catalog identity stays associated and invalid requests fail', async(
   const available={...record,assets:[{kind:'cutout',available:true,license:'owned',assetId:'ref-cutout',primary:true}]};
   const guided=await prepareCreation({catalogSlug:record.slug,size:1024},async()=>available);
   assert.equal(guided.referenceAssetId,'ref-cutout');
-  assert.match(guided.prompt,/exact supplied photograph/);
+  assert.match(guided.prompt,/exact supplied plant image/);
+  const tree = {...available,category:'tree',catalogDescription:null,visualTraits:{}};
+  const guidedTree = await prepareCreation({catalogSlug:record.slug},async()=>tree);
+  assert.equal(guidedTree.referenceAssetId,'ref-cutout');
+  assert.match(guidedTree.prompt,/species-appropriate stems, trunk or crown/);
+  assert.doesNotMatch(guidedTree.prompt,/closed leafy crown|lower leaves arch down/);
+  await assert.rejects(prepareCreation({catalogSlug:record.slug,referenceMode:'description'},async()=>tree),/appearance notes/);
   const reference=await loadCreationReference(guided,async (slug,id)=>{
     assert.equal(slug,record.slug);assert.equal(id,'ref-cutout');
     return {bytes:fixture(true),ext:'.png',metadata:{catalogAssetId:id,catalogRecordId:slug,license:'owned',botanicalName:record.botanicalName,catalogUpdateTime:record.updateTime,sourceUri:'gs://authorized/reference.png'}};

@@ -28,6 +28,10 @@ function syncCutoutStage() {
   $('workspace').classList.toggle('cutout-creation-active', Boolean(active));
   $('cutout-stage-empty').hidden = !active;
 }
+function closeCutoutStage() {
+  $('create-cutout-panel').open = false;
+  syncCutoutStage();
+}
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   const inWorkspace = name === 'generate' || name === 'library';
@@ -197,6 +201,7 @@ function showModelFromBytes(bytes) {
       scene.add(current);
       frameObject(current);
       $('stageEmpty').style.display = 'none';
+      if (document.querySelector('.tab.active')?.dataset.tab === 'generate') closeCutoutStage();
       log('Preview loaded.');
     },
     (err) => log('Preview parse error: ' + (err?.message || err)),
@@ -247,6 +252,7 @@ $('gen').addEventListener('click', async () => {
     log('Provide an image or a prompt first.');
     return;
   }
+  closeCutoutStage();
   const btn = $('gen');
   btn.disabled = true;
   $('log').textContent = '';
@@ -381,6 +387,10 @@ function previewDataUri() {
 }
 
 $('critiqueBtn').addEventListener('click', async () => {
+  if ($('workspace').classList.contains('cutout-creation-active')) {
+    log('Close the cutout creation panel to review the visible 3D model first.');
+    return;
+  }
   if (!current) {
     log('Generate or load a model first, then critique its preview.');
     return;
