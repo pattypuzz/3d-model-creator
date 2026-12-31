@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageCms
 from scipy.ndimage import distance_transform_edt
 from upscale_cutout import upscale
+from restore_detail import restore_detail
 
 # Official SwinIR classical DF2K x2 checkpoint, tested against actual local cutouts.
 MODEL_SHA256 = '2032ebf8f401dd3ce2fae5f3852117cb72101ec6ed8358faa64c2a3fa09ed4ac'
@@ -70,31 +71,28 @@ def detail(source, output, weights):
     baseline_path = output.parent / 'constrained-baseline.png'
     evidence = upscale(source, baseline_path)
     with Image.open(baseline_path) as image:
-        base = np.array(image.convert('RGBA'), dtype=np.float32) / 255
-    alpha = base[:, :, 3]
+        base = image.convert('RGBA')
+    expected_alpha = np.asarray(base.getchannel('A'))
     start = time.monotonic()
     learned = tiled_restore(rgb, weights)
     elapsed = time.monotonic() - start
-    if learned.shape != base[:, :, :3].shape:
+    if learned.shape != (base.height, base.width, 3):
         raise ValueError('Learned output dimensions do not align with the constrained alpha.')
-    # Exactly the benchmark's 65% soft-opacity blend: no learned RGB where
-    # final alpha <= 0.7, and no learned effect on opacity at any pixel.
-    blend = .65 * np.clip((alpha - .7) / .3, 0, 1)
-    result = base.copy()
-    result[:, :, :3] = np.clip(base[:, :, :3] + blend[:, :, None] * (learned - base[:, :, :3]), 0, 1)
-    pixels = np.rint(result * 255).astype(np.uint8)
-    expected_alpha = np.rint(alpha * 255).astype(np.uint8)
-    pixels[expected_alpha == 0, :3] = 0
+    # Reject unsupported model stipple, color shifts and edge fringing. Transfer
+    # bounded luminance detail only where the resampled source supports it.
+    learned_image = Image.fromarray(np.rint(learned * 255).astype(np.uint8), 'RGB')
+    result, detail_evidence = restore_detail(base, learned_image)
     profile = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
-    Image.fromarray(pixels, 'RGBA').save(output, icc_profile=profile)
+    result.save(output, icc_profile=profile)
     with Image.open(output) as image:
         if not np.array_equal(np.asarray(image.getchannel('A')), expected_alpha):
             raise ValueError('Learned detail changed the constrained resampling alpha.')
     return {**evidence,
-            'method': 'SwinIR classical local 2x RGB restoration with constrained source opacity and bounded blending',
+            'method': 'SwinIR classical local 2x restoration constrained to source-supported interior luminance detail',
             'model': MODEL_NAME, 'modelSha256': MODEL_SHA256, 'modelSource': MODEL_SOURCE,
             'generativeDetail': True, 'detailIsEstimated': True, 'maximumLearnedRgbBlend': .65,
-            'learnedRgbMinimumOpacity': .7, 'inferenceSeconds': round(elapsed, 3),
+            'learnedRgbMinimumOpacity': 1, 'inferenceSeconds': round(elapsed, 3),
+            'sourceSupportedDetail': detail_evidence,
             'baselineAlphaPreservedExactly': True, 'sourceSha256': hashlib.sha256(source.read_bytes()).hexdigest()}
 
 
