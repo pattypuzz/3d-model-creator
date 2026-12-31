@@ -11,6 +11,15 @@ const element = (tag, text, className) => {
 };
 const outputNames = { master: 'Master', glb: 'Desktop / web', usdz: 'Mobile AR', png: '2D image' };
 const round = value => Number(value.toFixed(4));
+// A narrow numeric input may hide an exponent and make a nearly zero position
+// appear to be several meters. Show ordinary decimals at editing precision;
+// the original full-precision value remains available to the operation.
+const transformDisplay = (value, mode) => {
+  const decimals = mode === 'scale' && Math.abs(value) < 0.001 ? 6 : 4;
+  const fixed = value.toFixed(decimals);
+  return Number(fixed) === 0 ? '0' : fixed.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+};
+const unchangedTransform = (entered, original, mode) => entered === Number(transformDisplay(original, mode));
 
 export function createMorphivEditor(api, showTab) {
   const host = document.getElementById('view-morphiv');
@@ -523,7 +532,13 @@ export function createMorphivEditor(api, showTab) {
       setText('transform-label', movingGroup() ? 'Move group by (m)' : { translate: 'Position (m)', rotate: 'Rotation (°)', scale: 'Scale' }[mode]);
       let values = movingGroup() ? [0, 0, 0] : mode === 'translate' ? item.translation : item.scale;
       if (mode === 'rotate') values = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().fromArray(item.rotation)).toArray().slice(0, 3).map(THREE.MathUtils.radToDeg);
-      for (const [index, axis] of ['x', 'y', 'z'].entries()) if (document.activeElement !== $(axis)) $(axis).value = values?.[index] ?? (mode === 'scale' ? 1 : 0);
+      for (const [index, axis] of ['x', 'y', 'z'].entries()) {
+        const input = $(axis);
+        if (document.activeElement === input) continue;
+        const value = values?.[index] ?? (mode === 'scale' ? 1 : 0);
+        input.value = transformDisplay(value, mode);
+        input.title = `Exact value: ${value}`;
+      }
     }
     for (const id of ['apply-bend', 'uv-apply']) $(id).disabled = isLocked || !selectedMesh();
     $('sculpt-apply').disabled = isLocked || !selectedMesh() || sculptPoint?.id !== selectedId;
@@ -785,12 +800,12 @@ export function createMorphivEditor(api, showTab) {
       if (property === 'rotation') {
         const radians = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().fromArray(item.rotation)).toArray().slice(0, 3);
         const degrees = radians.map(THREE.MathUtils.radToDeg);
-        if (values.every((value, index) => value === degrees[index])) { notice('Rotation is unchanged.'); return; }
-        const updated = radians.map((value, index) => values[index] === degrees[index] ? value : THREE.MathUtils.degToRad(values[index]));
+        if (values.every((value, index) => unchangedTransform(value, degrees[index], mode))) { notice('Rotation is unchanged.'); return; }
+        const updated = radians.map((value, index) => unchangedTransform(values[index], degrees[index], mode) ? value : THREE.MathUtils.degToRad(values[index]));
         next = new THREE.Quaternion().setFromEuler(new THREE.Euler(...updated)).toArray();
       } else {
-        if (values.every((value, index) => value === item[property][index])) { notice('Transform values are unchanged.'); return; }
-        next = item[property].map((value, index) => values[index] === value ? value : values[index]);
+        if (values.every((value, index) => unchangedTransform(value, item[property][index], mode))) { notice('Transform values are unchanged.'); return; }
+        next = item[property].map((value, index) => unchangedTransform(values[index], value, mode) ? value : values[index]);
       }
       apply({ kind: 'set-transform', target: selectedId, [property]: next });
     } catch (error) { notice(errorMessage(error), true); }
