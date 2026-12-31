@@ -464,6 +464,10 @@ async function makeBoulder(file, io, Document, secondary = false) {
       } catch (error) {
         const status = await loc('status').innerText();
         if (!/busy|unverified|unsupported|cannot verify|requires independent review|material.*(changed|differ|lost)|optical/i.test(status)) throw error;
+        if (/busy/i.test(status)) {
+          assert.match(status, /Mobile AR|USDZ|AR export/i);
+          assert.doesNotMatch(status, /growth stages/i);
+        }
         receipt.exports.usdz = { blocked: status };
         console.log('AR BLOCKED', status);
       }
@@ -624,7 +628,28 @@ async function makeBoulder(file, io, Document, secondary = false) {
         vector(preview.bounds.min, expectedBounds.min);
         vector(preview.bounds.max, expectedBounds.max);
       }
+      const externalRoot = externallyOpened.doc.sources[0].id + ':root';
+      await page.locator(`[data-me-object="${externalRoot}"]`).click();
+      await tool('translate');
+      const originalTranslation = preview.components.find(component => component.id === externalRoot).translation;
+      assert.ok(Math.abs(originalTranslation[1]) > 0 && Math.abs(originalTranslation[1]) < 0.000001,
+        'External fixture must have a genuine near-zero Y component');
+      assert.equal(await loc('y').inputValue(), '0', 'Near-zero transform must visibly display zero');
+      await fill('x', originalTranslation[0] + 0.25);
+      const precise = await edit('transform', 'set-transform', externalRoot);
+      assert.equal(precise.operation.translation[1], originalTranslation[1], 'Untouched raw near-zero Y was rounded away');
+      assert.equal(precise.operation.translation[2], originalTranslation[2], 'Untouched Z changed');
+      const precisePreview = await currentPreview();
+      assert.equal(precisePreview.components.find(component => component.id === externalRoot).translation[1], originalTranslation[1]);
+      await click('undo');
+      await waitStatus(/Edit undone/);
+      assert.deepEqual((await current()).doc, archiveSemantic);
+      assert.equal((await currentPreview()).components.find(component => component.id === externalRoot).translation[1], originalTranslation[1]);
+      record('near-zero transform displays 0 while untouched raw precision survives X edit and undo', {
+        rawY: originalTranslation[1], displayedY: await loc('y').inputValue(),
+      });
       await click('fit');
+      await page.mouse.move(4, 4);
       await shot('model-editor-external-agent-scene');
       record('actual external agent archive opens with all three active sources', {
         revision: externallyOpened.doc.revision, sources: externallyOpened.doc.sources.map(source => source.sha256),
