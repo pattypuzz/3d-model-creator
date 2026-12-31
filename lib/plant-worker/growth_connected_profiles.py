@@ -2,7 +2,7 @@
 
 Structural groups and attachment distances are inferred from texture and mesh
 geometry. Stage profiles are visual estimates, independent of botanical age and
-season evidence. Planting depicts a separately chosen pre-flowering scenario.
+season evidence. Douglas iris chronology depicts a matched foliage season.
 """
 import collections
 import math
@@ -196,6 +196,132 @@ def choose_stems(stems, rooted, root_ids, parents, kind, anchor, height, fractio
     selected_roots = {stem['index'] for stem in ranked[:max(2, round(fraction * len(root_ids)))]}
     return {stem['index'] for stem in rooted
             if root_of(stem['index'], parents) in selected_roots}
+
+
+def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
+    """Nested source-grounded clump occupancy, not an age-to-fan-count model."""
+    # USDA describes radial clonal growth and dividable fans, but publishes
+    # no age-specific fan counts. These fractions are illustrative occupancy.
+    fractions = (.13, .34, .55, .70, .82, .92, 1.)
+    fraction = fractions[STAGES.index(key)]
+    ground_cap = .06 * height
+    attachment_cap = .035 * height
+    basal = [part for part in parts if part['label'] == 'stem'
+             and part['lo'].z - anchor.z <= ground_cap]
+    if not basal:
+        raise RuntimeError('Douglas iris source held: no near-ground structural groups.')
+    roots = {part['index']: part for part in basal}
+    geometry = {index: part_geometry(obj, part) for index, part in roots.items()}
+    offsets = {index: Vector((0., 0., anchor.z-part['lo'].z))
+               for index, part in roots.items()}
+    surfaces = {index: surface_for(translated_geometry(geometry[index], offsets[index]))
+                for index in roots}
+    tree, lookup = make_index(basal)
+    assigned = collections.defaultdict(list)
+    unsupported = 0
+    direct_ground = set()
+    dependent_offsets = {}
+    source_gaps = {}
+    for part in parts:
+        if part['label'] != 'foliage':
+            continue
+        index = part['index']
+        low = part['lo']
+        parent, _ = nearest(tree, lookup, [low])
+        if low.z - anchor.z <= ground_cap:
+            # The leaf itself reaches the source's basal band. Ground its
+            # lower end without displacing the blade relative to the clump in XY.
+            offset = Vector((0., 0., anchor.z-low.z))
+            direct_ground.add(index)
+        else:
+            # Require the lower end, not an intersecting upper leaf tip, to
+            # approach a retained basal group. Snap only small source gaps.
+            contacts = []
+            candidate_ids = {lookup[result[1]] for result in tree.find_n(low, 24)}
+            for candidate in sorted(candidate_ids):
+                shifted_low = low + offsets[candidate]
+                hit, _, _, gap = surfaces[candidate].find_nearest(shifted_low)
+                if hit is not None and gap <= attachment_cap:
+                    contacts.append((gap, candidate, hit))
+            if not contacts:
+                unsupported += 1
+                continue
+            gap, parent, hit = min(contacts, key=lambda item: item[:2])
+            offset = hit-low
+            source_gaps[index] = gap
+        part['attachment'] = parent
+        dependent_offsets[index] = offset
+        assigned[parent].append(part)
+    # Restrict the scenario to productive, near-ground groups. Use source
+    # basal positions rather than centers of curved leaves or seeded variation.
+    productive = [part for part in basal if assigned[part['index']]]
+    ranked = sorted(productive, key=lambda part: (
+        math.hypot(part['lo'].x-anchor.x, part['lo'].y-anchor.y), part['index']))
+    if len(ranked) < 2:
+        raise RuntimeError('Douglas iris source held: insufficient supported basal foliage.')
+    counts = [max(2, round(value * len(ranked))) for value in fractions]
+    selected = ranked[:counts[STAGES.index(key)]]
+    chosen = {part['index'] for part in selected}
+    keep = selected + [leaf for part in selected for leaf in assigned[part['index']]]
+    inverse = obj.matrix_world.inverted()
+    for part in keep:
+        index = part['index']
+        offset = offsets[index] if index in chosen else dependent_offsets[index]
+        for vertex in part['verts']:
+            vertex.co = inverse @ (obj.matrix_world @ vertex.co + offset)
+    # The verification observes the actual moved mesh. A dependent must have
+    # a ground witness or a measured lower-end contact on the retained surface.
+    actual_surfaces = {index: surface_for(part_geometry(obj, roots[index])) for index in chosen}
+    ground_gaps = []
+    attachment_gaps = []
+    for part in keep:
+        index = part['index']
+        low = min((obj.matrix_world @ vertex.co for vertex in part['verts']), key=lambda point: point.z)
+        if index in chosen or index in direct_ground:
+            ground_gaps.append(abs(low.z-anchor.z))
+        else:
+            _, _, _, gap = actual_surfaces[part['attachment']].find_nearest(low)
+            attachment_gaps.append(gap if gap is not None else math.inf)
+    if max(ground_gaps + attachment_gaps, default=0.) > CONTACT_EPSILON_M:
+        raise RuntimeError('Douglas iris retained basal contact failed on actual geometry.')
+    kept = {part['index'] for part in keep}
+    discard = [part for part in parts if part['index'] not in kept]
+    component_counts = lambda subset: dict(collections.Counter(part['label'] for part in subset))
+    detail = {
+        'kind': 'douglas-iris', 'variant': 'radial-clump-occupancy',
+        'stemFraction': fraction, 'bloomGroupFraction': 0.,
+        'sourceStemSegments': sum(part['label']=='stem' for part in parts),
+        'sourceRootGroups': len(basal), 'sourceProductiveBasalGroups': len(ranked),
+        'retainedStemSegments': len(selected), 'inferredRootedStemSegments': len(ranked),
+        'sourceInferredFlowerGroups': len({nearest(tree, lookup, [part['lo']])[0]
+                                          for part in parts if part['label']=='flower'}),
+        'retainedInferredFlowerGroups': 0,
+        'sourceComponents': component_counts(parts), 'retainedComponents': component_counts(keep),
+        'removedComponents': component_counts(discard),
+        'organIdentity': 'Inferred source mesh groups; groups are not measured botanical fans.',
+        'attachmentHeuristic': 'Near-ground source groups with lower-end surface contact or direct ground witness.',
+        'sourceGroundAllowanceM': ground_cap,
+        'maxSourceGroundCorrectionM': max((abs(offsets[part['index']].z) if part['index'] in chosen else abs(dependent_offsets[part['index']].z) for part in keep if part['index'] in chosen or part['index'] in direct_ground), default=0.),
+        'configuredAttachmentDistanceCapM': attachment_cap,
+        'maxObservedRetainedDependentDistanceM': max((source_gaps.get(part['index'], 0.) for part in keep), default=0.),
+        'maxActualBasalGapPreResizeM': max(ground_gaps, default=0.),
+        'maxActualDependentContactGapPreResizeM': max(attachment_gaps, default=0.),
+        'groundedSourceGroups': len(ground_gaps),
+        'surfaceAttachedSourceGroups': len(attachment_gaps),
+        'farComponentRejections': unsupported,
+        'estimate': True,
+        'ageValidation': 'Unverified; catalog dimensions do not establish age.',
+        'floweringValidation': 'Matched vegetative season; original bloom source is a separate appearance reference.',
+        'catalogEnvelopePlateauIllustration': key in STAGES[2:],
+        'growthScenario': 'seed-grown-iris' if seed_grown else 'illustrative-radial-clump',
+        'scenarioSource': 'https://plants.sc.egov.usda.gov/DocumentLibrary/plantguide/pdf/pg_irdo.pdf#page=2',
+        'scenarioBasis': 'USDA describes radial clonal growth and dividable fans. Assuming persistent survival and radial clonal expansion or fan renewal, the illustrated occupancy progressively includes source basal groups. Age-specific establishment, growth rates, counts, and dimensions are unverified.',
+        'scienceHold': 'No measured age-specific fan counts, validated age/size trajectory or exact asset identity. Changing occupancy depicts a possible developing clump, not calendar-age evidence.',
+        'seasonProfile': 'vegetative',
+    }
+    if len(set(counts)) < len(counts):
+        detail['visualHold'] = 'Source has too few productive basal groups for distinct occupancy at every stage; repeated geometry may occur.'
+    return keep, discard, detail
 
 
 def select_parts(parts, kind, key, anchor, height, seed_grown=False, season="source"):
@@ -491,7 +617,10 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     bm.from_mesh(obj.data)
     try:
         parts = discover_parts(obj, bm, kind)
-        if kind=='pineapple-guava' and key!='mature':
+        if kind=='douglas-iris':
+            season = 'vegetative'
+            keep, discard, detail = iris_clonal_stage(parts,obj,anchor,original['heightM'],key,seed_grown)
+        elif kind=='pineapple-guava' and key!='mature':
             keep,discard,detail=guava_rooted_stage(parts,obj,anchor,original['heightM'],key,season=season)
         else:
             keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'], seed_grown=seed_grown, season=season)
@@ -507,7 +636,8 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     finally:
         bm.free()
     milestone = growth[key]
-    transformation = transform_stage(objects, milestone, milestone if kind=='pineapple-guava' and key!='mature' else growth['mature'], anchor, original)
+    preserve_contacts = kind == 'douglas-iris' or (kind == 'pineapple-guava' and key != 'mature')
+    transformation = transform_stage(objects, milestone, milestone if preserve_contacts else growth['mature'], anchor, original)
     for scene_object in list(bpy.context.scene.objects):
         if scene_object not in objects:
             bpy.data.objects.remove(scene_object, do_unlink=True)
@@ -522,6 +652,14 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     tolerance=max(3e-7,actual['heightM']*5e-7)
     detail['maxSerializedTriangleCornerErrorM']=match_triangles(before_export,world_triangles(imported),tolerance)
     detail['serializedGeometryTrianglesVerified']=len(before_export)
+    if kind == 'douglas-iris':
+        scale=max(transformation['spreadScale'],transformation['heightScale'])
+        gap=max(detail['maxActualBasalGapPreResizeM'],detail['maxActualDependentContactGapPreResizeM'])
+        bound=gap*scale+2*detail['maxSerializedTriangleCornerErrorM']
+        limit=CONTACT_EPSILON_M*max(1.,scale)
+        if bound>limit:
+            raise RuntimeError('Douglas iris serialized basal-contact bound exceeds tolerance.')
+        detail.update({'maxSerializedBasalContactBoundM':bound,'serializedBasalContactToleranceM':limit})
     if kind=='pineapple-guava' and key!='mature':
         scale=max(transformation['spreadScale'],transformation['heightScale'])
         bound=detail['maxActualBranchBaseContactGapPreResizeM']*scale+2*detail['maxSerializedTriangleCornerErrorM']
