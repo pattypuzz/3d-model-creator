@@ -198,8 +198,10 @@ def choose_stems(stems, rooted, root_ids, parents, kind, anchor, height, fractio
             if root_of(stem['index'], parents) in selected_roots}
 
 
-def select_parts(parts, kind, key, anchor, height, seed_grown=False):
+def select_parts(parts, kind, key, anchor, height, seed_grown=False, season="source"):
     fraction, bloom_fraction = PROFILES[kind][STAGES.index(key)]
+    if season == "vegetative":
+        bloom_fraction = 0.
     if seed_grown and kind == 'douglas-iris' and key == 'year1':
         fraction, bloom_fraction = .34, 0
     preflowering = kind == 'douglas-iris' and (key == 'atPlanting' or (seed_grown and key == 'year1'))
@@ -286,7 +288,7 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
                    'maturePlateau': kind == 'douglas-iris' and key in STAGES[2:]})
     if kind == 'pineapple-guava':
         detail['scienceHold'] = 'Exact catalog age/size trajectory remains unverified; envelope matching is not growth-rate validation.'
-        detail['growthScenario'] = 'Independent vegetative scaffold illustration; omitted blooms do not predict flowering at this age.' if key!='mature' else 'Original mature source appearance; age and flowering unverified.'
+        detail['growthScenario'] = 'Matched foliage-season illustration; omitted blooms do not predict flowering at this age.' if season=='vegetative' else ('Independent vegetative scaffold illustration; omitted blooms do not predict flowering at this age.' if key!='mature' else 'Original mature source appearance; age and flowering unverified.')
     if seed_grown:
         detail.update({
             'growthScenario': 'seed-grown-iris',
@@ -297,7 +299,42 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False):
 
 
 
-def guava_rooted_stage(parts, obj, anchor, height, key):
+def lower_juvenile_crown(parts, root_part, obj, anchor, key):
+    """Illustratively shorten only clear basal stem while keeping the crown rigid.
+
+    This uses the actual first occupied crown envelope and protects every source
+    trunk triangle that could support retained organs. It is a trained-source
+    architecture hypothesis, not a measured growth rate or natural shrub model.
+    """
+    ratios = {'atPlanting': .28, 'year1': .42, 'year3': .56, 'year5': .73, 'year10': .87, 'year20': .96}
+    factor = ratios[key]
+    matrix, inverse = obj.matrix_world, obj.matrix_world.inverted()
+    crown_min = min((matrix @ vertex.co).z for part in parts if part is not root_part for vertex in part['verts'])
+    # Any root triangle high enough to meet a crown component is kept wholly
+    # on the rigid-translation side of the deformation. No dependent-bearing
+    # triangle is compressed through the piecewise boundary.
+    source_root_points = [(matrix @ vertex.co).z for vertex in root_part['verts']]
+    support_floor = min(min((matrix @ vertex.co).z for vertex in face.verts)
+                        for face in root_part['faces']
+                        if max((matrix @ vertex.co).z for vertex in face.verts) >= crown_min - CONTACT_EPSILON_M)
+    z0 = min(source_root_points)
+    clear = max(0., min(crown_min, support_floor) - z0)
+    if clear < .025 * max(1e-6, max(source_root_points) - z0):
+        raise RuntimeError('Pineapple guava source held: no sufficiently clear trunk interval for progressive crown development.')
+    cutoff = z0 + clear
+    offset = clear * (1. - factor)
+    for part in parts:
+        for vertex in part['verts']:
+            point = matrix @ vertex.co
+            point.z = z0 + (point.z-z0)*factor if point.z < cutoff else point.z-offset
+            vertex.co = inverse @ point
+    return {'variant':'illustrative-clear-stem-architecture','sourceClearStemM':clear,
+            'retainedClearStemMBeforeCrownFit':clear * factor,'illustrativeClearStemFactor':factor,
+            'protectedCrownRigidTranslationM':offset,'crownStartSourceM':crown_min-anchor.z,
+            'method':'Compress only clear source trunk below protected support faces; translate the supported crown rigidly; remeasure source-contact incidence.'}
+
+
+def guava_rooted_stage(parts, obj, anchor, height, key, season="source"):
     """Infer a source-supported tree using real boundary/triangle contacts."""
     stems=[part for part in parts if part['label']=='stem']
     by_id={part['index']:part for part in stems}
@@ -385,6 +422,7 @@ def guava_rooted_stage(parts, obj, anchor, height, key):
         index=part['index'];offset=offsets[index] if part['label']=='stem' else dependent_offsets[index]
         for vertex in part['verts']:vertex.co=inverse@(obj.matrix_world@vertex.co+offset)
     kept={part['index'] for part in keep};discard=[part for part in parts if part['index'] not in kept]
+    architecture = lower_juvenile_crown(keep, by_id[root], obj, anchor, key) if season=='vegetative' else None
     # Recheck actual BMesh coordinates, not just predicted translated arrays.
     actual_surfaces={index:surface_for(part_geometry(obj,by_id[index])) for index in chosen}
     actual_gaps=[]
@@ -396,12 +434,19 @@ def guava_rooted_stage(parts, obj, anchor, height, key):
         if gap>CONTACT_EPSILON_M:raise RuntimeError('Pineapple guava actual BMesh contact failed.')
         actual_gaps.append(gap)
     counts_for=lambda group:dict(collections.Counter(part['label'] for part in group))
+    def order(index):
+        value=0
+        while parents[index] is not None:
+            index=parents[index];value+=1
+        return value
+    order_counts = dict(sorted(collections.Counter(order(index) for index in chosen).items()))
     return keep,discard,{
         'kind':'pineapple-guava','variant':'independent-vegetative-scaffold','estimate':True,
         'sourceStemSegments':len(stems),'sourceRootGroups':1,'inferredRootedStemSegments':len(parents),
         'retainedStemSegments':len(chosen),'retainedInferredFlowerGroups':0,
         'retainedOrphanStemSegments':sum(parents[index] not in chosen for index in chosen if index!=root),
         'developingScaffoldCounts':counts,'retainedDependentLeafGroups':len(dependent_offsets),
+        'retainedBranchOrderCounts':order_counts,'clearStemArchitecture':architecture,
         'sourceBoundaryRingP95M':ring_cap,'maxObservedInferredParentGapM':max(source_gaps.values(),default=0.),
         'maxObservedRetainedDependentDistanceM':max(dependent_gaps,default=0.),
         'configuredAttachmentDistanceCapM':max(dependent_caps,default=0.),
@@ -409,7 +454,7 @@ def guava_rooted_stage(parts, obj, anchor, height, key):
         'maxActualRetainedSurfaceContactGapPreResizeM':max(actual_gaps,default=0.),
         'retainedSurfaceContactsMeasured':len(actual_gaps),'newWoodCuts':0,
         'sourceComponents':counts_for(parts),'retainedComponents':counts_for(keep),'removedComponents':counts_for(discard),
-        'growthScenario':'Independent vegetative scaffold illustration; omitted blooms do not predict flowering at this age.',
+        'growthScenario':'Matched foliage-season trained-form architecture illustration; omitted blooms do not predict flowering at this age.',
         'scienceHold':'Exact catalog age/size trajectory remains unverified; envelope matching is not growth-rate validation.',
         'organIdentity':'Source mesh components and inferred support; botanical branch identity and age unverified.',
         'attachmentHeuristic':'Actual boundary and adjacent triangle surface contacts; per-component median ring cap bounded by source p95; whole rooted translations and individually verified leaf surface contacts.'}
@@ -424,7 +469,7 @@ def world_triangles(objects):
     return result
 
 
-def generate_stage(source, growth, key, out, profile, include_usdz, include_preview, seed_grown=False):
+def generate_stage(source, growth, key, out, profile, include_usdz, include_preview, seed_grown=False, season="source"):
     """Generate a source-profile stage and return the standard growth receipt."""
     kind = profile_for_source(source, profile)
     if seed_grown and kind != 'douglas-iris':
@@ -447,9 +492,9 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     try:
         parts = discover_parts(obj, bm, kind)
         if kind=='pineapple-guava' and key!='mature':
-            keep,discard,detail=guava_rooted_stage(parts,obj,anchor,original['heightM'],key)
+            keep,discard,detail=guava_rooted_stage(parts,obj,anchor,original['heightM'],key,season=season)
         else:
-            keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'], seed_grown=seed_grown)
+            keep, discard, detail = select_parts(parts, kind, key, anchor, original['heightM'], seed_grown=seed_grown, season=season)
         if kind == 'pineapple-guava':
             detail['visualHold'] = 'Owner identified the trained single-stem source, implausible age/size jump and age-linked flowering as unacceptable for species-accurate growth. Documented planting-age and natural or trained habit evidence is required.'
         if not keep:
@@ -502,6 +547,9 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         else 'Illustrative flowering-season component retention. Age, season and abundance are unverified.')
     if kind == 'pineapple-guava' and key != 'mature':
         flower_changes = 'Independent vegetative scaffold illustration; inferred blooms omitted. This is not a flowering prediction for the stage age; actual flowering and season remain unverified.'
+    if season == 'vegetative':
+        flower_changes = 'Matched foliage season for every stage. The original flowering source is a separate appearance reference.'
+        detail['seasonProfile'] = season
     stage = {'key': key, 'target': milestone, 'source': original, 'actual': actual,
              'transformation': transformation, 'estimate': True,
              'foliage': {'eligibleFoliageComponents': detail['sourceComponents'].get('foliage', 0),

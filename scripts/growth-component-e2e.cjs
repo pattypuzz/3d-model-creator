@@ -31,7 +31,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.locator('#growth-asset').selectOption(asset.assetId);
       await page.locator('#growth-component').check();
       if(slug===maple[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops inferred rooted branch groups/);
-      if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Clusters and grounds early leaf fans/);
+      if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops a foliage-season clump/);
       if(cohort==='siberian-photo'){
         if(!photoManifest)throw new Error('Provide actual local photo manifest for appearance review.');
         await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},path.resolve(photoManifest));
@@ -87,35 +87,35 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.ok(retained.every((count,index)=>!index||count>retained[index-1]));
         assert.ok(early.componentMorphology.morphologyStrength>job.stages.at(-1).evidence.componentMorphology.morphologyStrength);
       } else if(slug===siberian[0]){
-        assert.ok(job.stages[0].evidence.actual.triangles < job.stages[1].evidence.actual.triangles);
-        assert.ok(job.stages[1].evidence.actual.triangles < 7206);
-        assert.deepEqual(job.stages.slice(2).map(item=>item.evidence.actual.triangles),[7206,7206,7206,7206,7206]);
-        assert.equal(early.componentMorphology.retainedFanCount,29);
-        assert.equal(job.stages[1].evidence.componentMorphology.retainedFanCount,97);
-        for(const {evidence} of job.stages.slice(0,2)){
-          const detail=evidence.componentMorphology;
+        const details = job.stages.map(({evidence})=>evidence.componentMorphology);
+        assert.ok(details[0].groundedIndependentLeafBlades<details.at(-1).groundedIndependentLeafBlades);
+        assert.ok(details[0].illustrativeBasalClusterCount<details.at(-1).illustrativeBasalClusterCount);
+        for(const [index,detail] of details.entries()){
           assert.equal(detail.groundedFanCount,detail.retainedFanCount);
-          assert.equal(detail.attachedComponentCount,0);
-          assert.ok(detail.maxSerializedFanBaseGapBoundM <= 2e-6);
-          assert.equal(detail.serializedGeometryTrianglesVerified,evidence.actual.triangles);
-        }
-        assert.ok(early.componentMorphology.candidateBaseRadiusPreResizeM<early.componentMorphology.sourceBaseRadiusM);
-        for(const {evidence} of job.stages.slice(2)){
-          const detail=evidence.componentMorphology;
-          assert.equal(detail.groundedIndependentLeafBlades,143);
-          assert.equal(detail.originalGroundedFlowerStalks,19);
-          assert.equal(detail.originalUpperGroupsUnmoved,228);
-          assert.ok(detail.maxSerializedFanBaseGapBoundM <= 5e-6);
-          assert.ok(detail.candidateBaseCenterRadiusPreResizeM <= detail.sourceBaseCenterRadiusM * detail.rootHorizontalFraction + 5e-6);
+          assert.equal(detail.originalGroundedFlowerStalks,0);
+          assert.equal(detail.originalUpperGroupsUnmoved,0);
+          assert.ok(detail.maxSerializedFanBaseGapBoundM<=5e-6);
+          assert.equal(detail.serializedGeometryTrianglesVerified,job.stages[index].evidence.actual.triangles);
+          if(index)assert.ok(details[index-1].selectedFanIDs.every(id=>detail.selectedFanIDs.includes(id)),'Previously retained source leaves must remain in the nested clump');
         }
       } else {
         assert.ok(early.actual.triangles<early.source.triangles,'Profile did not remove components');
       }
       if(['douglas-iris','pineapple-guava'].includes(slug))assert.equal(early.componentMorphology.retainedInferredFlowerGroups,0);
+      if(['wild-hydrangea','flowerkisser-after-midnight-english-lavender','pineapple-guava','siberian-iris'].includes(slug)){
+        for(const {evidence} of job.stages){
+          assert.equal(evidence.componentMorphology.seasonProfile,'vegetative');
+          assert.equal(evidence.componentMorphology.retainedInferredFlowerGroups,0);
+        }
+      }
+      if(slug==='pineapple-guava'){
+        const clearStems=job.stages.slice(0,-1).map(({evidence})=>evidence.componentMorphology.clearStemArchitecture.illustrativeClearStemFactor);
+        assert.ok(clearStems.every((factor,index)=>factor>0&&factor<1&&(!index||factor>clearStems[index-1])));
+      }
       await page.screenshot({path:path.join(shots,slug+'-component-planting.png')});
       if(cohort==='other-species'){
         const heldStages=job.stages.filter(item=>item.ownerVisualHold||item.evidence.componentMorphology.visualHold);
-        if(['wild-hydrangea','pineapple-guava'].includes(slug))assert.equal(heldStages.length,7,'Owner-rejected source must remain blocked at every stage');
+        if(['wild-hydrangea','flowerkisser-after-midnight-english-lavender','pineapple-guava','siberian-iris'].includes(slug))assert.equal(heldStages.length,7,'Held growth profiles must remain blocked at every stage');
         for(const item of heldStages){
           const name=item.key==='atPlanting'?'Planting':item.key==='mature'?'Mature':item.key.replace('year','Year ');
           await page.locator('#growth-timeline').getByRole('button',{name:new RegExp('^'+name+'(?:\\s|$)')}).click();

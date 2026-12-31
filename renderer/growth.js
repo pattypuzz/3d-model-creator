@@ -101,7 +101,7 @@ export function createGrowthController(api) {
     $('growth-component-description').textContent = asset()?.growthComponentProfile === 'japanese-laceleaf-maple'
       ? 'Develops inferred rooted branch groups and foliage from an open juvenile scaffold to the mature source. Plant age remains an estimate.'
       : asset()?.growthComponentProfile === 'siberian-iris'
-        ? 'Clusters and grounds early leaf fans in a vegetative scenario, then shows the full source form. Flowering depends on season and establishment.'
+        ? 'Develops a foliage-season clump; compare the original flowering source separately. Age remains estimated.'
         : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
     const seedAvailable = asset()?.growthComponentProfile === 'douglas-iris' && $('growth-component').checked;
     $('growth-seed-label').hidden = !seedAvailable;
@@ -648,7 +648,7 @@ export function createGrowthController(api) {
     append('Inferred grounded branch components retained', evidence.componentMorphology?.retainedRootConnectedComponents);
     append('Branch development evidence', evidence.componentMorphology?.branchRetentionEstimate, true);
     append('Scientific age', 'Unverified estimate');
-    append('Season example', evidence.componentMorphology?.seasonScenario || evidence.componentMorphology?.growthScenario);
+    append('Season example', evidence.componentMorphology?.seasonProfile==='vegetative' ? 'Matched foliage season across the growth set. Flowering source is a separate appearance reference.' : evidence.componentMorphology?.seasonScenario || evidence.componentMorphology?.growthScenario);
     append('Source flowering groups (illustrative)', evidence.componentMorphology?.retainedInferredFlowerGroups);
     append('Source leaf fans retained', evidence.componentMorphology?.retainedFanCount);
     append('Grounded early leaf groups', evidence.componentMorphology?.groundedFanCount);

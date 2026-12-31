@@ -35,7 +35,7 @@ STAGES = ('atPlanting', 'year1', 'year3', 'year5', 'year10', 'year20', 'mature')
 # Stem and inferred bloom-group retention fractions are visual design assumptions.
 PROFILES = {
     'hydrangea': ((.16, .10), (.34, .45), (.62, .75), (.86, .95), (1, 1), (1, 1), (1, 1)),
-    'lavender': ((.30, 0), (.55, 0), (.82, 0), (1, 1), (1, 1), (1, 1), (1, 1)),
+    'lavender': ((.20, .75), (.36, .75), (.55, .75), (.70, .75), (.83, .75), (.93, .75), (1, .75)),
     'pineapple-sage': ((.25, .10), (.60, .50), (.85, .80), (.96, .96), (1, 1), (1, 1), (1, 1)),
     'silver-bush-lupine': ((.25, 0), (.48, 0), (.78, .75), (.94, .95), (1, 1), (1, 1), (1, 1)),
 }
@@ -362,8 +362,10 @@ def translated_geometry(geometry, offset):
     return ([point+offset for point in geometry[0]],*geometry[1:])
 
 
-def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height):
+def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height, season='source'):
     fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
+    if season == 'vegetative':
+        bloom_fraction = 0.
     stems=[part for part in parts if part['label']=='stem']
     by_id={part['index']:part for part in stems}
     geometry={part['index']:part_geometry(obj,part) for part in parts}
@@ -380,7 +382,7 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height):
     parents={index:None for index in sorted(roots)}
     offsets={index:Vector((0.,0.,anchor.z-by_id[index]['lo'].z)) for index in roots}
     if kind=='lavender':
-        compactness={'atPlanting':.94,'year1':.90,'year3':.84}[key]
+        compactness={'atPlanting':.79,'year1':.67,'year3':.55,'year5':.46,'year10':.40,'year20':.35,'mature':.30}[key]
         for index in roots:
             low=by_id[index]['lo']
             offsets[index].x=(anchor.x-low.x)*compactness
@@ -435,13 +437,16 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height):
         part['attachment']=parent;part['distance']=distance;part['snap']=delta
         cohorts[parent].append(part)
     if kind=='lavender':
-        # Favor genuinely leaf-bearing source shoots over isolated adult
-        # flower stalks. The ordering remains fixed for nested stage cohorts.
+        # Prefer the source's short, densely leaf-bearing cohorts and their
+        # low crown foliage. Reproductive axes with only a stray upper leaf
+        # do not represent a compact vegetative shoot.
         def leafy_shoot_order(index):
             stem=by_id[index]
             span=max(point.z for point in stem['points'])-stem['lo'].z
-            leaves=sum(part['label']=='foliage' and part['distance']<=2*cap for part in cohorts[index])
-            return (-leaves/max(span,.01*height),-leaves,rank_key(stem,anchor,height),index)
+            supported=[part for part in cohorts[index] if part['label']=='foliage' and
+                       part['distance']<=2*cap and part['lo'].z+part['snap'].z>=stem['lo'].z-3e-6]
+            lower=sum(part['center'].z-stem['lo'].z<.35*span for part in supported)
+            return (-lower,-len(supported)/max(span,.01*height),-len(supported),rank_key(stem,anchor,height),index)
         leaf_rich=sorted(roots,key=leafy_shoot_order)
         chosen=set(leaf_rich[:max(2,round(fraction*len(leaf_rich)))])
     if kind=='hydrangea':
@@ -459,7 +464,7 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height):
                 index=parents[index];chosen.add(index)
     supported_flower={index for index in chosen if any(part['label']=='flower' and part['distance']<=2*cap for part in cohorts[index])}
     variant='rooted-source-cohorts'
-    if (kind=='lavender' and key in ('atPlanting','year1','year3')) or (kind=='silver-bush-lupine' and key in ('atPlanting','year1')):
+    if season=='vegetative' or (kind=='silver-bush-lupine' and key in ('atPlanting','year1')):
         bloom_fraction=0.;variant='pre-flowering'
     flowers=sorted(supported_flower,key=lambda index:(rank_key(by_id[index],anchor,height),index))
     keep_bloom=set(flowers[:round(bloom_fraction*len(flowers))])
@@ -468,22 +473,14 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height):
     flower_links={}
     flower_omissions=0
     subgrade_foliage_omissions=0
-    if kind=='lavender':
-        # Establish the typical source card extent before deciding whether a
-        # snapped, downward-projecting card can belong to a replanted shoot.
-        leaf_spans=[max(point.z for point in part['points'])-part['lo'].z
-                    for part in parts if part['label']=='foliage']
-        typical_leaf_span=statistics.median(leaf_spans)
     for index in chosen:
         for part in cohorts[index]:
             if part['label']!='flower' and part['distance']<=2*cap:
-                if kind=='lavender' and part['label']=='foliage':
-                    # The transplanted stem foot is the planting plane. A
-                    # card whose snapped lower extent penetrates beneath that
-                    # plane by a full typical card span is incompatible with
-                    # this rooted illustration. Omit the whole source card.
+                if kind=='lavender':
+                    # A dependent below the replanted shoot foot would move
+                    # the final planting plane and expose the actual roots.
                     below_base=by_id[index]['lo'].z-(part['lo'].z+part['snap'].z)
-                    if below_base>max(typical_leaf_span,2*cap) and max(point.z for point in part['points'])-part['lo'].z>=typical_leaf_span:
+                    if below_base>3e-6:
                         subgrade_foliage_omissions+=1
                         continue
                 keep_by_stem[index].append(part)
@@ -577,6 +574,32 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height):
             last_contact=max(lowest_contact_height(actual_geometry[dependent],support) for dependent in dependent_ids)
             cutoff=max(last_contact,by_id[index]['lo'].z+offsets[index].z)+cap
             stem_tips_trimmed+=trim_stem_tip(obj,bm,by_id[index],cutoff)
+        if kind=='lavender':
+            # All vertices of one retained shoot and its dependent leaves or
+            # flowers share the same ground-anchored affine map, preserving
+            # proven surface contacts. Variable shoot heights, more outward
+            # tilt around the crown perimeter and no extension beyond the
+            # final supporting leaf produce a layered vegetative mound.
+            for index in sorted(chosen):
+                root=by_id[index]['lo']+offsets[index]
+                relative=root-anchor
+                relative.z=0.
+                radius=relative.length
+                direction=relative.normalized() if radius>1e-6 else Vector((math.cos(index),math.sin(index),0.))
+                spread=min(1.,radius/(.38*height))
+                variation=(math.sin(index*2.3999632297)*.5+.5)
+                compression=.62+.22*variation+.10*(1.-spread)
+                tilt=(.10+.18*spread)*(.6+.4*variation)
+                if index in keep_bloom:
+                    compression=.86+.12*variation
+                    tilt*=.35
+                for part in [by_id[index],*keep_by_stem[index]]:
+                    for vertex in part['verts']:
+                        point=obj.matrix_world @ vertex.co
+                        z=point.z-root.z
+                        point+=direction*(tilt*z)
+                        point.z=root.z+compression*z
+                        vertex.co=inverse @ point
         # Recompute against the actual cut BMesh triangles. Any loss of a
         # retained native contact rejects this stage rather than hiding drift.
         actual_geometry={part['index']:part_geometry(obj,part) for part in keep}
@@ -613,11 +636,11 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height):
         'sourceAttachmentRingCapM':cap,'maxDependentSourceSnapM':max((part['distance'] for part in keep if part['label']!='stem' and part['label']!='flower'),default=0.),
         'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
-        **({'visualHold':'Revised terminal geometry and basal crown require independent actual visual review.'} if kind=='lavender' and key in ('atPlanting','year1','year3') else {}),
+        **({'visualHold':'Revised layered rooted source crown requires independent actual visual review; cultivar, age and survival remain unverified.'} if kind=='lavender' else {}),
         **({'visualReviewNote':'Independent visual review of corrected source terminal trimming found the young vegetative shrub illustration acceptable; biological age and survival remain unverified.'} if kind=='silver-bush-lupine' and key in ('atPlanting','year1') else {}),
-        'juvenileShootCompression':False,
+        'juvenileShootCompression':kind=='lavender',
         **({'vegetativeStemTipsShortened':stem_tips_trimmed,'vegetativeTipMethod':'Cut nonflowering terminal stem geometry above measured retained dependent contacts with one source ring allowance; remeasure all contacts.'} if kind in ('lavender','silver-bush-lupine') else {}),
-        **({'subgradeFoliageOmissions':subgrade_foliage_omissions,'subgradeFoliageMethod':'Omit whole foliage cards of at least median source vertical extent when snapped lower extent penetrates the replanted stem foot by more than the median source leaf vertical span and two ring allowances.','juvenileShootTransform':'Whole leafy source shoots rigidly translated toward a shared basal crown and ground, with unsupported terminal extensions cut; native retained leaf card dimensions preserved before final crown fit.'} if kind=='lavender' else {}),
+        **({'subgradeFoliageOmissions':subgrade_foliage_omissions,'subgradeFoliageMethod':'Omit whole dependents extending below the replanted stem foot by more than the contact tolerance.','juvenileShootTransform':'Whole leafy source cohorts distributed at ground level within a radial crown; each connected cohort receives one height and outward-tilt affine map after unsupported terminal extensions are trimmed. All retained contacts are remeasured.'} if kind=='lavender' else {}),
         **({'sourceReproductiveAtlasBound':True,'reproductiveScenario':'Source gray bud tiles and purple petals both classified as reproductive; stem-strip details alone do not justify retaining unsupported terminal stems.'} if kind=='silver-bush-lupine' else {}),
         **({'visualReviewNote':'Source has angular lower wood; actual lower-crown leaf-bearing rooted branches are prioritized while preserving the intact woody scaffold. Exact cultivar and juvenile naturalism require visual review.'} if kind=='hydrangea' and key in ('atPlanting','year1') else {}),
         'seasonScenario':'Illustrative vegetative season; independent of landscape age' if not chosen & keep_bloom else 'Illustrative flowering-season source cohorts; independent of landscape age',
@@ -651,7 +674,7 @@ def compact_lavender(obj, keep, stems, bloom, key, anchor, height):
             vertex.co = inverse @ point
 
 
-def generate_stage(source, growth, key, out, profile, include_usdz, include_preview):
+def generate_stage(source, growth, key, out, profile, include_usdz, include_preview, season="source"):
     """Produce fresh stage files and the standard growth worker receipt shape."""
     kind = profile_for_source(source, profile)
     if not kind:
@@ -673,9 +696,11 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     try:
         parts = discover_parts(obj, bm, kind, height)
         fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
+        if season == 'vegetative':
+            bloom_fraction = 0.
         rooted=kind in SOURCE_RING_CAP and (fraction<1 or bloom_fraction<1)
         if rooted:
-            keep,discard,detail=rooted_stage_parts(obj,bm,parts,kind,key,anchor,height)
+            keep,discard,detail=rooted_stage_parts(obj,bm,parts,kind,key,anchor,height,season=season)
             compact=True
         else:
             stems, parents = assign_attachments(parts, kind, height)
@@ -685,7 +710,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
                 compact_lavender(obj, keep, stem_map, retained_bloom, key, anchor, height)
         if kind=='hydrangea':
             detail['visualHold']='Owner rejected age-linked late flower appearance and generic Annabelle source; cultivar identity and visual morphology require independent review.'
-            detail['seasonScenario']='Conditional source flowering illustration independent of calendar age; no flower abundance timeline is inferred.'
+            detail['seasonScenario']='Matched foliage-season architecture; inspect the original flowering asset separately.' if season=='vegetative' else 'Conditional source flowering illustration independent of calendar age; no flower abundance timeline is inferred.'
         for label, subset in (('sourceComponents', parts), ('retainedComponents', keep),
                               ('removedComponents', discard)):
             detail[label] = dict(collections.Counter(part['label'] for part in subset))
@@ -735,6 +760,9 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         'Pre-flowering visual scenario; all inferred bloom groups omitted. Plant age and season are unverified.'
         if detail['variant'] == 'pre-flowering'
         else 'Illustrative flowering-season source groups retained; landscape age does not establish flowering season or abundance.')
+    if season == 'vegetative':
+        flower_changes = 'All stages compare the same foliage-season scenario. The original flowering appearance is an independent reference.'
+        detail['seasonProfile'] = season
     stage = {'key': key, 'target': milestone, 'source': original, 'actual': actual,
              'transformation': transformation, 'estimate': True,
              'foliage': {'eligibleFoliageComponents': detail['sourceComponents'].get('foliage', 0),

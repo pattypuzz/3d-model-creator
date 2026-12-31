@@ -385,6 +385,10 @@ def main():
     source_bounds = snapshot(reset_and_import(source))
     results = []
     selected_profile = config.get('profile')
+    season = config.get('season', 'source')
+    matched_profiles = ('hydrangea','lavender','siberian-iris','pineapple-guava')
+    if season not in ('source','vegetative') or (season == 'vegetative' and selected_profile not in matched_profiles):
+        raise RuntimeError('Unsupported matched foliage-season request.')
     if config.get('seedGrownIris') and selected_profile != 'douglas-iris':
         raise RuntimeError('Seed-grown iris requires the Douglas iris component profile.')
     if selected_profile:
@@ -408,6 +412,12 @@ def main():
                 results.append(generate_stage(*args, seed_grown=config.get('seedGrownIris', False)))
             elif selected_profile == 'japanese-laceleaf-maple':
                 results.append(generate_stage(*args, original_source=config.get('mapleOriginal')))
+            elif selected_profile in matched_profiles:
+                stage = generate_stage(*args, season=season)
+                if season == 'vegetative' and stage['componentMorphology'].get('retainedInferredFlowerGroups') != 0:
+                    raise RuntimeError('Matched foliage-stage retained unidentified or reproductive components.')
+                stage['componentMorphology']['seasonProfile'] = season
+                results.append(stage)
             else:
                 results.append(generate_stage(*args))
             continue
