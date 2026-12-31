@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createPrototype, loadPrototype, restoreRepresentation, prototypeStats } = require('../lib/assetPrototype');
+const { createPrototype, loadPrototype, restoreRepresentation, prototypeStats, selectAssembly } = require('../lib/assetPrototype');
 
 function sha256(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex'); }
 
@@ -335,4 +335,86 @@ test('hybrid profile archives unsafe, truncated or corrupt ZIP structures opaque
     assert.equal(rep.chunks[0].kind, 'opaque');
   }
   for (const rep of input.representations) assert.deepEqual(restoreRepresentation(folder, rep.id), rep.bytes);
+});
+
+
+test('assembly IDs and meter transforms are stable, held, reusable, and independent of package encoding', t => {
+  const root = temporary(t);
+  const first = model('plant-a', fixture(), {hold: {status: 'held', reason: 'Appearance unverified'}});
+  const second = model('plant-b', fixture('winter'), {hold: 'Research only'});
+  const hardscape = model('bench', fixture('bench'), {role: 'hardscape'});
+  const assembly = { id: 'garden-group', name: 'Illustrative group', units: 'm', instances: [
+    {id: 'a1', representationId: 'plant-a', translationM: [0, 0, 0], role: 'plant'},
+    {id: 'a2', representationId: 'plant-a', translationM: [1.25, 0, 2], rotationQuaternion: [0, Math.SQRT1_2, 0, Math.SQRT1_2], scale: [1.2, 1.2, 1.2]},
+    {id: 'b1', representationId: 'plant-b', translationM: [3, 0, 4], evidence: {source: 'illustrative placement'}},
+    {id: 'bench1', representationId: 'bench', translationM: [3, 0, 0], role: 'hardscape'}
+  ], constraints: [{type: 'spacing', status: 'unverified', evidence: {source: 'illustrative geometry only'}}] };
+  const originalAssembly = structuredClone(assembly);
+  const input = {...spec([first, second, hardscape]), assemblies: [assembly]};
+  const folder = path.join(root, 'gzip');
+  const manifest = createPrototype(folder, input);
+  const alternate = createPrototype(path.join(root, 'identity'), input, {compress: false, chunking: 'hybrid-v1'});
+  assert.deepEqual(assembly, originalAssembly);
+  assert.equal(manifest.contentRevision, alternate.contentRevision);
+  assert.notEqual(manifest.revision, alternate.revision);
+  const selected = selectAssembly(folder, 'garden-group');
+  assert.equal(selected.status, 'research-preview');
+  assert.equal(selected.instances.length, 4);
+  assert.deepEqual(selected.instances[0].rotationQuaternion, [0, 0, 0, 1]);
+  assert.deepEqual(selected.instances[0].scale, [1, 1, 1]);
+  assert.deepEqual(selected.instances[0].representation.hold, first.hold);
+  assert.equal(selected.instances[1].representation.sha256, selected.instances[0].representation.sha256);
+  assert.equal(selected.instances[3].representation.role, 'hardscape');
+  assert.equal(selected.constraints[0].status, 'unverified');
+  selected.instances[0].representation.hold.status = 'approved';
+  selected.instances[0].translationM[0] = 500;
+  assert.equal(selectAssembly(folder, 'garden-group').instances[0].representation.hold.status, 'held');
+  assert.deepEqual(selectAssembly(folder, 'garden-group').instances[0].translationM, [0, 0, 0]);
+  const changed = {...assembly, instances: [{...assembly.instances[0], translationM: [0.5, 0, 0]}, ...assembly.instances.slice(1)]};
+  const revised = createPrototype(path.join(root, 'moved'), {...input, assemblies: [changed]});
+  assert.notEqual(revised.contentRevision, manifest.contentRevision);
+  assert.throws(() => selectAssembly(folder, 'missing'), /Unknown assembly/);
+});
+
+test('assembly validation rejects invalid references, duplicate identities, transforms, units, and claims', t => {
+  const root = temporary(t);
+  const input = spec([model('plant', fixture())]);
+  const instance = {id: 'one', representationId: 'plant', translationM: [0, 0, 0]};
+  const assembly = {id: 'group', units: 'm', instances: [instance]};
+  const cases = [
+    [{...assembly, units: 'feet'}],
+    [assembly, assembly],
+    [{...assembly, instances: [instance, instance]}],
+    [{...assembly, instances: [{...instance, representationId: 'missing'}]}],
+    [{...assembly, instances: [{...instance, translationM: [0, NaN, 0]}]}],
+    [{...assembly, instances: [{...instance, translationM: [0, 0]}]}],
+    [{...assembly, instances: [{...instance, rotationQuaternion: [0, 0, 0, 2]}]}],
+    [{...assembly, instances: [{...instance, scale: [1, 0, 1]}]}],
+    [{...assembly, constraints: [{type: 'companion', status: 'verified', evidence: 'unknown'}]}],
+    [{...assembly, constraints: [{type: 'spacing', status: 'unverified'}]}]
+  ];
+  cases.forEach((assemblies, index) => assert.throws(() => createPrototype(path.join(root, `bad-${index}`),
+    {...input, assemblies}), /assembly/i));
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test('content revision is verified separately from package revision and old manifests remain readable', t => {
+  const root = temporary(t);
+  const folder = path.join(root, 'package');
+  const original = fixture();
+  createPrototype(folder, spec([model('a', original)]));
+  const file = path.join(folder, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const resign = () => {
+    delete manifest.revision;
+    manifest.revision = sha256(canonicalFixture(manifest));
+    fs.writeFileSync(file, canonicalFixture(manifest) + '\n');
+  };
+  manifest.contentRevision = '0'.repeat(64);
+  resign();
+  assert.throws(() => loadPrototype(folder), /content revision mismatch/);
+  delete manifest.contentRevision;
+  resign();
+  assert.equal(loadPrototype(folder).contentRevision, undefined);
+  assert.deepEqual(restoreRepresentation(folder, 'a'), original);
 });
