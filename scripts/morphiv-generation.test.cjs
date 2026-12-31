@@ -72,6 +72,20 @@ test('confirmed rejection permits explicit retry of same input while retaining f
   assert.equal(submissions,2);
 });
 
+test('completed paid malformed response is retained and the same request is retrieved again',async t=>{
+  const args=await environment(t), bytes=fixture();
+  let submits=0,downloads=0;
+  const provider={submit:async()=>{submits++;return 'test-malformed';},retrieve:async()=>++downloads===1?Buffer.from('invalid model bytes'):bytes};
+  const add=async(_bytes,job)=>job;
+  await assert.rejects(recoverableGeneration({...args,provider,add}),/Original provider response retained/);
+  const job=await recoverableGeneration({...args,provider,add});
+  assert.equal(submits,1);
+  assert.equal(downloads,2);
+  const retained=(await fs.readdir(path.join(args.root,job.jobId))).find(name=>name.startsWith('failed-model-'));
+  assert.ok(retained);
+  assert.equal((await fs.readFile(path.join(args.root,job.jobId,retained))).toString(),'invalid model bytes');
+});
+
 test('failed publication retains exact downloaded source and retries without network', async t => {
   const args = await environment(t), bytes = fixture();
   let submits = 0, downloads = 0;

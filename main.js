@@ -273,12 +273,7 @@ ipcMain.handle('morphiv:import', async (_event, { id, expectedRevision }) => {
   return workspace.add(id, expectedRevision, await readModelFile(file), { name: path.basename(file, '.glb'), provenance: { origin: 'local-import', filename: path.basename(file) } });
 });
 ipcMain.handle('morphiv:add-library', async (_event, { id, expectedRevision, filePath }) => {
-  const configured = getOutputDir();
-  const root = await fsp.realpath(configured);
-  const requested = library.assertModelPath(configured, filePath);
-  const guarded = library.assertModelPath(root, path.join(root, path.relative(configured, requested)));
-  const real = await fsp.realpath(guarded);
-  if (real !== guarded || !library.isInsideDir(root, real)) throw new Error('Library model must be a regular file inside the active library.');
+  const real = await library.resolveLibraryFile(getOutputDir(), filePath);
   const workspace = await getMorphivWorkspace();
   const { readModelFile } = await morphivModule;
   return workspace.add(id, expectedRevision, await readModelFile(real), { name: path.basename(real, '.glb'), provenance: { origin: 'local-library', filename: path.basename(real) } });
@@ -686,10 +681,8 @@ ipcMain.handle('saveUsdz', async (_e, { bytes, glbPath }) => {
   const source = await library.resolveLibraryFile(getOutputDir(), glbPath);
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4 || bytes.byteLength > 256 * 1024 * 1024 ||
       Buffer.from(bytes.subarray(0,4)).readUInt32LE(0) !== 0x04034b50) throw new Error('Invalid USDZ preview bytes.');
-  const usdzPath = source.replace(/\.glb$/i, '.preview.usdz');
-  const temporary = `${usdzPath}.${randomUUID()}.pending`;
-  await fsp.writeFile(temporary, Buffer.from(bytes), { flag:'wx' });
-  await fsp.rename(temporary,usdzPath);
+  const usdzPath = source.replace(/\.glb$/i, `-${randomUUID().slice(0,8)}.preview.usdz`);
+  await fsp.writeFile(usdzPath, Buffer.from(bytes), { flag:'wx' });
   return { usdzPath };
 });
 
