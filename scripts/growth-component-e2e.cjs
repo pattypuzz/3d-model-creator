@@ -108,6 +108,10 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
           assert.equal(evidence.componentMorphology.retainedInferredFlowerGroups,0);
         }
       }
+      if(slug==='wild-hydrangea'){
+        for(const {evidence} of job.stages.slice(-2))assert.equal(evidence.architectureComparison.status,'verified-repeat');
+        assert.equal(job.stages[0].evidence.architectureComparison.status,'not-proven-repeat');
+      }
       if(slug==='pineapple-guava'){
         const clearStems=job.stages.slice(0,-1).map(({evidence})=>evidence.componentMorphology.clearStemArchitecture.illustrativeClearStemFactor);
         assert.ok(clearStems.every((factor,index)=>factor>0&&factor<1&&(!index||factor>clearStems[index-1])));

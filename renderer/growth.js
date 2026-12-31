@@ -602,7 +602,7 @@ export function createGrowthController(api) {
       const title = document.createElement('span');
       title.textContent = label;
       const detail = document.createElement('small');
-      detail.textContent = entry ? decisionLabel(entry) : 'Unavailable';
+      detail.textContent = entry ? (entry.evidence?.architectureComparison?.status==='verified-repeat' ? 'Repeated shape' : decisionLabel(entry)) : 'Unavailable';
       if (entry) button.dataset.available = 'true';
       button.append(title, detail);
       button.addEventListener('click', () => {
@@ -639,6 +639,7 @@ export function createGrowthController(api) {
       append('Review sources',issue.sourceUrls?.join(' · '),true);
     }
     append('Mature envelope', evidence.matureEnvelopeRepeated ? 'Catalog repeats its mature target for this stage. Plant survival, renewal and seasonal appearance are unverified.' : null);
+    append('Architecture comparison', evidence.architectureComparison?.status==='verified-repeat' ? 'Same normalized geometry as '+caption(evidence.architectureComparison.previousStage)+'. No separate age-specific shape established.' : null);
     append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · pre-flowering early stages' : null);
     append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
     append('Stage source', evidence.ageSource?.sourceName);

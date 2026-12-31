@@ -374,6 +374,45 @@ def run_converter(glb, usd, preview, preserve_textures=False):
         sys.argv = saved
 
 
+def normalized_stage_triangles(glb):
+    """Read serialized world geometry, removing translation and axis scale."""
+    objects = reset_and_import(glb)
+    bounds = snapshot(objects)
+    minimum = bounds['minimumM']
+    span = [hi-lo for lo,hi in zip(minimum,bounds['maximumM'])]
+    result = []
+    for obj in objects:
+        obj.data.calc_loop_triangles()
+        points = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+        normal = [tuple((point[i]-minimum[i])/span[i] for i in range(3)) for point in points]
+        result.extend(tuple(normal[index] for index in face.vertices) for face in obj.data.loop_triangles)
+    return result
+
+
+def mark_repeated_scaffolds(stages, output):
+    """Prove only repeats; a failed match does not establish visible change."""
+    from triangle_roundtrip import match_triangles
+    previous = None
+    previous_geometry = None
+    tolerance = 5e-5
+    for stage in stages:
+        geometry = normalized_stage_triangles(output/(stage['key']+'.glb'))
+        comparison = {'status':'not-proven-repeat','method':'Serialized triangle corners normalized independently to world bounding extents; a nonmatch does not prove visible biological change.'}
+        if previous is not None and len(previous_geometry)==len(geometry):
+            try:
+                error = match_triangles(previous_geometry, geometry, tolerance)
+            except ValueError:
+                pass
+            else:
+                comparison.update({'status':'verified-repeat','previousStage':previous['key'],
+                                   'maxNormalizedCornerError':error,'normalizedTolerance':tolerance})
+                detail = stage.get('componentMorphology')
+                if detail is not None and not detail.get('visualHold'):
+                    detail['visualHold'] = 'Same normalized source geometry as the previous stage; independent growth-specific evidence is required.'
+        stage['architectureComparison'] = comparison
+        previous, previous_geometry = stage, geometry
+
+
 def main():
     source, config_path, output, receipt_path = map(Path,sys.argv[sys.argv.index('--')+1:])
     config = json.loads(config_path.read_text())
@@ -475,6 +514,8 @@ def main():
                 except Exception as error:
                     stage['usdzError'] = str(error)
         results.append(stage)
+    if season == 'vegetative':
+        mark_repeated_scaffolds(results, output)
     receipt_path.write_text(json.dumps({'verified':True,'source':source_bounds,'stages':results},indent=2))
 
 
