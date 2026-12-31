@@ -5,6 +5,9 @@ const MAX_BYTES = 512 * 1024 * 1024;
 const MAX_MANIFEST = 32 * 1024 * 1024;
 const MAX_CHUNKS = 100000;
 const MAX_REPRESENTATIONS = 512;
+const FORMATS = new Set(['glb','gltf','usd','usda','usdc','usdz','dae','fbx','obj','mtl','ply','stl','abc','blend',
+  '3mf','step','iges','ifc','png','jpg','jpeg','webp','ktx2','exr','bin']);
+const CHUNK_KINDS=new Set(['header','chunk-header','json','bufferView','gap','opaque-chunk','opaque']);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
 
@@ -85,7 +88,7 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
   check(typeof readBlob === 'function', 'A resource reader is required.');
   const manifest = JSON.parse(decoder.decode(manifestBytes));
   check(manifest?.schema === 'iscape-asset-prototype-v1' && manifest.version === 1 &&
-    typeof manifest.assetId === 'string' && manifest.assetId.length &&
+    typeof manifest.assetId === 'string' && manifest.assetId.length && typeof manifest.name === 'string' && manifest.name.length &&
     HASH.test(manifest.revision || '') && Array.isArray(manifest.representations) &&
     manifest.representations.length > 0 && manifest.representations.length <= MAX_REPRESENTATIONS &&
     manifest.blobs && !Array.isArray(manifest.blobs) && typeof manifest.blobs === 'object',
@@ -107,8 +110,8 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
   for (const rep of manifest.representations) {
     check(validLabel(rep.id) && !ids.has(rep.id) && validLabel(rep.role) &&
       (validLabel(rep.state) || rep.state && typeof rep.state === 'object' && !Array.isArray(rep.state)) &&
-      rep.hold !== undefined && validLabel(rep.format) && rep.validation === (rep.format === 'glb' ? 'glb-layout' : 'opaque-byte-integrity') &&
-      Array.isArray(rep.dependencies) && rep.evidence && ['source','quality','semanticProvenance','animationProvenance'].every(key => Object.hasOwn(rep.evidence,key)) &&
+      (validLabel(rep.hold) || rep.hold && validLabel(rep.hold.status) && validLabel(rep.hold.reason)) && FORMATS.has(rep.format) && rep.validation === (rep.format === 'glb' ? 'glb-layout' : 'opaque-byte-integrity') &&
+      Array.isArray(rep.dependencies) && rep.dependencies.length <= MAX_REPRESENTATIONS && rep.evidence && ['source','quality','semanticProvenance','animationProvenance'].every(key => Object.hasOwn(rep.evidence,key)) &&
       rep.byteProvenance === 'exact-input' && byteCount(rep.rawBytes) && HASH.test(rep.sha256 || '') &&
       Array.isArray(rep.chunks) && rep.chunks.length > 0 && rep.chunks.length <= MAX_CHUNKS,
     'Invalid representation.');
@@ -123,7 +126,7 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     }
     let total = 0;
     for (const chunk of rep.chunks) {
-      check(HASH.test(chunk?.hash || '') && Object.hasOwn(manifest.blobs, chunk.hash), 'Unknown resource.');
+      check(HASH.test(chunk?.hash || '') && CHUNK_KINDS.has(chunk.kind) && Object.hasOwn(manifest.blobs, chunk.hash), 'Unknown resource.');
       referenced.add(chunk.hash);
       total += manifest.blobs[chunk.hash].rawBytes;
       check(total <= rep.rawBytes, 'Invalid representation length.');
