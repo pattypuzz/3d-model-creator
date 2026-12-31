@@ -14,17 +14,17 @@ const ABIGAIL_ROSE = [
 ];
 
 const PROFILES = {
-  'japanese-laceleaf-maple': {cultivars:['abigail rose'], references:ABIGAIL_ROSE},
-  'wild-hydrangea': {cultivars:['abetwo','incrediball'], references:[
+  'japanese-laceleaf-maple': {species:'acer palmatum',cultivars:['abigail rose'], references:ABIGAIL_ROSE},
+  'wild-hydrangea': {species:'hydrangea arborescens',cultivars:['abetwo','incrediball'], references:[
     {title:'Abetwo patent · three-year nursery observation',detail:'PP20571 documents Abetwo grown for three years in Michigan outdoor nursery beds: about 1.25 m tall, 2 m wide and 36 lateral branches. Annabelle is its seed parent, a different cultivar. The age origin and landscape installation conditions are unspecified.',url:'https://patents.google.com/patent/USPP20571P2/en'},
     {title:'Dawes cultivar accession and bloom context',detail:'Incrediball is Abetwo. Flowers arise on new growth; bloom season is separate from plant age.',url:'https://dawesarb.arboretumexplorer.org/taxon-22819.aspx'},
   ]},
-  'flowerkisser-after-midnight-english-lavender': {cultivars:['after midnight','wwg01','wwg02'], references:[
+  'flowerkisser-after-midnight-english-lavender': {species:'lavandula angustifolia',cultivars:['after midnight','wwg01','wwg02'], references:[
     {title:'High Country Gardens · cultivar description',detail:'The breeder article gives mature flowering height 24–28 in and spread 30–36 in, compact gray-green foliage and dark calyces with violet-purple corollas. The two-growing-season statement concerns cold-hardiness establishment, not measured mature size.',url:'https://www.highcountrygardens.com/blogs/perennials/plant-of-the-year-flowerkisser-after-midnight-english-lavender-2019-winner'},
     {title:'Waterwise Gardening · unresolved cultivar code',detail:'The breeder introductions page assigns After Midnight WWG02, while High Country Gardens lists WWG01. Waterwise assigns WWG01 to a sage. The trade identity is consistent but these cultivar codes need reconciliation.',url:'https://www.waterwisegardening.com/plant-breeding'},
     {title:'Utah State Extension · species cultivation',detail:'English lavender establishment, stock and typical growth vary by conditions. This is species context, not a measured After Midnight trajectory.',url:'https://extension.usu.edu/yardandgarden/research/english-lavender-in-the-garden'},
   ]},
-  'siberian-iris': {cultivars:['black joker','peacock black joker'], references:[
+  'siberian-iris': {species:'iris sibirica',cultivars:['black joker','peacock black joker'], references:[
     {title:'RHS · Black Joker identity and maturity',detail:'The named cultivar is a compact clumping iris with distinct multicolored flowers; RHS gives one to two years to maturity in its garden context. That range does not supply Year 1 dimensions.',url:'https://www.rhs.org.uk/plants/367366/iris-black-joker-sib/details'},
     {title:'Walters Gardens · cultivar and establishment',detail:'The exact cultivar has a listed stature around 20 in. Siberian iris clumps can take two or three years to establish and flower strongly; this is general clump guidance, not a measured cultivar series.',url:'https://www.waltersgardens.com/variety.php?ID=IRSBJ'},
   ]},
@@ -50,7 +50,9 @@ export function observationsForAsset(asset) {
   if (!profile) return [];
   const cultivar = normalize(asset.cultivar);
   const name = normalize(asset.botanicalName);
-  if (profile.cultivars ? !profile.cultivars.includes(cultivar) : cultivar || ![profile.species,...(profile.synonyms ?? [])].includes(name)) return [];
+  if (profile.cultivars) {
+    if (!profile.cultivars.includes(cultivar) || (name !== profile.species && !name.startsWith(profile.species+' '))) return [];
+  } else if (cultivar || ![profile.species,...(profile.synonyms ?? [])].includes(name)) return [];
   return profile.references;
 }
 
