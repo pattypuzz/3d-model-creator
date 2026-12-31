@@ -56,7 +56,7 @@ export function createPlantController(api, navigate){
   }
 
   function setJobControls(){
-    for(const id of ['plant-run-material','plant-run-restore','plant-run-regenerate','plant-run-texture','plant-run-geometry'])$(id).disabled=busy;
+    for(const id of ['plant-run-material','plant-run-restore','plant-run-upscale','plant-run-regenerate','plant-run-texture','plant-run-geometry'])$(id).disabled=busy;
     $('plant-cancel').hidden=!activeJob||typeof api.plantCancel!=='function';
     $('plant-cancel').disabled=Boolean(activeJob?.canceling);
   }
@@ -182,7 +182,8 @@ export function createPlantController(api, navigate){
       }
       if(current!==epoch)return;
       const state=decision ? `Saved decision: ${decision.action==='accept'?'Use candidate':'Keep current'}.` : 'Inspect both views before choosing a decision.';
-      status('plant-evidence',isCandidate?`Compared ${labelVersion(parent)} → ${labelVersion(candidate)}. ${candidate.evidence?.preservedNonJsonChunksSha256?'Binary geometry and non-material data preserved. ':''}${state}`:'Original version verified.');
+      const resolution = candidate.recipe==='upscale' && candidate.evidence?.dimensions && candidate.evidence?.sourceDimensions ? `Resolution ${candidate.evidence.sourceDimensions.join(' × ')} → ${candidate.evidence.dimensions.join(' × ')}. Local resampling preserves source opacity at the new scale. ` : '';
+      status('plant-evidence',isCandidate?`Compared ${labelVersion(parent)} → ${labelVersion(candidate)}. ${resolution}${candidate.evidence?.preservedNonJsonChunksSha256?'Binary geometry and non-material data preserved. ':''}${state}`:'Original version verified.');
       $('plant-keep').disabled=!isCandidate||Boolean(decision)||candidate.versionId===asset.acceptedVersionId;
       $('plant-accept').disabled=!isCandidate||Boolean(decision);
       $('plant-rollback').disabled=asset.acceptedVersionId===asset.originalVersionId;
@@ -364,6 +365,7 @@ export function createPlantController(api, navigate){
   $('plant-run-texture').onclick=()=>runCandidate('texture');
   $('plant-run-geometry').onclick=()=>runCandidate('geometry');
   $('plant-run-restore').onclick=()=>runCandidate('restore');
+  $('plant-run-upscale').onclick=()=>runCandidate('upscale');
   $('plant-run-regenerate').onclick=()=>runCandidate('regenerate');
   $('plant-keep').onclick=()=>choose('reject');
   $('plant-accept').onclick=()=>choose('accept');
