@@ -981,7 +981,7 @@ export function createMorphivEditor(api, showTab) {
   host.addEventListener('pointerleave', () => { if (!focusedHelp()) hideHelp(); });
   host.addEventListener('focusin', event => showHelp(event.target));
   host.addEventListener('focusout', event => { if (tooltipTarget && !tooltipTarget.contains(event.relatedTarget)) hideHelp(); });
-  host.addEventListener('keydown', event => { if (event.key === 'Escape') hideHelp(); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && tooltipTarget) hideHelp(); });
   document.addEventListener('keydown', event => {
     if (!active || busy || event.defaultPrevented || event.altKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
     if (event.target.closest?.('input, textarea, select, [contenteditable=true]')) return;
