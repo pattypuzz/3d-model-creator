@@ -577,7 +577,8 @@ def native_material_faces(stage):
     """Group actual USD faces by effective material, retaining world geometry and UVs."""
     up = UsdGeom.GetStageUpAxis(stage)
     meters = UsdGeom.GetStageMetersPerUnit(stage)
-    if up not in ('y', 'z') or not math.isfinite(meters) or meters <= 0:
+    # USD's token names are y/z, but their serialized values are uppercase Y/Z.
+    if up not in (UsdGeom.Tokens.y, UsdGeom.Tokens.z) or not math.isfinite(meters) or meters <= 0:
         raise RuntimeError('Unsupported native stage coordinate system.')
     transforms = UsdGeom.XformCache()
     records = {}
@@ -601,7 +602,7 @@ def native_material_faces(stage):
         points = []
         for point in mesh.GetPointsAttr().Get():
             x,y,z = matrix.Transform(Gf.Vec3d(*point)) * meters
-            points.append((x,-z,y) if up == 'y' else (x,y,z))
+            points.append((x,-z,y) if up == UsdGeom.Tokens.y else (x,y,z))
         counts = mesh.GetFaceVertexCountsAttr().Get()
         indices = mesh.GetFaceVertexIndicesAttr().Get()
         if not counts or any(c != 3 for c in counts) or len(indices) != len(counts) * 3 or any(i < 0 or i >= len(points) for i in indices):

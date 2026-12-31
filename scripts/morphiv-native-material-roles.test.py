@@ -108,20 +108,23 @@ def usd_fixture(directory, variant=None):
     if variant == 'texture':
         (directory / 'colorA.png').write_bytes(IMAGES['colorB.png'])
     stage = Usd.Stage.CreateNew(str(directory / 'root.usda'))
-    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
-    UsdGeom.SetStageMetersPerUnit(stage, 1)
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y if variant in ('axis', 'y-correct') else UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, .01 if variant == 'units' else 1)
     root = UsdGeom.Xform.Define(stage, '/Root')
     stage.SetDefaultPrim(root.GetPrim())
     mesh = UsdGeom.Mesh.Define(stage, '/Root/Mesh')
     mesh.CreateSubdivisionSchemeAttr('none')
     mesh.CreateDoubleSidedAttr(variant != 'sidedness')
     points = [(x + a, 0, b) for x in (0,2,4) for a,b in ((0,0),(1,0),(0,1))]
+    if variant == 'y-correct':
+        points = [(x,z,-y) for x,y,z in points]
     if variant == 'placement':
         points[0] = (.125,0,0)
     mesh.CreatePointsAttr(Vt.Vec3fArray([Gf.Vec3f(*point) for point in points]))
     mesh.CreateFaceVertexCountsAttr(Vt.IntArray([3,3,3]))
     mesh.CreateFaceVertexIndicesAttr(Vt.IntArray([0,2,1,3,4,5,6,7,8] if variant == 'winding' else list(range(9))))
-    normals = [(0,0,0) if variant == 'normal' else (0,-1,0)] + [(0,-1,0)] * 8
+    normal = (0,0,1) if variant == 'y-correct' else (0,-1,0)
+    normals = [(0,0,0) if variant == 'normal' else normal] + [normal] * 8
     mesh.CreateNormalsAttr(Vt.Vec3fArray([Gf.Vec3f(*normal) for normal in normals]))
     mesh.SetNormalsInterpolation('faceVarying')
     uv = [(u, 1-v) for u,v in COORDS] * 3
@@ -216,8 +219,10 @@ def main(folder, convert):
     assert set(positive['materials']['0']['channels']) == {'albedo','opacity','roughness','metallic','normal','occlusion'}, positive
     assert positive['materials']['1']['channels']['metallic']['effectiveMetallicZero'], positive
     assert positive['materials']['2']['status'] == 'verified-scalar-bindings', positive
+    y_up = audit_materials(source, usd_fixture(folder / 'y-correct', 'y-correct'))
+    assert y_up['status'] == 'verified-texture-bindings' and y_up['faceMaterialRoleParity'], y_up
     for variant, expected in (('role','opacityThreshold'), ('winding','association'), ('uv','association'),
-                              ('placement','association'),
+                              ('placement','association'), ('axis','association'), ('units','association'),
                               ('texture','albedo'), ('channel','roughness'), ('factor','albedo'),
                               ('scalar','roughness'), ('overlap','overlap'), ('normal','normal'),
                               ('sidedness','double-sided'), ('unknown-native','unsupported input')):
@@ -231,7 +236,7 @@ def main(folder, convert):
     glb_fixture(ambiguous, mutate=lambda doc: doc['materials'].__setitem__(1, copy.deepcopy(doc['materials'][0])))
     unsupported = audit_materials(ambiguous, good)
     assert unsupported['status'] == 'unverified' and 'Indistinguishable' in unsupported['reason'], unsupported
-    print('PASS: three source indices, heterogeneous textured/scalar materials, world faces/UVs, texture factors, 12 known native failures, unsupported extension and ambiguous identity; optics held.')
+    print('PASS: three source indices, heterogeneous textured/scalar materials, Y/Z-up world faces/UVs, texture factors, 14 known native failures, unsupported extension and ambiguous identity; optics held.')
     if convert:
         # This second proof uses the normal converter and exporter entry point.
         from morphiv_ar_export import main as export

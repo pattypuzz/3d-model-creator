@@ -150,7 +150,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false, // preload uses require(); contextIsolation still fully isolates the page
+      sandbox: true,
     },
   });
 
@@ -158,9 +158,10 @@ function createWindow() {
 
   // Open external links (e.g. a "show in finder" link) in the OS, never in-window.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (/^https:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
     return { action: 'deny' };
   });
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault());
 
   // Start the live folder-watcher once the page is loaded (so the first 'models-changed' lands).
   mainWindow.webContents.once('did-finish-load', () => startWatchingOutput());
@@ -313,10 +314,15 @@ ipcMain.handle('morphiv:generate', async (event, { id, expectedRevision, prompt 
       root: path.join(app.getPath('userData'), 'morphiv-generation-jobs'),
       projectId: id, revision: expectedRevision, prompt: description, provider: createRodinProvider(falKey),
       progress: msg => { if (!event.sender.isDestroyed()) event.sender.send('progress', { channel: 'morphiv', msg }); },
-      add: (bytes, job) => workspace.add(id, expectedRevision, bytes, {
-        name: description.replace(/\s+/g, ' ').trim().slice(0,120),
-        provenance: { origin: 'ai-generation', provider: 'fal-rodin', prompt: description, review: 'generated-candidate-unreviewed', generationJobId: job.jobId, providerRequestId: job.requestId, originalSHA256: job.modelSHA256 },
-      }),
+      add: async (bytes, job) => {
+        const state = await workspace.open(id);
+        const alreadyAdded = state.document.sources.find(source => source.provenance?.generationJobId === job.jobId && source.sha256 === job.modelSHA256);
+        if (alreadyAdded) return state;
+        return workspace.add(id, expectedRevision, bytes, {
+          name: description.replace(/\s+/g, ' ').trim().slice(0,120),
+          provenance: { origin: 'ai-generation', provider: 'fal-rodin', prompt: description, review: 'generated-candidate-unreviewed', generationJobId: job.jobId, providerRequestId: job.requestId, originalSHA256: job.modelSHA256 },
+        });
+      },
     });
   } finally { morphivGenerationActive = false; }
 });
@@ -556,10 +562,9 @@ async function saveGeneratedModel(rawBuf, text, modelKey, keepRaw, send) {
 
 /** Read a saved GLB's bytes back to the renderer (for re-loading a previously saved model). */
 ipcMain.handle('readGlbBytes', async (_e, { filePath }) => {
-  if (typeof filePath !== 'string' || !filePath) throw new Error('No file path.');
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext !== '.glb' && ext !== '.gltf') throw new Error('Not a GLB/GLTF file.');
-  const buf = await fsp.readFile(filePath);
+  const resolved = await library.resolveLibraryFile(getOutputDir(), filePath);
+  const { readModelFile } = await import('./lib/morphivWorkspace.mjs');
+  const buf = await readModelFile(resolved);
   return { glbBytes: new Uint8Array(buf), sizeKb: Math.round(buf.length / 1024) };
 });
 
@@ -625,15 +630,16 @@ ipcMain.handle('pickOutputDir', async () => {
 
 /** Set the output dir to a specific path (e.g. the offered HELM models dir). */
 ipcMain.handle('setOutputDir', (_e, { dir }) => {
-  if (typeof dir !== 'string' || !dir.trim()) throw new Error('Invalid directory.');
+  const helmModels = '/Users/patrickpozzuto-m1/Developer/helm-marine-nav/apps/helm/public/models';
+  if (dir !== helmModels || !fs.existsSync(helmModels)) throw new Error('Choose an output folder using the folder picker.');
   setOutputDir(dir);
   startWatchingOutput(); // re-point the live watcher at the new folder
   return { dir };
 });
 
 /** Reveal a saved file in Finder. */
-ipcMain.handle('revealInFinder', (_e, { filePath }) => {
-  if (typeof filePath === 'string' && filePath) shell.showItemInFolder(filePath);
+ipcMain.handle('revealInFinder', async (_e, { filePath }) => {
+  shell.showItemInFolder(await library.resolveLibraryFile(getOutputDir(), filePath, { requireGlb:false }));
   return true;
 });
 
@@ -657,9 +663,9 @@ ipcMain.handle('listModels', async () => {
 });
 
 /** Reveal a library model in Finder (guarded to the active output dir). */
-ipcMain.handle('revealModel', (_e, { filePath }) => {
+ipcMain.handle('revealModel', async (_e, { filePath }) => {
   const dir = getOutputDir();
-  const resolved = library.assertModelPath(dir, filePath, { requireGlb: false });
+  const resolved = await library.resolveLibraryFile(dir, filePath, { requireGlb: false });
   shell.showItemInFolder(resolved);
   return true;
 });
@@ -677,16 +683,13 @@ ipcMain.handle('deleteModel', async (_e, { filePath }) => {
  * the main process, per convention. Returns the written path.
  */
 ipcMain.handle('saveUsdz', async (_e, { bytes, glbPath }) => {
-  const dir = getOutputDir();
-  if (typeof glbPath !== 'string' || !/\.glb$/i.test(glbPath)) {
-    throw new Error('saveUsdz: expected a .glb source path.');
-  }
-  if (!library.isInsideDir(dir, glbPath)) {
-    throw new Error('Refusing to write outside the output folder.');
-  }
-  if (!bytes || typeof bytes.length !== 'number') throw new Error('saveUsdz: no bytes.');
-  const usdzPath = glbPath.replace(/\.glb$/i, '.usdz');
-  await fsp.writeFile(usdzPath, Buffer.from(bytes));
+  const source = await library.resolveLibraryFile(getOutputDir(), glbPath);
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4 || bytes.byteLength > 256 * 1024 * 1024 ||
+      Buffer.from(bytes.subarray(0,4)).readUInt32LE(0) !== 0x04034b50) throw new Error('Invalid USDZ preview bytes.');
+  const usdzPath = source.replace(/\.glb$/i, '.preview.usdz');
+  const temporary = `${usdzPath}.${randomUUID()}.pending`;
+  await fsp.writeFile(temporary, Buffer.from(bytes), { flag:'wx' });
+  await fsp.rename(temporary,usdzPath);
   return { usdzPath };
 });
 

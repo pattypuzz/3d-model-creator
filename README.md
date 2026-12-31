@@ -119,7 +119,7 @@ refresh. It also refreshes after a new generation, when you change the output fo
 
 ### USDZ export (Quick Look / iOS AR)
 
-Generation and Library items can save a USDZ preview beside the GLB via three.js `USDZExporter`.
+Generation and Library items can save a `.preview.usdz` beside the GLB via three.js `USDZExporter`.
 Use **Model Editor → Mobile AR** for the verified native conversion path. Native publication requires
 supported geometry, opacity and material-binding proof. Optical appearance and device playback still
 require review on the target device.

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const { createRodinProvider, recoverableGeneration, approvedModelUrl, readBounded, verifyEmbeddedGlb } = require('../lib/morphivGeneration.js');
+const { DefinitiveProviderError, createRodinProvider, recoverableGeneration, approvedModelUrl, readBounded, verifyEmbeddedGlb } = require('../lib/morphivGeneration.js');
 
 function fixture() {
   const doc={asset:{version:'2.0'},buffers:[{byteLength:36}],bufferViews:[{buffer:0,byteLength:36}],
@@ -57,6 +57,19 @@ test('unconfirmed submission remains held and cannot silently charge again', asy
   await assert.rejects(recoverableGeneration({ ...args, provider, add }), /Submission is unconfirmed/);
   await assert.rejects(recoverableGeneration({ ...args, provider, add }), /no second request was sent/);
   assert.equal(submissions, 1);
+});
+
+test('confirmed rejection permits explicit retry of same input while retaining failed attempt', async t => {
+  const args = await environment(t), bytes = fixture();
+  let submissions = 0;
+  const provider = { submit:async()=>{if (++submissions===1) throw new DefinitiveProviderError('HTTP 401');return 'request-retry';}, retrieve:async()=>bytes };
+  const add=async(_bytes,job)=>job;
+  await assert.rejects(recoverableGeneration({...args,provider,add}),/HTTP 401/);
+  const job=await recoverableGeneration({...args,provider,add});
+  const receipt=JSON.parse(await fs.readFile(path.join(args.root,job.jobId,'receipt.json'),'utf8'));
+  assert.equal(receipt.attempt,2);
+  assert.equal(receipt.attemptHistory[0].failure,'HTTP 401');
+  assert.equal(submissions,2);
 });
 
 test('failed publication retains exact downloaded source and retries without network', async t => {
