@@ -625,6 +625,10 @@ hr {
 .growth-photo-header button {width:auto;margin:0;}
 .growth-photos-list {display:grid;gap:10px;}
 .growth-observed-photos {margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2);}
+.growth-reference-list {list-style:none;padding:0;margin:0;display:grid;gap:10px;}
+.growth-reference-list li {border-top:1px solid var(--line);padding-top:10px;}
+.growth-reference-link {width:auto;margin:0;}
+.growth-reference-list p {margin:5px 0 0;}
 .growth-observed-photos summary {cursor:pointer;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .growth-observed-photos summary::before {content:'▸';color:var(--accent);}
 .growth-observed-photos[open] > summary::before {content:'▾';}

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { parse, pairedModelPane, disposeObject } from './plant.js';
+import { showCultivarObservations } from './growth-cultivar-evidence.js';
 
 const $ = id => document.getElementById(id);
 const stagesInOrder = [
@@ -860,6 +861,7 @@ export function createGrowthController(api) {
 
   function selectJob() {
     const source=asset();
+    showCultivarObservations($('growth-cultivar-observations'),source,url=>api.openExternal(url));
     if(!source?.growthComponentProfile)$('growth-component').checked=false;
     const oldAnchor=$('growth-young-source').value;
     const candidates=assets.filter(item=>supported(item)&&source&&item.assetId!==source.assetId&&item.catalogAssetId!==source.catalogAssetId&&item.catalogRecordId===source.catalogRecordId&&item.botanicalName===source.botanicalName&&item.cultivar===source.cultivar);

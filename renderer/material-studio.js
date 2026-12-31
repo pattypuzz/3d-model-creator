@@ -173,7 +173,7 @@ function createPane(host, model, center, size, span, comparisonAspect) {
 
 export function createMaterialStudioController(api, navigate) {
   let active = false, request = 0, backdropRequest = 0, hdriRequest = 0;
-  let assets = [], panes = [], seasonal = [], backdrop = null, hdri = null, mapInventory = [], busy = false, comparisonReady = false;
+  let assets = [], panes = [], seasonal = [], backdrop = null, hdri = null, mapInventory = [], busy = false, comparisonReady = false, splitAvailable = false;
   const status = text => { $('material-status').textContent = text; };
   const asset = () => assets.find(item => item.assetId === $('material-asset').value);
   const selectedVersion = () => glbs(asset()).find(version => version.versionId === $('material-candidate').value);
@@ -184,6 +184,8 @@ export function createMaterialStudioController(api, navigate) {
   const glbs = item => item?.versions?.filter(version => version.fileName.toLowerCase().endsWith('.glb')) || [];
   function clearPanes() {
     comparisonReady = false;
+    splitAvailable = false;
+    $('material-split').hidden = true;
     for (const entry of seasonal) entry?.dispose(); seasonal = [];
     for (const pane of panes) pane.dispose(); panes = [];
     for (const id of ['material-before', 'material-after', 'material-before-inventory', 'material-after-inventory']) $(id).replaceChildren();
@@ -260,6 +262,7 @@ export function createMaterialStudioController(api, navigate) {
       const inspected = await api.plantPbrInventory(current.assetId, candidate.versionId);
       if (!active || token !== request) return;
       mapInventory = inspected.materials || [];
+      splitAvailable = inspected.canSplitBarkLeaf === true;
       const visibleSlots = new Map();
       models[1].traverse(node => {
         if (!node.isMesh || !node.visible) return;
@@ -327,6 +330,8 @@ export function createMaterialStudioController(api, navigate) {
     $('material-generate-albedo').disabled = !usable || !item.baseColor.supported || item.unlit;
     $('material-generate').disabled = !usable || !item.baseColor.supported || item.unlit ||
         !['material-generate-normal','material-generate-roughness','material-generate-albedo'].some(id => !$(id).disabled && $(id).checked);
+    $('material-split').hidden = !splitAvailable;
+    $('material-split').disabled = !usable || !splitAvailable;
     $('material-adjust').disabled = !usable;
     $('material-attach').disabled = !usable || !item.baseColor.supported;
     $('material-index').disabled = busy || !mapInventory.length;
@@ -401,6 +406,7 @@ export function createMaterialStudioController(api, navigate) {
     const recipe = {materialIndex:Number($('material-index').value),profile:$('material-profile').value,maps};
     candidateOperation((current,parent) => api.plantPbrCandidate(current.assetId,parent.versionId,recipe));
   };
+  $('material-split').onclick = () => candidateOperation((current,parent)=>api.plantPbrCandidate(current.assetId,parent.versionId,{operation:'split-bark-leaf'}));
   $('material-adjust').onclick = () => candidateOperation((current,parent) => {
     const recipe={materialIndex:Number($('material-index').value)};
     for (const [field,id] of [['roughness','material-roughness'],['metallic','material-metalness'],['normalScale','material-normal-strength'],['alphaCutoff','material-alpha-cutoff']]) {

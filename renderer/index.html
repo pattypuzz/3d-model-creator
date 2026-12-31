@@ -244,6 +244,11 @@
             <section class="growth-photos" aria-labelledby="growth-photos-heading">
               <div class="growth-photo-header"><h3 id="growth-photos-heading">Reference photos</h3><div class="growth-view-controls"><button id="growth-photos-clear" class="ghost" hidden data-help="Clear the pending attachment for your next generation. Saved reviews retain their original photos.">Clear attachment</button><button id="growth-photos-import" class="ghost" data-help="Choose a local age-photo manifest with source, species, age convention, license and image hashes. Photos stay local and are bound to a generated review.">Attach photos…</button></div></div>
               <p class="muted" id="growth-photos-status" role="status">Attach documented reference photos before generating stages.</p>
+              <details id="growth-cultivar-observations" class="growth-observed-photos" hidden>
+                <summary>Public cultivar references and age observations</summary>
+                <p class="muted">References for the named cultivar. These observations do not certify the selected model or establish an exact growth timeline.</p>
+                <ul class="growth-reference-list"></ul>
+              </details>
               <details id="growth-observed-photos" class="growth-observed-photos" hidden>
                 <summary>Observed planting-age photos <span id="growth-observed-count" class="muted"></span></summary>
                 <p id="growth-observed-note" class="muted"></p>
@@ -345,6 +350,7 @@
             </div>
             <div class="material-map-options"><label><input id="material-generate-normal" type="checkbox" checked> Normal detail</label><label><input id="material-generate-roughness" type="checkbox" checked> Roughness</label><label><input id="material-generate-albedo" type="checkbox"> Reduce baked contrast (albedo)</label></div>
             <button id="material-generate" class="primary" title="Infer local maps and optionally correct albedo while preserving source alpha and geometry">Generate material candidate</button>
+            <button id="material-split" class="ghost" hidden title="Create a local candidate with independently editable bark and leaf materials, preserving the verified atlas and geometry">Separate bark and leaves</button>
             <p class="muted">Generated detail is inferred from the source texture. Review against a real photograph before approval.</p>
             <div class="material-form-grid">
               <label>Roughness <input id="material-roughness" type="number" min="0" max="1" step=".05" placeholder="Keep"></label>

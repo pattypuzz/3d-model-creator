@@ -1,6 +1,7 @@
 // Preview-only seasonal colors for the calibrated laceleaf maple atlas. A
 // published source audit identified 2,784 two-triangle leaf cards right of U=.48.
 const SOURCE_SHA = 'e58d81865e18fef90505ad826663382003ad481f0e4e01d174f1e6bab58aa664';
+const SPLIT_SOURCES = new Set([SOURCE_SHA,'d44e031434915d8a41f90164546e40a0c9bf57649169d76df96b13a1d14b0c5d','6372279e7d3f6648d3a77fc5ba5c4575ed04fb0a1a9d875236b04950cc336028']);
 const LEAF_TRIANGLES = 2784 * 2;
 const FACTORS = {
   source: [1, 1, 1],
@@ -12,7 +13,11 @@ const FACTORS = {
 };
 
 export function isSeasonProfileVersion(version) {
-  return version?.sha256 === SOURCE_SHA || (version?.recipe === 'pbr-maps' &&
+  const split = version?.recipe === 'material-split' && version.evidence?.independentMaterials === true &&
+    SPLIT_SOURCES.has(version.parentSha256) && version.evidence.sourceSha256 === version.parentSha256 &&
+    version.evidence.candidateSha256 === version.sha256 && version.evidence.originalGeometryAndUVsPreserved === true &&
+    version.evidence.originalAlphaPreserved === true && version.evidence.originalMapBindingsPreserved === true;
+  return split || version?.sha256 === SOURCE_SHA || (version?.recipe === 'pbr-maps' &&
     version.parentSha256 === SOURCE_SHA && version.evidence?.sourceSha256 === SOURCE_SHA &&
     version.evidence?.candidateSha256 === version.sha256 && (version.evidence?.originalBaseColorAndGeometryPreserved === true ||
       (version.evidence?.originalGeometryAndUVsPreserved === true && version.evidence?.originalAlphaPreserved === true)));
