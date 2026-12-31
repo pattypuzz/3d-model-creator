@@ -35,12 +35,13 @@ STAGES = ('atPlanting', 'year1', 'year3', 'year5', 'year10', 'year20', 'mature')
 # Stem and inferred bloom-group retention fractions are visual design assumptions.
 # Matched-season profiles recruit additional source cohorts across the stages;
 # source-season flowering uses all proven supports and vegetative season uses none.
-# These fractions are illustration parameters, including after a size plateau.
+# These fractions are illustration parameters. Retain the same mature scaffold
+# after a plateau; its actual calendar age and persistence are unverified.
 PROFILES = {
-    'hydrangea': ((.16, 1), (.34, 1), (.55, 1), (.72, 1), (.84, 1), (.93, 1), (1, 1)),
+    'hydrangea': ((.16, 1), (.34, 1), (.62, 1), (.86, 1), (1, 1), (1, 1), (1, 1)),
     'lavender': ((.20, 1), (.36, 1), (.55, 1), (.70, 1), (.83, 1), (.93, 1), (1, 1)),
     'pineapple-sage': ((.25, .10), (.60, .50), (.85, .80), (.96, .96), (1, 1), (1, 1), (1, 1)),
-    'silver-bush-lupine': ((.25, 1), (.48, 1), (.65, 1), (.78, 1), (.88, 1), (.95, 1), (1, 1)),
+    'silver-bush-lupine': ((.25, 1), (.48, 1), (.78, 1), (.94, 1), (1, 1), (1, 1), (1, 1)),
 }
 BRANCHED = {'hydrangea', 'pineapple-sage', 'silver-bush-lupine'}
 ATTACHMENT_LIMIT = .045
@@ -716,6 +717,8 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         if full_source:
             detail['visualHold']='Source flowering appearance and exact cultivar remain unverified independently of landscape age.'
             detail['seasonScenario']='Full original flowering geometry as a conditional source reference; no age-specific appearance or abundance implied.'
+        if kind=='silver-bush-lupine':
+            detail['visualHold']='Source geometry illustrates this shrub; the calendar age of maturity, 20-year survival of the same plant, and renewal morphology remain unverified.'
         if kind=='hydrangea':
             detail['visualHold']='Owner rejected age-linked late flower appearance and generic Annabelle source; cultivar identity and visual morphology require independent review.'
             detail['seasonScenario']='Matched foliage-season architecture; inspect the original flowering asset separately.' if season=='vegetative' else 'Conditional source flowering illustration independent of calendar age; no flower abundance timeline is inferred.'

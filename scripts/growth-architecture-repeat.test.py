@@ -15,7 +15,8 @@ assert all(stage['componentMorphology']['seasonProfile'] == 'vegetative' for sta
 assert all(stage['componentMorphology']['retainedInferredFlowerGroups'] == 0 for stage in stages)
 mark_repeated_scaffolds(stages, receipt.parent)
 comparisons = {stage['key']: stage['architectureComparison'] for stage in stages}
-assert all(comparison['status'] == 'not-proven-repeat' for comparison in comparisons.values()), comparisons
+assert all(comparisons[key]['status'] == 'not-proven-repeat' for key in ('atPlanting', 'year1', 'year3', 'year5', 'year10')), comparisons
+assert all(comparisons[key]['status'] == 'verified-repeat' for key in ('year20', 'mature')), comparisons
 
 # Prove the repeat detector and hold-preservation behavior with exact copies
 # of one serialized stage. Real stage nonmatches alone cannot prove it works.
@@ -31,4 +32,4 @@ assert with_hold['componentMorphology']['visualHold'] == existing_hold
 assert repeat['architectureComparison']['maxNormalizedCornerError'] <= repeat['architectureComparison']['normalizedTolerance']
 with output.open('x') as file:
     json.dump(comparisons, file, indent=2)
-print('PASS: hydrangea matched-season stages differ and exact repeats are detected')
+print('PASS: hydrangea stages change before the illustrated plateau and exact repeats are detected')
