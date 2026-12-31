@@ -176,8 +176,19 @@ async function makeBoulder(file, io, Document, secondary = false) {
     async function exportFormat(format, expectedRevision, timeout = 120000) {
       await pick(exports);
       await outputButton(format);
+      const beforeSave = await page.locator('#me-render canvas').boundingBox();
       await click('save');
       const text = await waitStatus(/^Saved /, timeout);
+      const afterSave = await page.locator('#me-render canvas').boundingBox();
+      close(afterSave.width, beforeSave.width, 1);
+      close(afterSave.height, beforeSave.height, 1);
+      const savedStatus = await loc('status').evaluate(node => ({
+        title: node.title, text: node.innerText, ellipsis: getComputedStyle(node).textOverflow,
+        whitespace: getComputedStyle(node).whiteSpace,
+      }));
+      assert.equal(savedStatus.title, text);
+      assert.equal(savedStatus.ellipsis, 'ellipsis');
+      assert.equal(savedStatus.whitespace, 'nowrap');
       const file = text.slice('Saved '.length);
       assert.ok(file.startsWith(exports + path.sep), file);
       if (format === 'master') return file;
@@ -239,6 +250,20 @@ async function makeBoulder(file, io, Document, secondary = false) {
       await shot('model-editor-hover');
       await loc('height').focus();
       await tip.waitFor({ state: 'visible' });
+      const focusStyle = await loc('height').evaluate(input => {
+        const unit = [...input.parentElement.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim() === 'm');
+        const range = document.createRange();
+        range.selectNodeContents(unit);
+        return {
+          gap: range.getBoundingClientRect().x - input.getBoundingClientRect().right,
+          inputOutline: getComputedStyle(input).outlineWidth,
+          wrapperShadow: getComputedStyle(input.closest('.me-height')).boxShadow,
+        };
+      });
+      assert.ok(focusStyle.gap >= 2, 'Height unit overlaps numeric input');
+      assert.equal(focusStyle.inputOutline, '0px');
+      assert.notEqual(focusStyle.wrapperShadow, 'none');
+      record('height unit has separate space and keyboard focus uses wrapper', focusStyle);
       await page.keyboard.press('Escape');
       await tip.waitFor({ state: 'hidden' });
       record('hover, keyboard help, accessibility and dismissal');
@@ -285,6 +310,16 @@ async function makeBoulder(file, io, Document, secondary = false) {
     const materialId = source.materials[0].id;
     assert.equal(await objects().count(), 1);
     await page.locator('#me-render canvas').waitFor();
+    assert.equal(await loc('material-caption').innerText(), 'Edit color and surface');
+    const removeStyle = await loc('remove-object').evaluate(button => ({
+      tag: button.tagName, background: getComputedStyle(button).backgroundColor,
+      borderWidth: parseFloat(getComputedStyle(button).borderTopWidth),
+      height: button.getBoundingClientRect().height,
+    }));
+    assert.equal(removeStyle.tag, 'BUTTON');
+    assert.notEqual(removeStyle.background, 'rgba(0, 0, 0, 0)');
+    assert.ok(removeStyle.borderWidth >= 1 && removeStyle.height >= 32);
+    record('remove action has visible button affordance', removeStyle);
     record('native GLB import', { revision: first.doc.revision, source: source.sha256, components: source.components.length });
     await shot('model-editor-boulder');
 
@@ -333,6 +368,7 @@ async function makeBoulder(file, io, Document, secondary = false) {
     await shot('model-editor-bent-surface');
     await click('material-toggle');
     await loc('materials').selectOption(materialId);
+    assert.equal((await loc('color-label').innerText()).trim(), 'Color');
     await fill('color', '#92755a');
     await fill('roughness', 0.35);
     await fill('metallic', 0.2);
@@ -575,6 +611,14 @@ async function makeBoulder(file, io, Document, secondary = false) {
     assert.equal(emptyPreview.bounds, null);
     assert.ok(await loc('empty').isVisible());
     assert.ok(await loc('save').isDisabled());
+    assert.equal(await loc('inspect-name').innerText(), 'No object selected');
+    for (const field of ['height', 'x', 'y', 'z']) {
+      assert.equal(await loc(field).inputValue(), '', 'Stale numeric value after removing last object: ' + field);
+      assert.ok(await loc(field).isDisabled());
+    }
+    for (const panel of ['transform-panel', 'curve-panel', 'parts-panel', 'material-panel']) {
+      assert.equal(await loc(panel).isVisible(), false, 'Empty inspector panel remains visible: ' + panel);
+    }
     assert.deepEqual(emptyScene.doc.sources, removed.doc.sources);
     record('removing last object clears active scene and disables save');
     await shot('model-editor-empty-scene');
@@ -675,6 +719,17 @@ async function makeBoulder(file, io, Document, secondary = false) {
     assert.ok(asset);
     assert.equal(asset.versions.find(version => version.versionId === managed.provenance.versionId).sha256, managed.sha256);
     record('live managed catalog import and identity hold', { catalogAssetId: managed.provenance.catalogAssetId, sha256: managed.sha256 });
+    const managedState = await current();
+    const managedSourceBytes = await fs.readFile(path.join(managedState.directory, 'sources', managed.sha256 + '.glb'));
+    const managedGltf = await io.readBinary(managedSourceBytes);
+    const selectedMaterialId = await loc('materials').inputValue();
+    const selectedMaterialRecord = managed.materials.find(material => material.id === selectedMaterialId);
+    const selectedTexture = managedGltf.getRoot().listMaterials()[selectedMaterialRecord.index].getBaseColorTexture();
+    assert.ok(selectedTexture, 'The selected real catalog material must have a base-color texture');
+    assert.equal(await loc('material-caption').innerText(), 'Texture tint');
+    if (!(await loc('material-panel').isVisible())) await click('material-toggle');
+    assert.equal((await loc('color-label').innerText()).trim(), 'Texture tint');
+    record('actual textured material distinguishes tint from texture');
 
     // Restore the default inspector and verify the actual three-column workspace and help.
     if (await page.locator('.me-projects').evaluate(node => node.open)) await page.locator('.me-projects > summary').click();
