@@ -959,9 +959,9 @@ export function createMorphivEditor(api, showTab) {
     let left = rect.left - tooltip.offsetWidth - 12;
     let top = rect.top;
     if (left < 8) left = rect.right + 12;
-    const toolbar = control.closest('.me-toolbar');
-    if (toolbar) {
-      const bounds = toolbar.getBoundingClientRect();
+    const controlGroup = control.closest('.me-toolbar, .me-outputs');
+    if (controlGroup) {
+      const bounds = controlGroup.getBoundingClientRect();
       left = Math.max(bounds.left, Math.min(rect.left + (rect.width - tooltip.offsetWidth) / 2, bounds.right - tooltip.offsetWidth));
       top = bounds.bottom + 8;
       if (top + tooltip.offsetHeight > innerHeight - 8) top = bounds.top - tooltip.offsetHeight - 8;
