@@ -78,14 +78,24 @@ async function makeBoulder(file, io, Document, secondary = false) {
     const outputButton = name => page.locator(`[data-me-output="${name}"]`).click();
     const shot = name => page.screenshot({ path: path.join(shots, name + '.png') });
     const objects = () => page.locator('#me-objects [data-me-object]');
+    // Poll using the host process to preserve the packaged renderer CSP.
+    async function poll(predicate, timeout = 30000, description = 'condition') {
+      const deadline = Date.now() + timeout;
+      do {
+        const result = await predicate();
+        if (result) return result;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      } while (Date.now() < deadline);
+      throw new Error('Timed out waiting for ' + description);
+    }
     const waitStatus = async (success, timeout = 120000, allowError = false) => {
-      await page.waitForFunction(({ success, allowError }) => {
-        const status = document.getElementById('me-status');
-        return new RegExp(success).test(status.textContent) || (!allowError && status.classList.contains('me-error'));
-      }, { success: success.source, allowError }, { timeout });
-      const message = await loc('status').innerText();
+      const message = await poll(async () => {
+        const text = await loc('status').innerText();
+        const isError = (await loc('status').getAttribute('class') || '').split(' ').includes('me-error');
+        return success.test(text) || (!allowError && isError) ? text : false;
+      }, timeout, String(success));
       assert.match(message, success, message);
-      await page.waitForFunction(() => !document.getElementById('me-import').disabled);
+      await poll(() => loc('import').isEnabled(), 30000, 'editor ready');
       return message;
     };
     async function pick(file) {
@@ -306,7 +316,7 @@ async function makeBoulder(file, io, Document, secondary = false) {
 
     await openDetails('AI edit instructions');
     await click('copy-model');
-    await page.waitForFunction(() => /Model description copied|Model description selected/.test(document.getElementById('me-plan-status').textContent));
+    await poll(async () => /Model description copied|Model description selected/.test(await loc('plan-status').innerText()), 30000, 'model description copy');
     const beforePlan = await current();
     const plan = async (revision, operations) => {
       await fill('ai-plan', JSON.stringify({ expectedRevision: revision, operations }));
@@ -453,7 +463,7 @@ async function makeBoulder(file, io, Document, secondary = false) {
     const catalogQuery = process.env.MORPHIV_QA_CATALOG_QUERY || 'japanese-laceleaf-maple';
     await fill('catalog-search', catalogQuery);
     await loc('catalog-search').press('Enter');
-    await page.waitForFunction(() => /Catalog matches|Catalog unavailable/.test(document.getElementById('me-matches-label').textContent), {}, { timeout: 120000 });
+    await poll(async () => /Catalog matches|Catalog unavailable/.test(await loc('matches-label').innerText()), 120000, 'catalog search');
     assert.match(await loc('matches-label').innerText(), /Catalog matches/, await loc('catalog-results').innerText());
     const item = loc('catalog-results').locator('.me-catalog-item').filter({ hasText: /import/ }).first();
     await item.click();
@@ -478,7 +488,7 @@ async function makeBoulder(file, io, Document, secondary = false) {
     await shot('model-editor-default');
     await hoverHelp();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 700));
-    await page.waitForFunction(() => innerWidth <= 1000 && innerHeight <= 700);
+    await poll(() => page.evaluate(() => innerWidth <= 1000 && innerHeight <= 700), 30000, 'narrow window size');
     record('narrow layout', await layout());
     await shot('model-editor-narrow');
     assert.deepEqual(receipt.errors, []);
