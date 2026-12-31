@@ -731,7 +731,7 @@ export function createMorphivEditor(api, showTab) {
     const prompt = $('prompt').value.trim();
     if (!prompt) { notice('Describe the object you want to create.', true); $('prompt').focus(); return; }
     run(async () => {
-      await ensureProject(prompt.replace(/\s+/g, ' ').slice(0, 80), prompt);
+      await ensureProject('Untitled model', prompt);
       const next = await api.morphivGenerate({ ...request(), prompt });
       await load(next, true);
       await refreshProjects();

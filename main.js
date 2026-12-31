@@ -18,7 +18,7 @@ const keyStore = require('./lib/keyStore.js');
 const { recoverableProvider } = require('./lib/falClient.js');
 const { createRodinProvider, recoverableGeneration } = require('./lib/morphivGeneration.js');
 const { publishGeneratedFile } = require('./lib/generatedModelSave.js');
-const { requestedDimensions } = require('./lib/generationDimensions.js');
+const { generatedModelName, requestedDimensions } = require('./lib/generationDimensions.js');
 const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
 const library = require('./lib/library.js');
@@ -325,10 +325,10 @@ ipcMain.handle('morphiv:generate', async (event, { id, expectedRevision, prompt 
         const alreadyAdded = state.document.sources.find(source => source.provenance?.generationJobId === job.jobId && source.sha256 === job.modelSHA256);
         if (alreadyAdded) return state;
         return workspace.add(id, expectedRevision, bytes, {
-          name: description.replace(/\s+/g, ' ').trim().slice(0,120),
+          name: generatedModelName(description),
           fitDimensions: dimensions,
           provenance: { origin: 'ai-generation', provider: 'fal-rodin', prompt: description, review: 'generated-candidate-unreviewed', generationJobId: job.jobId, providerRequestId: job.requestId, originalSHA256: job.modelSHA256,
-            ...(dimensions && { requestedDimensionsM: dimensions.join(','), dimensionalFit: 'explicit-requested-base-bounds' }) },
+            ...(dimensions && { requestedDimensionsM: dimensions.join(','), dimensionalFit: 'explicit-requested-grounded-bounds' }) },
         });
       },
     });

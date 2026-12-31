@@ -28,23 +28,32 @@ test('explicit generation dimensions fit a new source atomically while retaining
   assert.equal(dimensions.requestedDimensions('width: 2 ft 6 in, height: 1 ft 4 in, depth: 10 in'), null);
   assert.equal(dimensions.requestedDimensions('width: 65 cm ± 5 cm, height: 9 cm, depth: 42 cm'), null);
   assert.equal(dimensions.requestedDimensions('width: 65 cm, width: 80 cm, height: 9 cm, depth: 42 cm'), null);
+  assert.equal(dimensions.generatedModelName('Weathered garden stepping stone. Add chipped edges and fine detail.'), 'Weathered garden stepping stone');
+  assert.equal(dimensions.generatedModelName('A 0.65 m stepping stone. Add a rough surface.'), 'A 0.65 m stepping stone');
+  assert.equal(dimensions.generatedModelName('!'), 'Generated object');
+  const wholeWordLimit = ('rough stone '.repeat(6)).trimEnd() + 's';
+  assert.equal(wholeWordLimit.length, 72);
+  assert.equal(dimensions.generatedModelName(`${wholeWordLimit} extra detail`), wholeWordLimit);
+  assert.equal(dimensions.generatedModelName('x'.repeat(80)), 'Generated object');
   const directory = await fs.mkdtemp(path.join(os.tmpdir(),'morphiv-generation-fit-'));
   t.after(() => fs.rm(directory,{recursive:true,force:true}));
   const workspace = new MorphivWorkspace(path.join(directory,'projects'));
   const initial = await workspace.create({name:'Dimension test'});
-  const bytes = await fixture();
+  const bytes = await fixture(-1);
   const added = await workspace.add(initial.document.id, initial.document.revision, bytes, {name:'Stone',fitDimensions:target,provenance:{requestedDimensionsM:target.join(',')}});
   assert.equal(added.document.sources[0].sha256,sha(bytes));
   assert.equal(added.document.operations.at(-1).kind,'set-transform');
   for (let axis=0;axis<3;axis++) assert.ok(Math.abs(added.preview.bounds.size[axis]-target[axis])<1e-6);
+  assert.ok(Math.abs(added.preview.bounds.min[1])<1e-6);
+  assert.ok(Math.abs(added.preview.bounds.max[1]-target[1])<1e-6);
   const reopened = await workspace.open(initial.document.id);
   assert.deepEqual(reopened.preview.bounds,added.preview.bounds);
   const undone = await workspace.moveHistory(initial.document.id,reopened.document.revision,-1);
   assert.equal(undone.document.sources.length,0);
 });
-async function fixture() {
+async function fixture(yOffset = 0) {
   const doc = new Document(), buffer = doc.createBuffer();
-  const pos = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0,0,0, 1,0,0, 0,2,0, 0,0,1])).setBuffer(buffer);
+  const pos = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0,yOffset,0, 1,yOffset,0, 0,2+yOffset,0, 0,yOffset,1])).setBuffer(buffer);
   const indices = doc.createAccessor().setType('SCALAR').setArray(new Uint16Array([0,1,2, 0,3,1, 0,2,3, 1,3,2])).setBuffer(buffer);
   const material = doc.createMaterial('Stone').setBaseColorFactor([0.5,0.6,0.4,1]);
   const mesh = doc.createMesh('Object').addPrimitive(doc.createPrimitive().setAttribute('POSITION',pos).setIndices(indices).setMaterial(material));
