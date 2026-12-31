@@ -78,8 +78,12 @@ if args.hardbody:
     fixture = json.loads(args.hardbody.read_text())
     extra = fixture.get('families', [fixture])
     for family in extra:
+        family['id'] = family.get('id') or family['assetId']
         for rep in family['representations']:
-            rep['path'] = str((args.hardbody.parent / rep['path']).resolve())
+            file = (args.hardbody.parent / (rep.get('path') or rep['file'])).resolve()
+            if rep.get('sha256') and sha(file) != rep['sha256']:
+                raise ValueError(f'Hardbody fixture hash mismatch: {file}')
+            rep['path'] = str(file)
         families.append(family)
 
 args.output.parent.mkdir(parents=True, exist_ok=True)

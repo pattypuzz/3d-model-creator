@@ -117,7 +117,7 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     for (const link of rep.dependencies) {
       check(typeof link?.uri === 'string' && validLabel(link.representationId) && link.representationId !== rep.id, 'Invalid dependency link.');
       const uri = decodeURIComponent(link.uri);
-      check(!uri.startsWith('/') && !/[\\:\u0000-\u0020?#]/.test(uri) &&
+      check(!uri.startsWith('/') && !/[\\:\u0000-\u001f?#]/.test(uri) &&
         uri.split('/').every(part => part && part !== '.' && part !== '..') && !uris.has(uri), 'Unsafe dependency link.');
       uris.add(uri); links.push(link.representationId);
     }
@@ -172,6 +172,16 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
   return {
     manifest: structuredClone(manifest),
     stats: () => ({...usage,cachedBytes}),
+    select(request) {
+      const profiles={web:'glb',android:'glb',windows:'glb',macos:'glb','ios-ar':'usdz',cutout:'png'};
+      check(request && request.state!==undefined, 'An exact state is required.');
+      const format=request.format ?? profiles[request.target];
+      check(typeof format === 'string','Unsupported target or format.');
+      const matches=manifest.representations.filter(rep=>canonical(rep.state)===canonical(request.state) &&
+        rep.format===format && (request.role===undefined || rep.role===request.role));
+      check(matches.length===1,matches.length ? 'Ambiguous representation.' : 'Requested representation is unavailable.');
+      return {...structuredClone(matches[0]),status:'research-preview'};
+    },
     async restore(id) {
       const rep = manifest.representations.find(item => item.id === id);
       check(rep, 'Requested representation is unavailable.');

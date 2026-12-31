@@ -17,9 +17,15 @@ test('portable web reader restores exact compressed and shared representations a
   const manifestBytes = await fs.readFile(path.join(pack, 'manifest.json'));
   const readBlob = hash => fs.readFile(path.join(pack, 'blobs', hash));
   const opened = await openAssetPrototype(manifestBytes, readBlob);
+  const {selectRepresentation}=require('../lib/assetPrototype');
+  assert.equal(selectRepresentation(pack,{state:'summer',format:'dae'}).id,'first');
+  assert.equal(opened.select({state:'summer',format:'dae'}).hold,'Unverified appearance');
+  assert.throws(()=>opened.select({state:'summer',target:'ios-ar'}),/unavailable/);
   assert.equal(opened.manifest.representations.length, 2);
   assert.deepEqual(Buffer.from(await opened.restore('first')), bytes);
   assert.deepEqual(Buffer.from(await opened.restore('second')), bytes);
+  assert.equal(opened.stats().resourceRequests,1);
+  assert.equal(opened.stats().reusedResources,1);
   await assert.rejects(opened.restore('unavailable'), /unavailable/);
   const damaged = await openAssetPrototype(manifestBytes, async hash => {
     const blob = await readBlob(hash); blob[0] ^= 1; return blob;
