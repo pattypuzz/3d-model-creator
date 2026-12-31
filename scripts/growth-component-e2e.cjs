@@ -117,9 +117,9 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.ok(clearStems.every((factor,index)=>factor>0&&factor<1&&(!index||factor>clearStems[index-1])));
       }
       await page.screenshot({path:path.join(shots,slug+'-component-planting.png')});
-      if(cohort==='other-species'){
+      if(cohort==='other-species'||slug===maple[0]){
         const heldStages=job.stages.filter(item=>item.ownerVisualHold||item.evidence.componentMorphology.visualHold);
-        if(['wild-hydrangea','flowerkisser-after-midnight-english-lavender','pineapple-guava','siberian-iris'].includes(slug))assert.equal(heldStages.length,7,'Held growth profiles must remain blocked at every stage');
+        if(['wild-hydrangea','flowerkisser-after-midnight-english-lavender','pineapple-guava','siberian-iris',maple[0]].includes(slug))assert.equal(heldStages.length,7,'Held growth profiles must remain blocked at every stage');
         for(const item of heldStages){
           const name=item.key==='atPlanting'?'Planting':item.key==='mature'?'Mature':item.key.replace('year','Year ');
           await page.locator('#growth-timeline').getByRole('button',{name:new RegExp('^'+name+'(?:\\s|$)')}).click();

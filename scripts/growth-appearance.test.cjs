@@ -143,3 +143,58 @@ test('a known visual hold prevents growth approval and export while permitting r
   await assert.rejects(service.approvedMaster(job.jobId,'year1',workspace),/held for visual review/);
   assert.equal((await service.review(job.jobId,'year1','reject',workspace)).stages[0].decision,'reject');
 });
+
+test('conflicted Abigail Rose record holds alternate growth assets and restored approvals',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'growth-cultivar-conflict-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const destination=path.join(root,'export');
+  await fs.mkdir(destination);
+  const growth=Object.fromEntries(keys.map(key=>[key,{heightFt:1,spreadFt:1,form:'rounded',canopyDensity:'dense'}]));
+  const manifest={assetId:'alternate',catalogRecordId:'japanese-laceleaf-maple',catalogAssetId:'japanese-laceleaf-maple:model:7',
+    kind:'model3d',botanicalName:'Acer palmatum dissectum',cultivar:'Abigail Rose',acceptedVersionId:'v1',
+    provenance:{license:'owned'},growth};
+  const workspace={load:async()=>({manifest}),readVersion:async()=>({bytes:source,version:{versionId:'v1',fileName:'source.glb',sha256:hash(source)}})};
+  const generate=async (_bytes,parent,projection)=>{
+    const directory=path.join(parent,'growth-'+randomUUID());
+    await fs.mkdir(directory);
+    await fs.writeFile(path.join(directory,'year1.glb'),candidate);
+    await fs.writeFile(path.join(directory,'year1.png'),preview);
+    return {directory,evidence:{growth:projection},stages:[{key:'year1',evidence:{target:projection.year1,
+      sourceSha256:hash(source),candidateSha256:hash(candidate),previewSha256:hash(preview),
+      scientificAgeStatus:'unverified'}}]};
+  };
+  const service=new GrowthWorkspace(path.join(root,'growth'),generate);
+  const job=await service.generate(workspace,'alternate');
+  assert.match(job.stages[0].ownerVisualHold,/Abigail Rose/);
+  assert.deepEqual((await service.read(job.jobId,'year1',workspace,true)).preview,preview);
+  await assert.rejects(service.review(job.jobId,'year1','approve',workspace),/held for visual review:.*Abigail Rose/);
+  const stored=await service.load(job.jobId);
+  // An older approval without the visual hold must not regain export authority.
+  delete stored.job.stages[0].ownerVisualHold;
+  delete stored.job.identityReview;
+  Object.assign(stored.job.stages[0],{decision:'approve',reviewedAt:new Date().toISOString()});
+  await service.save(stored.dir,stored.job);
+  await assert.rejects(service.export(job.jobId,'year1',destination,workspace),/held for visual review:.*Abigail Rose/);
+  await assert.rejects(service.approvedMaster(job.jobId,'year1',workspace),/held for visual review:.*Abigail Rose/);
+  assert.equal((await service.review(job.jobId,'year1','reject',workspace)).stages[0].decision,'reject');
+
+  // A reconciled record with a distinct source can resume illustrative review;
+  // that does not establish age or botanical accuracy.
+  manifest.botanicalName='Acer palmatum';
+  const reconciled=await service.generate(workspace,'alternate');
+  assert.equal(reconciled.identityReview.status,'unverified');
+  assert.equal(reconciled.stages[0].ownerVisualHold,undefined);
+  assert.equal(reconciled.stages[0].evidence.scientificAgeStatus,'unverified');
+});
+
+test('calibrated generic maple source and direct PBR lineage receive the same hold',()=>{
+  const {MAPLE_SOURCE_SHA256}=require('../lib/mapleGrowthSource');
+  const service=new GrowthWorkspace(os.tmpdir());
+  for(const evidence of [{sourceSha256:MAPLE_SOURCE_SHA256},{
+    sourceSha256:'1'.repeat(64),componentMorphology:{calibratedSourceSha256:MAPLE_SOURCE_SHA256}
+  }]){
+    const job={stages:[{evidence}]};
+    service.applyOwnerVisualHolds(job);
+    assert.match(job.stages[0].ownerVisualHold,/Abigail Rose/);
+  }
+});
