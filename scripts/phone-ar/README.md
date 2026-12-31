@@ -55,3 +55,5 @@ python3 quicklook-server.py --bind YOUR_PRIVATE_LAN_IPV4 --seconds 300
 ```
 
 Open the printed URL using Safari on the physical iPhone connected to the same private network. Tap Original and choose AR, then place the plant and inspect it in a textured open area. Repeat with Accepted from the same location and lighting. A request log confirms the asset was requested from the server. Actual visual appearance and camera placement require direct physical observation. Quick Look does not provide the same-anchor measurements in the native test above.
+
+The temporary AR harness respects the iPhone’s normal Auto-Lock setting. An older installed build disabled the idle timer while foregrounded; close that build before switching back to the device’s normal workflow.

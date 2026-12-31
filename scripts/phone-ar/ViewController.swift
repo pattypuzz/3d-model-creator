@@ -8,7 +8,8 @@ import CryptoKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        application.isIdleTimerDisabled = true
+        // Respect the iPhone’s normal Auto-Lock setting during research AR sessions.
+        application.isIdleTimerDisabled = false
         return true
     }
 
