@@ -50,13 +50,15 @@ remain unverified in the prototype; geometry alone does not certify companion pl
 
 ```sh
 node scripts/asset-prototype.cjs assembly example.morphiv garden-demo
+node scripts/asset-prototype.cjs edit-assembly example.morphiv garden-demo edits.json revised.morphiv
 ```
 
 ## Browser runtime
 
 Serve the package directory over HTTPS or loopback HTTP. Import the module
 `renderer/asset-prototype.mjs` and call `fetchAssetPrototype(directoryUrl)`, then
-`select(request)` and `restore(representationId)`. The returned exact bytes can be passed to
+`select(request)` and `restore(representationId)`. A local edit can move, rotate, scale or remove an instance into a new immutable package revision; the original source blobs are verified and reused.
+The returned exact bytes can be passed to
 a standard renderer. The reader uses Web Crypto for SHA-256 and Compression Streams for gzip.
 Brotli is optional when the browser implements the codec. No native renderer or editor claims
 support solely because an opaque source format was preserved.

@@ -1,7 +1,7 @@
 /** Local prototype CLI. All outputs are research artifacts. */
 const fs = require('node:fs');
 const path = require('node:path');
-const {createPrototype,loadPrototype,restoreRepresentation,prototypeStats,selectRepresentation,selectAssembly} = require('../lib/assetPrototype');
+const {createPrototype,loadPrototype,restoreRepresentation,prototypeStats,selectRepresentation,selectAssembly,reviseAssembly} = require('../lib/assetPrototype');
 
 function print(value) {
   process.stdout.write(JSON.stringify(value,null,2) + '\n');
@@ -31,6 +31,12 @@ function main() {
     const manifest=loadPrototype(source);
     for (const rep of manifest.representations) restoreRepresentation(source,rep.id);
     print({revision:manifest.revision,verified:manifest.representations.length,status:'research-only'});
+    return;
+  }
+  if (command === 'edit-assembly' && target && arg && flag) {
+    const edits=JSON.parse(fs.readFileSync(arg,'utf8'));
+    const revised=reviseAssembly(source,target,edits,flag);
+    print({...revised.receipt,status:'research-preview'});
     return;
   }
   if (command === 'assembly' && target) {
