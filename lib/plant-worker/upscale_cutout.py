@@ -22,7 +22,7 @@ def linear_to_srgb(value):
 
 
 def resize_channel(values, size, method):
-    return np.asarray(Image.fromarray(values.astype(np.float32), 'F').resize(size, method), dtype=np.float32)
+    return np.array(Image.fromarray(values.astype(np.float32), 'F').resize(size, method), dtype=np.float32)
 
 
 def upscale(source, output):
