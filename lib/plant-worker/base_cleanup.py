@@ -11,9 +11,9 @@ Image.MAX_IMAGE_PIXELS = 32_000_000
 
 def load_rgba(path):
     with Image.open(path) as image:
-        if image.format != 'PNG' or image.mode != 'RGBA' or image.width * image.height > Image.MAX_IMAGE_PIXELS:
-            raise ValueError('Base review requires an RGBA PNG under 32 megapixels.')
-        return np.asarray(image).copy(), image.info.get('icc_profile')
+        if image.format != 'PNG' or image.width * image.height > Image.MAX_IMAGE_PIXELS:
+            raise ValueError('Base review requires a transparent PNG under 32 megapixels.')
+        return np.asarray(image.convert('RGBA')).copy(), image.info.get('icc_profile')
 
 
 def audit(pixels):
