@@ -258,7 +258,7 @@ test('saved identical or normalized repeated growth geometry is held regardless 
   assert.deepEqual(job.stages[1].ownerRepeatedGeometry,['year3','year10']);
   assert.deepEqual(job.stages[2].ownerRepeatedGeometry,['year5']);
   for(const stage of job.stages.slice(0,3))assert.throws(()=>service.assertVisualAcceptanceAvailable(stage),/held for visual review/);
-  assert.doesNotThrow(()=>service.assertVisualAcceptanceAvailable(job.stages[3]));
+  assert.throws(()=>service.assertVisualAcceptanceAvailable(job.stages[3]),/technical geometry check/);
 });
 
 test('owner rejected Douglas iris chronology remains held on saved reviews',()=>{
@@ -285,4 +285,20 @@ test('historical unexamined sequences and separate unexamined age-source runs re
   job.sourceAnchors=[{},{}];
   service.applyOwnerVisualHolds(job);
   assert.ok(job.stages.every(stage=>/separately generated age sources/.test(stage.ownerVisualHold)));
+});
+
+test('positive matched age evidence is required even when shapes differ; generic fallback cannot bypass known species holds',()=>{
+  const {GrowthWorkspace}=require('../lib/growthWorkspace');
+  const service=new GrowthWorkspace('/private/tmp');
+  const digest='a'.repeat(64),source='b'.repeat(64),preview='c'.repeat(64),photo='d'.repeat(64),manifest='e'.repeat(64);
+  const stage={key:'year3',evidence:{candidateSha256:digest,previewSha256:preview,scientificAgeStatus:'unverified',architectureComparison:{status:'not-proven-repeat',scope:'all-earlier-stages-v1'}}};
+  const job={sourceSha256:source,stages:[stage]};
+  service.applyOwnerVisualHolds(job);
+  assert.throws(()=>service.assertVisualAcceptanceAvailable(stage),/technical geometry check/);
+  job.photoReferences={manifestSha256:manifest,references:[{sha256:photo,taxonScope:'exact-taxon',observations:[{appearance:'established'}]}],assignments:{year3:[{sha256:photo,match:'exact-landscape-age',observationIndex:0}]}};
+  stage.appearanceReview={decision:'pass',binding:{taxonScope:'exact-taxon',photoManifestSha256:manifest,candidateSha256:digest,previewSha256:preview,sourceSha256:source,photoSha256:photo,stageAgeMatch:true}};
+  service.applyOwnerVisualHolds(job);assert.doesNotThrow(()=>service.assertVisualAcceptanceAvailable(stage));
+  stage.appearanceReview.binding.stageAgeMatch=false;service.applyOwnerVisualHolds(job);assert.throws(()=>service.assertVisualAcceptanceAvailable(stage),/technical geometry check/);
+  job.sourceSha256='8755dfdec8986bb3bd6365c2ed637c05a43b87a9bc7972154c0e4202f0e0ff6c';service.applyOwnerVisualHolds(job);
+  assert.match(stage.ownerVisualHold,/generic growth cannot clear/);
 });
