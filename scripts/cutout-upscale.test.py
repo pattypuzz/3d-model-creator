@@ -23,12 +23,10 @@ class CutoutUpscaleTests(unittest.TestCase):
         rgba[3:13, 3:13] = (37, 83, 22, 255)
         changed_padding = rgba.copy()
         changed_padding[rgba[:, :, 3] == 0, :3] = (247, 0, 251)
-        matte = Image.fromarray(rgba[:, :, 3].astype(np.float32), 'F')
-        support = np.array(matte.resize((32, 32), Image.Resampling.BILINEAR))
-        constrained = np.clip(np.array(matte.resize((32, 32), Image.Resampling.LANCZOS)), 0, 255)
-        constrained[support <= 0] = 0
-        constrained[support >= 255] = 255
-        expected_alpha = np.rint(constrained).astype(np.uint8)
+        alpha = rgba[:, :, 3].astype(np.float32) / 255
+        minimum, maximum = module.immediate_alpha_range(alpha, (32, 32))
+        lanczos = np.asarray(Image.fromarray(alpha, 'F').resize((32, 32), Image.Resampling.LANCZOS))
+        expected_alpha = np.rint(np.clip(lanczos, minimum, maximum) * 255).astype(np.uint8)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name, image in [('source', rgba), ('other', changed_padding)]:
