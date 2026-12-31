@@ -142,7 +142,7 @@ test('opaque formats preserve file bytes and explicit dependency and animation e
       dependencies: [{ uri: 'assets/mesh.bin', representationId: 'geometry' }],
       evidence: { animationProvenance: { status: 'unknown', claimedTrack: 'morph-target' } } },
     { id: 'geometry', state: 'source', format: 'bin', bytes: Buffer.from([0x05, 0x12, 0xff]) },
-    ...['usd', 'usda', 'usdc', 'dae', 'fbx', 'obj', 'mtl', 'ply', 'stl', 'abc', '3mf', 'step', 'iges',
+    ...['usd', 'usda', 'usdc', 'dae', 'fbx', 'obj', 'mtl', 'ply', 'stl', 'abc', 'reality', '3mf', 'step', 'iges',
       'ifc', 'jpg', 'jpeg', 'webp', 'ktx2', 'exr'].map(format => ({ id: format, format, state: 'archive', bytes: Buffer.from(format) }))
   ]);
   const folder = path.join(root, 'opaque');
@@ -237,4 +237,102 @@ test('optional CDC reuses unchanged bytes after insertion, and restores exact la
   rewritten.revision = sha256(canonicalFixture(rewritten));
   fs.writeFileSync(manifestFile, canonicalFixture(rewritten) + '\n');
   assert.throws(() => restoreRepresentation(folder, 'first'), /chunk layout mismatch/);
+});
+
+
+function fixtureCRC32(bytes) {
+  let value = 0xffffffff;
+  for (const byte of bytes) {
+    value ^= byte;
+    for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
+  }
+  return (~value) >>> 0;
+}
+
+function storedZIP(entries) {
+  const localRecords = [];
+  const centralRecords = [];
+  let localOffset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name);
+    const payload = entry.bytes;
+    const checksum = fixtureCRC32(payload);
+    const flags = 0x0800 | (entry.descriptor ? 8 : 0);
+    let extraLength = (64 - (localOffset + 30 + name.length) % 64) % 64;
+    if (extraLength > 0 && extraLength < 4) extraLength += 64;
+    const extra = Buffer.alloc(extraLength);
+    if (extra.length) { extra.writeUInt16LE(0x1986); extra.writeUInt16LE(extra.length - 4, 2); }
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50);
+    local.writeUInt16LE(20, 4); local.writeUInt16LE(flags, 6);
+    if (!entry.descriptor) {
+      local.writeUInt32LE(checksum, 14); local.writeUInt32LE(payload.length, 18); local.writeUInt32LE(payload.length, 22);
+    }
+    local.writeUInt16LE(name.length, 26); local.writeUInt16LE(extra.length, 28);
+    const descriptor = Buffer.alloc(entry.descriptor ? (entry.descriptor === 'signed' ? 16 : 12) : 0);
+    if (descriptor.length) {
+      const offset = descriptor.length === 16 ? 4 : 0;
+      if (offset) descriptor.writeUInt32LE(0x08074b50);
+      descriptor.writeUInt32LE(checksum, offset); descriptor.writeUInt32LE(payload.length, offset + 4);
+      descriptor.writeUInt32LE(payload.length, offset + 8);
+    }
+    const record = Buffer.concat([local, name, extra, payload, descriptor]);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50); central.writeUInt16LE(0x0314, 4); central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(flags, 8); central.writeUInt32LE(checksum, 16); central.writeUInt32LE(payload.length, 20);
+    central.writeUInt32LE(payload.length, 24); central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(0x81a40000, 38); central.writeUInt32LE(localOffset, 42);
+    localRecords.push(record); centralRecords.push(Buffer.concat([central, name])); localOffset += record.length;
+  }
+  const allCentral = Buffer.concat(centralRecords);
+  const comment = Buffer.from('test archive');
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(allCentral.length, 12); end.writeUInt32LE(localOffset, 16); end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...localRecords, allCentral, end, comment]);
+}
+
+test('hybrid archive profile shares original USDZ entry bytes including embedded GLB image payloads', t => {
+  const root = temporary(t);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZuoAAAAASUVORK5CYII=', 'base64');
+  const imageBin = Buffer.alloc(Math.ceil(png.length / 4) * 4);
+  png.copy(imageBin);
+  const modelWithImage = glb({asset: {version: '2.0'}, buffers: [{byteLength: png.length}],
+    bufferViews: [{buffer: 0, byteLength: png.length}], images: [{bufferView: 0, mimeType: 'image/png'}]}, imageBin);
+  const first = storedZIP([{name: 'scene.usda', bytes: Buffer.from('#usda 1.0\ndef Xform "A" {}')},
+    {name: 'textures/pixel.png', bytes: png, descriptor: 'signed'}]);
+  const second = storedZIP([{name: 'scene.usda', bytes: Buffer.from('#usda 1.0\ndef Xform "B" {}')},
+    {name: 'images/pixel.png', bytes: png, descriptor: 'unsigned'}]);
+  const input = spec([model('model', modelWithImage), ...[first, second].map((bytes, i) =>
+    ({id: `archive-${i}`, state: 'source', format: 'usdz', bytes}))]);
+  const defaultFolder = path.join(root, 'default');
+  const defaultManifest = createPrototype(defaultFolder, input, {compress: false});
+  assert.equal(defaultManifest.representations[1].chunks[0].kind, 'opaque');
+  const folder = path.join(root, 'hybrid');
+  const manifest = createPrototype(folder, input, {compress: false, chunking: 'hybrid-v1'});
+  const expectedHash = sha256(png);
+  for (const rep of manifest.representations.slice(1)) {
+    assert.equal(rep.validation, 'opaque-byte-integrity');
+    assert.ok(rep.chunks.some(chunk => chunk.kind === 'archive-payload' && chunk.hash === expectedHash));
+    assert.ok(rep.chunks.some(chunk => chunk.kind === 'archive-metadata'));
+  }
+  assert.ok(manifest.representations[0].chunks.some(chunk => chunk.kind === 'bufferView' && chunk.hash === expectedHash));
+  for (const rep of input.representations) assert.deepEqual(restoreRepresentation(folder, rep.id), rep.bytes);
+  assert.ok(prototypeStats(folder).uniqueRawBytes < prototypeStats(defaultFolder).uniqueRawBytes);
+});
+
+test('hybrid profile archives unsafe, truncated or corrupt ZIP structures opaquely', t => {
+  const root = temporary(t);
+  const first = storedZIP([{name: 'scene.usda', bytes: Buffer.from('scene')}]);
+  const corrupted = Buffer.from(first); corrupted[64] ^= 1; // Fixture has a stored payload aligned at byte 64.
+  const unsafe = storedZIP([{name: '../scene.usda', bytes: Buffer.from('scene')}]);
+  const truncated = first.subarray(0, -1);
+  const input = spec([corrupted, unsafe, truncated].map((bytes,i) => ({id: `bad-${i}`, state: 'archive', format: 'usdz', bytes})));
+  const folder = path.join(root, 'opaque');
+  const manifest = createPrototype(folder, input, {chunking: 'hybrid-v1'});
+  for (const rep of manifest.representations) {
+    assert.equal(rep.chunks.length, 1);
+    assert.equal(rep.chunks[0].kind, 'opaque');
+  }
+  for (const rep of input.representations) assert.deepEqual(restoreRepresentation(folder, rep.id), rep.bytes);
 });
