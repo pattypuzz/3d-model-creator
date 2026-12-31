@@ -38,16 +38,18 @@ async function verifiedFile(file, expected) {
 
 const [choicesPath, highPath, macroPath, firstReceiptPath, firstTransportPath, fallbackReceiptPath, fallbackTransportPath, output] = process.argv.slice(2);
 requireEvidence(output && path.isAbsolute(output), 'Use absolute archive output path and supply all seven evidence files');
-const [choices, high, macro, firstReceipt, firstTransport, fallbackReceipt, fallbackTransport] = await Promise.all(
-  [choicesPath, highPath, macroPath, firstReceiptPath, firstTransportPath, fallbackReceiptPath, fallbackTransportPath].map(read));
+const [choices, high, firstReceipt, firstTransport, fallbackReceipt, fallbackTransport] = await Promise.all(
+  [choicesPath, highPath, firstReceiptPath, firstTransportPath, fallbackReceiptPath, fallbackTransportPath].map(read));
+const macros = await Promise.all(macroPath.split(',').map(read));
 checkReport(high.json, 'challenge');
-checkReport(macro.json, 'macro');
+for (const macro of macros) checkReport(macro.json, 'macro');
 requireEvidence(Array.isArray(choices.json) && choices.json.length > 0 && choices.json.every(item => /^[a-z0-9][a-z0-9-]*$/.test(item.id)) &&
   new Set(choices.json.map(item => item.id)).size === choices.json.length,
   'Invalid or duplicate archive choices');
 await fs.mkdir(output, { recursive: true });
 requireEvidence((await fs.readdir(output)).length === 0, 'Archive output must be empty');
-const receipt = { highDetailSHA256: high.sha256, macroSHA256: macro.sha256, choicesSHA256: choices.sha256, packages: [] };
+const receipt = { highDetailSHA256: high.sha256, macroSHA256: macros.length === 1 ? macros[0].sha256 : null,
+  macroReportSHA256s: macros.map(macro => macro.sha256), choicesSHA256: choices.sha256, packages: [] };
 for (const choice of choices.json) {
   const { model, profile } = visualProof(high.json, choice);
   const sourceEvidence = [firstReceipt, fallbackReceipt].find(item => item.json.models.some(row => row.id === choice.id &&
@@ -60,7 +62,11 @@ for (const choice of choices.json) {
   const transport = transportEvidence.json.models.find(item => item.id === choice.id)?.profiles.find(item => item.profile === choice.selected.profile);
   requireEvidence(transport?.pass && transport.sourceSHA256 === choice.baseline.sha256 && transport.candidateSHA256 === choice.selected.fileStats.sha256,
     `Missing assembled-file transport proof for ${choice.id}`);
-  if (choice.selected.profile === 'webp-quality') {
+  const macro = macros.find(item => item.json.models.some(candidate => candidate.id === choice.id &&
+    candidate.inputs?.profiles.some(entry => entry.id === 'selected' && entry.file.sha256 === choice.selected.fileStats.sha256)));
+  const requiresMacro = choice.selected.profile === 'webp-quality' || profile.rendered.triangles < model.original.triangles;
+  if (requiresMacro || macro) {
+    requireEvidence(macro, `Missing macro evidence for ${choice.id}`);
     const proof = visualProof(macro.json, choice);
     requireEvidence(proof.profile.color.some(item => item.view.startsWith('macro-') && item.view !== 'macro-wide' && item.state === 'baseline' &&
       item.referenceForeground >= 0.05 * 1024 * 1024), `Macro view has insufficient source pixels for ${choice.id}`);
@@ -70,8 +76,9 @@ for (const choice of choices.json) {
   const selected = await verifiedFile(choice.selected.file, choice.selected.fileStats);
   const hold = 'Research source-relative fidelity only; botanical identity, scientific age, native AR quality and universal compatibility remain unverified.';
   const evidence = { quality: '1024px challenge plus sampled edited 512px source fidelity; assembled file transport independently decoded',
-    formatProfile: choice.selected.profile, sourceSHA256: choice.source.sha256, deliveryDecisionSHA256: sourceEvidence.sha256,
-    highDetailSHA256: high.sha256, macroSHA256: choice.selected.profile === 'webp-quality' ? macro.sha256 : null,
+    formatProfile: choice.selected.profile, sourceSHA256: choice.source.sha256, transportSourceSHA256: choice.baseline.sha256,
+    sourceTriangles: model.original.triangles, deliveryTriangles: profile.rendered.triangles, deliveryDecisionSHA256: sourceEvidence.sha256,
+    highDetailSHA256: high.sha256, macroSHA256: macro?.sha256 ?? null,
     transportSHA256: transportEvidence.sha256, controls: model.controls, requiredExtensions: profile.rendered.extensionsRequired,
     compatibilityFallback: 'source', deliveryStatus: 'research-preview' };
   const representations = [
