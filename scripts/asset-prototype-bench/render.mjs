@@ -113,7 +113,7 @@ async function runVariant(url, fixedFrame, referencePixels, portable) {
       manifestBytes:hadReader ? 0 : portable.manifestBytes,
       totalResourceAndManifestBytes:after.encodedBytes-before.encodedBytes+(hadReader ? 0 : portable.manifestBytes) };
   } else {
-    const payload = await fetch(url, { cache: 'no-store' });
+    const payload = await fetch(url);
     if (!payload.ok) throw new Error(`HTTP ${payload.status}: ${url}`);
     array = await payload.arrayBuffer();
   }
@@ -171,28 +171,40 @@ async function runVariant(url, fixedFrame, referencePixels, portable) {
     renderer.renderLists.dispose();
   }
 }
-window.benchmark = async (variantUrls, portable) => {
+let referenceFrame, variants;
+window.prepareBenchmark = async rawUrl => {
   await MeshoptDecoder.ready;
   THREE.Cache.enabled = false;
-  const raw = await runVariant(variantUrls.raw);
-  const results = { raw: { ...raw.stats, pngs: raw.pngs } };
-  for (const [key, url] of Object.entries(variantUrls)) {
-    if (key === 'raw') continue;
-    try {
-      const variant = await runVariant(url, raw.frame, raw.pixels);
-      results[key] = { ...variant.stats, pngs: variant.pngs };
-    } catch (error) {
-      results[key] = { error: String(error) };
+  // Preflight establishes the reference camera without drawing or populating the HTTP cache.
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
+  const framingUrl = new URL(rawUrl);
+  framingUrl.searchParams.set('framing','1');
+  const response = await fetch(framingUrl, {cache:'no-store'});
+  if (!response.ok) throw new Error('Unable to load reference bounds');
+  const parsed = await loader.parseAsync(await response.arrayBuffer(), new URL('.',rawUrl).href);
+  try { referenceFrame = bounds(parsed.scene); }
+  finally { dispose(parsed.scene); }
+  variants = {};
+};
+window.benchmarkOne = async (key, url, portable) => {
+  try { variants[key] = await runVariant(url, referenceFrame, null, key === 'portable' ? portable : null); }
+  catch (error) { variants[key] = {error:String(error)}; }
+};
+window.finishBenchmark = () => {
+  const raw = variants.raw;
+  const result = {};
+  for (const [key,variant] of Object.entries(variants)) {
+    if (variant.error) result[key] = {error:variant.error};
+    else {
+      const comparisons = key !== 'raw' && raw?.pixels ? variant.pixels.map((rgba,index)=>difference(raw.pixels[index],rgba)) : [];
+      result[key] = {...variant.stats, comparisons, pngs:variant.pngs};
     }
   }
-  try {
-    const variant = await runVariant(portable.base, raw.frame, raw.pixels, portable);
-    results.portable = { ...variant.stats, pngs: variant.pngs };
-  } catch (error) { results.portable = {error: String(error)}; }
-  return results;
+  variants = {};
+  return result;
 };
-window.benchmarkEnvironment = { resolution, views, frames, secureContext: window.isSecureContext, transport: 'loopback HTTP with Cache-Control no-store', gpuVendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null,
+window.benchmarkEnvironment = { resolution, views, frames, secureContext: window.isSecureContext, transport: 'loopback HTTP immutable static assets, standard resources use gzip-6 transport when smaller, native prototype blobs served in their stored encoding', gpuVendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null,
   gpuRenderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null, threeRevision: THREE.REVISION,
   webglVersion: gl.getParameter(gl.VERSION), userAgent: navigator.userAgent,
   warmTiming: '18 synchronized offscreen frames; renderer.render followed by gl.finish, CPU submission and GPU completion; not display FPS',
-  loadTiming: 'loopback HTTP uncached loader, shared WebGL context and decoder, raw first may include shader compilation. Portable variant includes actual HTTP manifest and blob fetch, verified browser decompression and assembly with repeated family cache; Node reconstruction measured separately.' };
+  loadTiming: 'rotating order with a shared WebGL context/decoder; untimed uncached raw parse establishes camera. Cold first family representation and warm subsequent stages use immutable HTTP cache, while portable also reuses its verified 64 MiB chunk cache; browser reader fetch/decompression/assembly included. Shader compile may affect earliest variant.' };

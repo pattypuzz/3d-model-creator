@@ -3,13 +3,14 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { gzipSync } = require('node:zlib');
 
 const output = path.resolve(process.argv[2]);
 const reportPath = path.join(output, 'report.json');
 const report = JSON.parse(fs.readFileSync(reportPath));
 const shotsRoot = path.join(os.homedir(),'Developer','_shots',`asset-prototype-benchmark-${Date.now()}`);
 let failures = 0;
-let origin;
+let origin, familyScope, activeHttp;
 const repo = path.resolve(__dirname, '../..');
 const roots = new Map([['repo', { directory: repo, allowed: new Set([
   'scripts/asset-prototype-bench/render.html',
@@ -26,29 +27,45 @@ const roots = new Map([['repo', { directory: repo, allowed: new Set([
 ]) }]]);
 const mime = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.gltf':'model/gltf+json',
   '.glb':'model/gltf-binary', '.wasm':'application/wasm', '.png':'image/png' };
+function resolveFile(route,relative) {
+  const root = fs.realpathSync(route.directory);
+  const filename = fs.realpathSync(path.resolve(root,relative));
+  if (!filename.startsWith(root + path.sep)) throw new Error('Resource escaped registered directory');
+  return filename;
+}
+function registerFile(route, relative, compress) {
+  if (route.allowed.has(relative)) return;
+  if (compress) {
+    const file = resolveFile(route,relative);
+    const bytes = fs.readFileSync(file);
+    const encoded = gzipSync(bytes,{level:6,mtime:0});
+    if (encoded.length < bytes.length) route.compressed.set(relative,encoded);
+  }
+  route.allowed.add(relative);
+}
 function url(filename) {
   const directory = path.dirname(filename);
-  let key = [...roots].find(([id,value]) => id !== 'repo' && value.directory === directory)?.[0];
+  let key = [...roots].find(([id,value]) => id !== 'repo' && value.directory === directory && value.familyScope === familyScope)?.[0];
   if (!key) {
     key = `files${roots.size}`;
-    roots.set(key, { directory, allowed: new Set() });
+    roots.set(key, { directory, familyScope, allowed: new Set(), compressed: new Map() });
   }
-  const {allowed} = roots.get(key);
+  const route = roots.get(key);
   const basename = path.basename(filename);
-  allowed.add(basename);
+  registerFile(route,basename,true);
   // The benchmark itself writes these manifests. Only their declared content-addressed files are served.
   if (path.extname(filename) === '.gltf') {
     const document = JSON.parse(fs.readFileSync(filename));
     for (const buffer of document.buffers || []) {
       if (!buffer.uri) continue;
       if (!/^resources\/[a-f0-9]{64}\.bin$/.test(buffer.uri)) throw new Error('Unexpected external resource path');
-      allowed.add(buffer.uri);
+      registerFile(route,buffer.uri,true);
     }
   } else if (basename === 'manifest.json') {
     const manifest = JSON.parse(fs.readFileSync(filename));
     for (const digest of Object.keys(manifest.blobs)) {
       if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Unexpected prototype resource path');
-      allowed.add(`blobs/${digest}`);
+      registerFile(route,`blobs/${digest}`,false);
     }
   }
   return `${origin}/${key}/${encodeURIComponent(basename)}`;
@@ -65,15 +82,28 @@ app.whenReady().then(async () => {
       }
       const relative = parts.join('/');
       if (!route.allowed.has(relative)) { response.writeHead(403).end('Forbidden'); return; }
-      const root = fs.realpathSync(route.directory);
-      const filename = fs.realpathSync(path.resolve(root, ...parts));
-      if (!filename.startsWith(root + path.sep)) { response.writeHead(403).end('Forbidden'); return; }
+      const filename = resolveFile(route,relative);
       const fd = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
       let stat;
       try { stat = fs.fstatSync(fd); } catch (error) { fs.closeSync(fd); throw error; }
       if (!stat.isFile()) { fs.closeSync(fd); response.writeHead(404).end('Missing file'); return; }
+      const gzip = /\bgzip\b/.test(request.headers['accept-encoding'] || '') && route.compressed?.get(relative);
+      const declaredBytes = gzip ? gzip.length : stat.size;
+      const measurement = activeHttp;
+      if (measurement) {
+        measurement.requests++;
+        measurement.requestHeaderBytesEstimate += Buffer.byteLength(`${request.method} ${request.url} HTTP/${request.httpVersion}\r\n` +
+          request.rawHeaders.reduce((result,value,index) => result + value + (index%2 ? '\r\n' : ': '),'') + '\r\n');
+        response.once('finish',()=>{
+          measurement.completedRequests++;
+          measurement.payloadBytes += declaredBytes;
+          measurement.responseHeaderBytes += Buffer.byteLength(response._header || '');
+        });
+      }
       response.writeHead(200, { 'Content-Type': mime[path.extname(filename)] || 'application/octet-stream',
-        'Content-Length': stat.size, 'Cache-Control': 'no-store, no-cache' });
+        'Content-Length': declaredBytes, ...(gzip ? {'Content-Encoding':'gzip'} : {}), 'Vary':'Accept-Encoding',
+        'Cache-Control': route.familyScope === undefined || new URL(request.url,'http://localhost').searchParams.has('framing') ? 'no-store' : 'public, max-age=31536000, immutable' });
+      if (gzip) { fs.closeSync(fd); response.end(gzip); return; }
       const stream = fs.createReadStream(filename, { fd, autoClose: true });
       response.once('close', () => stream.destroy());
       stream.on('error', () => response.destroy()).pipe(response);
@@ -89,29 +119,57 @@ app.whenReady().then(async () => {
   origin = `http://127.0.0.1:${server.address().port}`;
   const window = new BrowserWindow({ width: 560, height: 560, show: false, webPreferences: { backgroundThrottling: false } });
   window.webContents.on('console-message', (_event, ...args) => console.error('renderer:', ...args));
-  await window.loadURL(`${origin}/repo/scripts/asset-prototype-bench/render.html`);
   const wc = window.webContents;
+  let initializing = true;
+  wc.on('render-process-gone', (_event,details)=>console.error('Benchmark renderer process gone:', details));
+  const filter = {urls:[`${origin}/*`]};
+  wc.session.webRequest.onCompleted(filter,details=>{
+    if (initializing || details.statusCode>=400) console.log('Benchmark HTTP:',details.statusCode, new URL(details.url).pathname);
+  });
+  wc.session.webRequest.onErrorOccurred(filter,details=>console.error('Benchmark HTTP failed:',details.error,new URL(details.url).pathname));
+  await window.loadURL(`${origin}/repo/scripts/asset-prototype-bench/render.html`);
   report.renderer = await wc.executeJavaScript(`new Promise((resolve,reject) => {
     const started = performance.now();
-    const poll = () => window.benchmarkEnvironment ? resolve(window.benchmarkEnvironment) :
-      performance.now()-started>15000 ? reject(new Error('Renderer module did not initialize')) : setTimeout(poll,50);
+    const poll = () => window.benchmarkError ? reject(new Error(window.benchmarkError)) : window.benchmarkEnvironment ? resolve(window.benchmarkEnvironment) :
+      performance.now()-started>15000 ? reject(new Error('Renderer module did not initialize; document state '+document.readyState)) : setTimeout(poll,50);
     poll();
   })`);
+  initializing = false;
+  report.renderer.gpuFeatures = app.getGPUFeatureStatus();
   report.renderer.screenshots = shotsRoot;
-  report.renderer.samplePolicy = process.argv.includes('--render-all') ? 'all GLBs' : 'mature or first GLB per family plus year 5 when available, for same-family browser cache reuse';
+  report.renderer.httpAccounting = 'completed response body bytes actually served (after HTTP content encoding), serialized response headers and estimated request header bytes; excludes TCP/TLS and unmeasured camera preflight';
+  report.renderer.samplePolicy = process.argv.includes('--render-all') ? 'all GLBs' : 'mature or first GLB per family, then year 5 or next available GLB; cold family first, warm shared HTTP/reader caches next';
+  let orderIndex = 0;
   for (const [familyIndex, family] of report.families.entries()) {
+    familyScope = familyIndex;
     const glbs = family.representations.filter(rep=>rep.renderFiles?.raw);
     const mature = glbs.find(rep=>/mature/i.test(`${rep.id} ${JSON.stringify(rep.state)}`)) || glbs[0];
     const year5 = glbs.find(rep=>/year[ _-]?5\b/i.test(`${rep.id} ${JSON.stringify(rep.state)}`));
-    const selected = [...new Set([mature, year5, ...(process.argv.includes('--render-all') ? glbs : [])].filter(Boolean))];
+    const nextStage = year5 || glbs.find(rep=>rep!==mature);
+    const selected = [...new Set([mature, nextStage, ...(process.argv.includes('--render-all') ? glbs : [])].filter(Boolean))];
     const manifestUrl = url(path.join(output, `family-${familyIndex}`, 'prototype', 'manifest.json'));
     const portableBase = new URL('.', manifestUrl).href;
-    for (const rep of selected) {
+    for (const [sampleIndex,rep] of selected.entries()) {
       if (!rep.renderFiles?.raw) continue;
       try {
         const urls = Object.fromEntries(Object.entries(rep.renderFiles).map(([key,file]) => [key,url(file)]));
         const portable = {base:portableBase, representationId:rep.id, manifestBytes:family.totals.prototype.manifestBytes};
-        const result = await wc.executeJavaScript(`window.benchmark(${JSON.stringify(urls)},${JSON.stringify(portable)})`);
+        await wc.executeJavaScript(`window.prepareBenchmark(${JSON.stringify(urls.raw)})`);
+        const keys = Object.keys(urls).concat('portable');
+        const rotation = orderIndex++ % keys.length;
+        const order = keys.slice(rotation).concat(keys.slice(0,rotation));
+        const http = {};
+        rep.renderCachePhase = sampleIndex === 0 ? 'cold-family' : 'warm-family-next-stage';
+        rep.renderOrder = order;
+        for (const variant of order) {
+          activeHttp = {requests:0, completedRequests:0, payloadBytes:0, requestHeaderBytesEstimate:0, responseHeaderBytes:0};
+          try {
+            await wc.executeJavaScript(`window.benchmarkOne(${JSON.stringify(variant)},${JSON.stringify(variant === 'portable' ? portable.base : urls[variant])},${JSON.stringify(portable)})`);
+            http[variant] = activeHttp;
+          } finally { activeHttp = undefined; }
+        }
+        const result = await wc.executeJavaScript('window.finishBenchmark()');
+        for (const [variant,stats] of Object.entries(result)) stats.http = http[variant];
         const imageDir = path.join(shotsRoot, rep.outputKey);
         fs.mkdirSync(imageDir, { recursive: true });
         for (const [variant, stats] of Object.entries(result)) {
@@ -126,6 +184,7 @@ app.whenReady().then(async () => {
       fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
       console.log(`Rendered ${family.id}/${rep.id}`);
     }
+    for (const route of roots.values()) if (route.familyScope === familyScope) route.compressed.clear();
   }
   report.renderer.verificationFailures = failures;
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
