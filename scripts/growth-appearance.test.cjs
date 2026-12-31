@@ -153,14 +153,15 @@ test('conflicted Abigail Rose record holds alternate growth assets and restored 
   const manifest={assetId:'alternate',catalogRecordId:'japanese-laceleaf-maple',catalogAssetId:'japanese-laceleaf-maple:model:7',
     kind:'model3d',botanicalName:'Acer palmatum dissectum',cultivar:'Abigail Rose',acceptedVersionId:'v1',
     provenance:{license:'owned'},growth};
-  const workspace={load:async()=>({manifest}),readVersion:async()=>({bytes:source,version:{versionId:'v1',fileName:'source.glb',sha256:hash(source)}})};
-  const generate=async (_bytes,parent,projection)=>{
+  let fixtureSource=source;
+  const workspace={load:async()=>({manifest}),readVersion:async()=>({bytes:fixtureSource,version:{versionId:'v1',fileName:'source.glb',sha256:hash(fixtureSource)}})};
+  const generate=async (bytes,parent,projection)=>{
     const directory=path.join(parent,'growth-'+randomUUID());
     await fs.mkdir(directory);
     await fs.writeFile(path.join(directory,'year1.glb'),candidate);
     await fs.writeFile(path.join(directory,'year1.png'),preview);
     return {directory,evidence:{growth:projection},stages:[{key:'year1',evidence:{target:projection.year1,
-      sourceSha256:hash(source),candidateSha256:hash(candidate),previewSha256:hash(preview),
+      sourceSha256:hash(bytes),candidateSha256:hash(candidate),previewSha256:hash(preview),
       scientificAgeStatus:'unverified'}}]};
   };
   const service=new GrowthWorkspace(path.join(root,'growth'),generate);
@@ -178,10 +179,18 @@ test('conflicted Abigail Rose record holds alternate growth assets and restored 
   await assert.rejects(service.approvedMaster(job.jobId,'year1',workspace),/held for visual review:.*Abigail Rose/);
   assert.equal((await service.review(job.jobId,'year1','reject',workspace)).stages[0].decision,'reject');
 
-  // A reconciled record with a distinct source can resume illustrative review;
-  // that does not establish age or botanical accuracy.
+  // Corrected naming alone cannot rehabilitate an audited incompatible asset.
   manifest.botanicalName='Acer palmatum';
-  const reconciled=await service.generate(workspace,'alternate');
+  const renamed=await service.generate(workspace,'alternate');
+  assert.equal(renamed.identityReview.status,'held');
+  assert.match(renamed.stages[0].ownerVisualHold,/Abigail Rose/);
+  // A newly supplied source can resume illustrative review; its identity and age
+  // are still unverified.
+  manifest.catalogAssetId='japanese-laceleaf-maple:new-model';
+  manifest.assetId='new-source';
+  fixtureSource=Buffer.from('distinct future source geometry');
+  const reconciled=await service.generate(workspace,'new-source');
+  assert.notEqual(reconciled.sourceSha256,job.sourceSha256);
   assert.equal(reconciled.identityReview.status,'unverified');
   assert.equal(reconciled.stages[0].ownerVisualHold,undefined);
   assert.equal(reconciled.stages[0].evidence.scientificAgeStatus,'unverified');
