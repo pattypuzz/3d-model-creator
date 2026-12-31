@@ -7,7 +7,7 @@ const MAX_CHUNKS = 100000;
 const MAX_REPRESENTATIONS = 512;
 const FORMATS = new Set(['glb','gltf','usd','usda','usdc','usdz','dae','fbx','obj','mtl','ply','stl','abc','blend',
   '3mf','step','iges','ifc','png','jpg','jpeg','webp','ktx2','exr','bin']);
-const CHUNK_KINDS=new Set(['header','chunk-header','json','bufferView','gap','opaque-chunk','opaque']);
+const CHUNK_KINDS=new Set(['header','chunk-header','json','bufferView','gap','opaque-chunk','opaque','archive-metadata','archive-payload']);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
 
@@ -87,7 +87,7 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     'Manifest exceeds the size limit.');
   check(typeof readBlob === 'function', 'A resource reader is required.');
   const manifest = JSON.parse(decoder.decode(manifestBytes));
-  check(manifest?.schema === 'iscape-asset-prototype-v1' && manifest.version === 1 &&
+  check(manifest?.schema === 'iscape-asset-prototype-v1' && manifest.version === 1 && (manifest.chunking===undefined || ['view-v1','cdc-v1','hybrid-v1'].includes(manifest.chunking)) &&
     typeof manifest.assetId === 'string' && manifest.assetId.length && typeof manifest.name === 'string' && manifest.name.length &&
     HASH.test(manifest.revision || '') && Array.isArray(manifest.representations) &&
     manifest.representations.length > 0 && manifest.representations.length <= MAX_REPRESENTATIONS &&
