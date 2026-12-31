@@ -36,6 +36,9 @@ test('exact catalog identity stays associated and invalid requests fail', async(
   assert.equal(prepared.catalogUpdateTime,record.updateTime);
   assert.match(prepared.prompt,/Example species/);
   assert.match(prepared.prompt,/No soil patch, soil disc or soil plate/);
+  const fern=await prepareCreation({catalogSlug:'test-fern'},async()=>({...record,slug:'test-fern',category:'fern',visualTraits:{form:'Rosette'}}));
+  assert.match(fern.prompt,/stated Rosette form/);
+  assert.doesNotMatch(fern.prompt,/full spreading mat/);
   await assert.rejects(prepareCreation({catalogSlug:record.slug,botanicalName:'Wrong species'},async()=>record),/differs/);
   await assert.rejects(prepareCreation({botanicalName:'Species',size:1024}),/visible plant form/);
   await assert.rejects(prepareCreation({catalogSlug:record.slug,size:2048},async()=>record),/1024 or 1536/);
