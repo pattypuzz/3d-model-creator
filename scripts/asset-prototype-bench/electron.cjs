@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { gzipSync } = require('node:zlib');
+const { parseGlb } = require('./external.cjs');
 
 const output = path.resolve(process.argv[2]);
 const reportPath = path.join(output, 'report.json');
@@ -124,7 +125,11 @@ app.whenReady().then(async () => {
   });
   origin = `http://127.0.0.1:${server.address().port}`;
   const window = new BrowserWindow({ width: 560, height: 560, show: false, webPreferences: { backgroundThrottling: false } });
-  window.webContents.on('console-message', (_event, ...args) => console.error('renderer:', ...args));
+  const browserErrors = [];
+  window.webContents.on('console-message', (_event,level,message,...args) => {
+    console.error('renderer:',level,message,...args);
+    if (level === 3 || /GLTFLoader.*(?:load texture|missing URI)|Refused to.*Content Security Policy|Benchmark CSP violation/i.test(message)) browserErrors.push(String(message));
+  });
   const wc = window.webContents;
   let initializing = true;
   wc.on('render-process-gone', (_event,details)=>console.error('Benchmark renderer process gone:', details));
@@ -144,7 +149,7 @@ app.whenReady().then(async () => {
   report.renderer.gpuFeatures = app.getGPUFeatureStatus();
   report.renderer.screenshots = shotsRoot;
   report.renderer.httpAccounting = 'completed response body bytes actually served (after HTTP content encoding), serialized response headers and estimated request header bytes; excludes TCP/TLS and unmeasured camera preflight';
-  report.renderer.samplePolicy = process.argv.includes('--render-all') ? 'all GLBs' : 'mature or first GLB per family, then year 5 or next available GLB; cold family first, warm shared HTTP/reader caches next';
+  report.renderer.samplePolicy = process.argv.includes('--render-all') ? 'all GLBs' : 'mature or first GLB per family, then year 5 or next available GLB, plus an animated source when present; cold family first, warm shared HTTP/reader caches next';
   let orderIndex = 0;
   for (const [familyIndex, family] of report.families.entries()) {
     familyScope = familyIndex;
@@ -152,12 +157,16 @@ app.whenReady().then(async () => {
     const mature = glbs.find(rep=>/mature/i.test(`${rep.id} ${JSON.stringify(rep.state)}`)) || glbs[0];
     const year5 = glbs.find(rep=>/year[ _-]?5\b/i.test(`${rep.id} ${JSON.stringify(rep.state)}`));
     const nextStage = year5 || glbs.find(rep=>rep!==mature);
-    const selected = [...new Set([mature, nextStage, ...(process.argv.includes('--render-all') ? glbs : [])].filter(Boolean))];
+    const animated = glbs.find(rep=>parseGlb(fs.readFileSync(rep.sourcePath)).document.animations?.length);
+    const selected = [...new Set([mature, nextStage, animated, ...(process.argv.includes('--render-all') ? glbs : [])].filter(Boolean))];
     const manifestUrl = url(path.join(output, `family-${familyIndex}`, 'prototype', 'manifest.json'));
     const portableBase = new URL('.', manifestUrl).href;
     for (const [sampleIndex,rep] of selected.entries()) {
       if (!rep.renderFiles?.raw) continue;
+      const errorsBefore = browserErrors.length;
       try {
+        const source = parseGlb(fs.readFileSync(rep.sourcePath)).document;
+        rep.renderExpectedAnimationClips = source.animations?.length || 0;
         const urls = Object.fromEntries(Object.entries(rep.renderFiles).map(([key,file]) => [key,url(file)]));
         const portable = {base:portableBase, representationId:rep.id, manifestBytes:family.totals.prototype.manifestBytes};
         await wc.executeJavaScript(`window.prepareBenchmark(${JSON.stringify(urls.raw)})`);
@@ -184,9 +193,15 @@ app.whenReady().then(async () => {
           delete stats.pngs;
         }
         rep.render = result;
-        if (['raw','prototype','external','portable'].some(key=>!result[key] || result[key].error) ||
+        rep.renderBrowserErrors = browserErrors.slice(errorsBefore);
+        const raw = result.raw;
+        const textureSignature = stats=>JSON.stringify([stats.expectedReferencedTextures,stats.decodedTextures,stats.decodedImages,stats.decodedImageDimensions,stats.decodedTextureRGBA8EstimateBytes]);
+        const lossless = ['prototype','external','portable'];
+        if (rep.renderBrowserErrors.length || raw?.animationClips?.length !== rep.renderExpectedAnimationClips ||
+          lossless.some(key=>!result[key] || textureSignature(result[key])!==textureSignature(raw) || JSON.stringify(result[key].animationClips)!==JSON.stringify(raw?.animationClips)) ||
+          ['raw','prototype','external','portable'].some(key=>!result[key] || result[key].error) ||
           ['prototype','external','portable'].some(key=>result[key]?.comparisons?.length!==3 || result[key].comparisons.some(view=>!view.exact))) failures++;
-      } catch (error) { rep.render = { error: String(error) }; failures++; }
+      } catch (error) { rep.render = { error: String(error) }; rep.renderBrowserErrors = browserErrors.slice(errorsBefore); failures++; }
       fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
       console.log(`Rendered ${family.id}/${rep.id}`);
     }

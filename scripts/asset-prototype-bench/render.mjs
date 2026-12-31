@@ -75,10 +75,42 @@ function inventory(object) {
     }
   }
   for (const material of materials) for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
-  const images = new Set([...textures].map(texture => texture.source.data).filter(Boolean));
+  const decoded = [...textures].filter(texture => texture.source.data?.width > 0 && texture.source.data?.height > 0);
+  const images = new Set(decoded.map(texture => texture.source.data));
   const decodedGeometryBufferBytes = [...arrays].reduce((sum, array) => sum + array.byteLength, 0);
   const decodedTextureRGBA8EstimateBytes = [...images].reduce((sum, image) => sum + (image.width || 0)*(image.height || 0)*4, 0);
-  return { decodedGeometryBufferBytes, decodedTextureRGBA8EstimateBytes, geometries: geometries.size, textures: textures.size };
+  return { decodedGeometryBufferBytes, decodedTextureRGBA8EstimateBytes, geometries: geometries.size, textures: textures.size, decodedTextures: decoded.length, decodedImages: images.size,
+    decodedImageDimensions: [...images].map(image=>[image.width,image.height]).sort((a,b)=>a[0]-b[0] || a[1]-b[1]) };
+}
+async function verifyTextures(parsed, materialInventory) {
+  const document = parsed.parser.json;
+  // Only material textures referenced by scene mesh material instances are required.
+  const ids = new Set();
+  parsed.scene.traverse(node=>{
+    for (const material of (node.material ? [node.material].flat() : [])) {
+      const index = parsed.parser.associations.get(material)?.materials;
+      if (Number.isInteger(index)) ids.add(index);
+    }
+  });
+  if (!ids.size) for (const mesh of document.meshes || []) for (const primitive of mesh.primitives || []) {
+    if (Number.isInteger(primitive.material)) ids.add(primitive.material);
+  }
+  const expected = new Set();
+  function inspect(value) {
+    if (!value || typeof value !== 'object') return;
+    for (const [name,child] of Object.entries(value)) {
+      if (/Texture$/.test(name) && Number.isInteger(child?.index)) expected.add(child.index);
+      else inspect(child);
+    }
+  }
+  for (const id of ids) inspect(document.materials?.[id]);
+  for (const index of expected) {
+    const texture = await parsed.parser.getDependency('texture',index);
+    if (!texture?.source?.data || !(texture.source.data.width>0 && texture.source.data.height>0)) throw new Error(`Referenced GLTF texture ${index} did not decode`);
+  }
+  if (expected.size && (!materialInventory.decodedTextures || !materialInventory.decodedTextureRGBA8EstimateBytes)) throw new Error('Textured scene has no decoded material images');
+  if (materialInventory.textures !== materialInventory.decodedTextures) throw new Error('Material contains undecoded textures');
+  return { expectedReferencedTextures:expected.size, declaredTextures:document.textures?.length||0 };
 }
 function dispose(object) {
   object.traverse(node => {
@@ -122,6 +154,8 @@ async function runVariant(url, fixedFrame, referencePixels, portable) {
   const parsed = await loader.parseAsync(array, new URL('.', url).href);
   const parseMs = performance.now() - loadStart;
   const object = parsed.scene;
+  const materialInventory = inventory(object);
+  const textureVerification = await verifyTextures(parsed,materialInventory);
   const clips = parsed.animations.map(clip=>({name:clip.name,duration:clip.duration,tracks:clip.tracks.map(t=>({name:t.name,keys:t.times.length}))}));
   const mixer = parsed.animations.length ? new THREE.AnimationMixer(object) : null;
   if (mixer) mixer.clipAction(parsed.animations[0]).play();
@@ -164,7 +198,7 @@ async function runVariant(url, fixedFrame, referencePixels, portable) {
     return { frame, pixels, pngs, stats: { topLevelFetchMs: fetchMs, parseAndDependencyMs: parseMs,
       firstRenderMs, loadToFirstFrameMs: fetchMs + parseMs + firstRenderMs,
       warmFrameP50Ms: pct(timings,.5), warmFrameP95Ms: pct(timings,.95),
-      comparisons, visiblePixels, animationClips: clips, ...counts, ...inventory(object), ...(portable ? {browserReconstruction:portableStats} : {}) } };
+      comparisons, visiblePixels, animationClips: clips, ...counts, ...materialInventory, ...textureVerification, ...(portable ? {browserReconstruction:portableStats} : {}) } };
   } finally {
     scene.remove(object);
     dispose(object);
@@ -173,6 +207,7 @@ async function runVariant(url, fixedFrame, referencePixels, portable) {
 }
 let referenceFrame, variants;
 window.prepareBenchmark = async rawUrl => {
+  const errorsBefore = window.benchmarkRuntimeErrors.length;
   await MeshoptDecoder.ready;
   THREE.Cache.enabled = false;
   // Preflight establishes the reference camera without drawing or populating the HTTP cache.
@@ -182,19 +217,27 @@ window.prepareBenchmark = async rawUrl => {
   const response = await fetch(framingUrl, {cache:'no-store'});
   if (!response.ok) throw new Error('Unable to load reference bounds');
   const parsed = await loader.parseAsync(await response.arrayBuffer(), new URL('.',rawUrl).href);
-  try { referenceFrame = bounds(parsed.scene); }
+  try {
+    await verifyTextures(parsed,inventory(parsed.scene));
+    if (window.benchmarkRuntimeErrors.length !== errorsBefore) throw new Error(window.benchmarkRuntimeErrors.slice(errorsBefore).join(' | '));
+    referenceFrame = bounds(parsed.scene);
+  }
   finally { dispose(parsed.scene); }
   variants = {};
 };
 window.benchmarkOne = async (key, url, portable) => {
-  try { variants[key] = await runVariant(url, referenceFrame, null, key === 'portable' ? portable : null); }
-  catch (error) { variants[key] = {error:String(error)}; }
+  const errorsBefore = window.benchmarkRuntimeErrors.length;
+  try {
+    variants[key] = await runVariant(url, referenceFrame, null, key === 'portable' ? portable : null);
+    const errors = window.benchmarkRuntimeErrors.slice(errorsBefore);
+    if (errors.length) throw new Error(errors.join(' | '));
+  } catch (error) { variants[key] = {error:String(error), runtimeErrors:window.benchmarkRuntimeErrors.slice(errorsBefore)}; }
 };
 window.finishBenchmark = () => {
   const raw = variants.raw;
   const result = {};
   for (const [key,variant] of Object.entries(variants)) {
-    if (variant.error) result[key] = {error:variant.error};
+    if (variant.error) result[key] = {error:variant.error,runtimeErrors:variant.runtimeErrors};
     else {
       const comparisons = key !== 'raw' && raw?.pixels ? variant.pixels.map((rgba,index)=>difference(raw.pixels[index],rgba)) : [];
       result[key] = {...variant.stats, comparisons, pngs:variant.pngs};
