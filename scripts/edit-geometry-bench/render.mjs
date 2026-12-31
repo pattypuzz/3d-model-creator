@@ -493,6 +493,42 @@ function colorRegion(a,b,x0,y0,x1,y1) {
   const mae=union ? absolute/(union*3) : 0, iou=union ? intersection/union : 1;
   return {union,intersection,coverageXor:union-intersection,absolute,changed,mae,iou};
 }
+// Synchronized wall-clock render/readback; the shared context and identical readback
+// budget make this a repeatable desktop comparison, not GPU time or presentation FPS.
+function matchedRenderTiming(reference,candidate,view,sourceFrame,closeFrame) {
+  const repetitions=12;
+  const rgba=new Uint8Array(resolution*resolution*4);
+  const rows={reference:[],candidate:[]};
+  const draw=(model,role,record)=>{
+    activate(model);
+    try {
+      aim(view,sourceFrame,closeFrame);
+      choose(model,()=>true,false);
+      scene.background=background;
+      gl.finish();
+      const start=performance.now();
+      renderer.render(scene,camera);
+      gl.readPixels(0,0,resolution,resolution,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+      const ms=performance.now()-start;
+      checkGL('timed beauty readback');
+      const {calls,triangles}=renderer.info.render;
+      if (!calls || !triangles) throw new Error('No timed geometry draw');
+      if (record) rows[role].push({ms,calls,triangles});
+    } finally {deactivate(model);}
+  };
+  draw(reference,'reference',false);draw(candidate,'candidate',false);
+  for (let i=0;i<repetitions;i++) {
+    if (i%2===0) {draw(reference,'reference',true);draw(candidate,'candidate',true);}
+    else {draw(candidate,'candidate',true);draw(reference,'reference',true);}
+  }
+  const summarize=values=>{
+    const times=values.map(row=>row.ms).sort((a,b)=>a-b);
+    return {samples:values.length,medianMs:(times[5]+times[6])/2,minMs:times[0],maxMs:times.at(-1),
+      calls:values[0].calls,triangles:values[0].triangles,samplesMs:values.map(row=>row.ms)};
+  };
+  return {view:view.id,resolution,method:'alternating warm synchronized default framebuffer beauty render and RGBA readback',
+    reference:summarize(rows.reference),candidate:summarize(rows.candidate)};
+}
 function compareColor(a,b,thresholds) {
   const global=colorRegion(a,b,0,0,resolution,resolution);
   const tested=[],sparse=[];
@@ -665,6 +701,7 @@ window.benchmarkModel = async (input,options) => {
         const selectedReference=baselineOnly ? refBaselines : refSamples;
         const candidateSamples=colorSamples(candidate,sourceFrame,closeFrame,selectedStates,colorViews);
         item.color=colorComparisons(selectedReference,candidateSamples,controls,thresholds);
+        if (options.measureTiming && item.color.length) item.timing=matchedRenderTiming(reference,candidate,colorViews[0],sourceFrame,closeFrame);
         if (profile.analyticCards) {
           const proof=candidate.stats.analyticCards;
           if (!(proof?.colorShaderCompiles>0 && proof.maskShaderCompiles>0 && proof.colorDrawCalls>0 && proof.maskDrawCalls>0)) throw new Error('Analytic card profile lacks real clip-shader mask/color draws');

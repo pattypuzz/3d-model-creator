@@ -67,7 +67,7 @@ function readManifest() {
     return {id,controls,original:resolveGlb(directory,model.original,`${id}/original`),reference:resolveGlb(directory,model.reference,`${id}/reference`),profiles};
   });
   if (new Set(models.map(model=>model.id)).size!==models.length) throw new Error('Duplicate model identifier');
-  return {models,options:{resolution,viewSet,thresholds}};
+  return {models,options:{resolution,viewSet,thresholds,measureTiming:source.measureTiming===true}};
 }
 function serve(routes) {
   return http.createServer((request,response)=>{
