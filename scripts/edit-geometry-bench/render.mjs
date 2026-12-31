@@ -594,7 +594,8 @@ function firstUsableFrame(model,sourceFrame,options) {
   } finally {deactivate(model);renderer.setSize(resolution,resolution,false);}
 }
 // Queries may become available only on a later browser task, even after a
-// finish. Poll all three round queries, rejecting the entire round on disjoint.
+// finish. Wait for each role before submitting the next, preventing queued
+// batches from biasing later positions in the randomized order.
 async function collectGpuRound(queries) {
   const deadline=performance.now()+2000;
   while (true) {
@@ -649,6 +650,8 @@ async function matchedRenderRun(reference,candidate,size,view,sourceFrame,closeF
       const order=orders[round%orders.length];
       const queries=[];
       const measured=[];
+      const gpuValues=[];
+      let gpuFailure=null;
       const preDisjoint=useGpu && gl.getParameter(gpuTimer.GPU_DISJOINT_EXT);
       const useRoundGpu=useGpu && !preDisjoint;
       if (preDisjoint) rejectedGpuRounds.push({round,reason:'disjoint-before-round'});
@@ -660,13 +663,18 @@ async function matchedRenderRun(reference,candidate,size,view,sourceFrame,closeF
           const row=drawBatch(models[role],frames,query);
           rows[role].push(row);
           measured.push(row);
+          if (query) {
+            const result=await collectGpuRound([query]);
+            if (Array.isArray(result)) gpuValues.push(result[0]);
+            else {gpuFailure ??= result;gpuValues.push(null);}
+          }
         }
         if (useRoundGpu) {
-          const result=await collectGpuRound(queries);
-          if (Array.isArray(result)) result.forEach((value,index)=>{measured[index].gpuMs=value/frames;});
+          if (gl.getParameter(gpuTimer.GPU_DISJOINT_EXT)) gpuFailure ??= 'disjoint-after-round';
+          if (!gpuFailure) gpuValues.forEach((value,index)=>{measured[index].gpuMs=value/frames;});
           else {
-            rejectedGpuRounds.push({round,reason:result});
-            if (result==='query-timeout') useGpu=false;
+            rejectedGpuRounds.push({round,reason:gpuFailure});
+            if (gpuFailure==='query-timeout') useGpu=false;
           }
         }
       } finally {for (const query of queries) gl.deleteQuery(query);}
