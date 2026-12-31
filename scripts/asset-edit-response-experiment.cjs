@@ -52,10 +52,38 @@ for(const [scene,codec] of [[scenes.X,cx],[scenes.Y,cy]]) {
     assert.equal(prediction(codec,parts[i],parts[k]),coverage(scene,[parts[i],parts[k]]));
   }
 }
+// For fixed-view binary alpha footprints, encode the set of editable
+// blockers along each subray. The subset-sum transform gives every possible
+// joint deletion outcome without redrawing every subset.
+function deletionExposure(rays,controlCount) {
+  const length=1<<controlCount;
+  const histogram=new Float64Array(length);
+  for(const blockers of rays) histogram[blockers]+=1/rays.length;
+  const exposed=Float64Array.from(histogram);
+  for(let bit=0;bit<controlCount;bit++) {
+    for(let mask=0;mask<length;mask++) {
+      if(mask&(1<<bit)) exposed[mask]+=exposed[mask^(1<<bit)];
+    }
+  }
+  return [...exposed];
+}
+const rayMasks=Array.from({length:256},(_,i)=>((i*73+19)^(i<<2))&255);
+const exposure=deletionExposure(rayMasks,8);
+const brute=Array.from({length:256},(_,deleted)=>rayMasks.filter(blockers=>(blockers&~deleted)===0).length/rayMasks.length);
+assert.deepEqual(exposure,brute);
+const candidate=rayMasks.map(mask=>mask&127); // deliberately dropped one editable blocker
+const candidateExposure=deletionExposure(candidate,8);
+const errors=exposure.map((value,i)=>Math.abs(value-candidateExposure[i]));
+const worstError=Math.max(...errors);
+assert.ok(worstError>0);
+const subsetWitness={controls:8,subrays:rayMasks.length,deletionStates:256,exactExposures:exposure.length,
+  offlineSubsetAdditions:8*128,bruteForceRaySubsetChecks:256*256,
+  deliberatelyDroppedControlWorstExposureError:worstError,worstDeletionMask:errors.indexOf(worstError),
+  scope:'Binary alpha, fixed pose/view and sampled footprint only. No general shading, deforming geometry, or real-time speed claim.'};
 const report={scope:'synthetic two-ray opacity coverage witness; no measured 3D rendering, bandwidth or novelty claim',
   commonSummary:baselineX,deleteTogether:deleted,coverageX:jointX,coverageY:jointY,
   minWorstCaseErrorIfSummaryOnly:minWorstCaseError,pairCorrectionsX:cx.pairs,pairCorrectionsY:cy.pairs,
-  jointDeletionChecks:12,exactPairResponses:true,
+  jointDeletionChecks:12,exactPairResponses:true,subsetWitness,
   nextExperiment:'Use the actual positioned geometry, opacity and deformation, multiple views and light; compare sparse interaction-aware residual selection to ordinary appearance-based multi-LOD controls at matched byte and runtime budgets.'};
 if(process.argv[2])fs.writeFileSync(process.argv[2],JSON.stringify(report,null,2),{flag:'wx'});
 console.log(JSON.stringify(report,null,2));
