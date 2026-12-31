@@ -86,9 +86,9 @@ export function createMorphivEditor(api, showTab) {
         <button id="me-parts-toggle" aria-expanded="false" data-morph-help="Browse individual parts|Choose a part from the actual model hierarchy, or click on the model.">Browse individual parts</button>
         <div id="me-parts-panel" hidden><select id="me-parts" size="5" aria-label="Model parts"></select></div>
         <hr><h3>Appearance</h3>
-        <div class="me-material-card"><span class="me-swatch" id="me-material-swatch"></span><div><strong id="me-material-name">Material</strong><small>Edit color and surface</small></div></div>
+        <div class="me-material-card"><span class="me-swatch" id="me-material-swatch"></span><div><strong id="me-material-name">Material</strong><small id="me-material-caption">Edit color and surface</small></div></div>
         <button id="me-material-toggle" aria-expanded="false" data-morph-help="Edit materials|Change the visible material tint, roughness or metallic response.">Edit materials</button>
-        <div id="me-material-panel" hidden><label>Material<select id="me-materials"></select></label><label>Color<input id="me-color" type="color" value="#ffffff"></label><label>Roughness<input id="me-roughness" type="number" min="0" max="1" step="any"></label><label>Metallic<input id="me-metallic" type="number" min="0" max="1" step="any"></label><button id="me-apply-material">Apply material</button></div>
+        <div id="me-material-panel" hidden><label>Material<select id="me-materials"></select></label><label><span id="me-color-label">Color</span><input id="me-color" type="color" value="#ffffff"></label><label>Roughness<input id="me-roughness" type="number" min="0" max="1" step="any"></label><label>Metallic<input id="me-metallic" type="number" min="0" max="1" step="any"></label><button id="me-apply-material">Apply material</button></div>
         <hr><details id="me-advanced"><summary data-morph-help="Object details & advanced|Open naming, description, part editing, texture coordinates and sculpt controls.">Object details &amp; advanced</summary>
           <label>Name<input id="me-edit-name" type="text" maxlength="100"></label>
           <label>Object type<select id="me-edit-kind"><option value="plant">Plant</option><option value="hardscape">Hardscape</option><option value="scene">Scene</option><option value="other">Other</option></select></label>
@@ -146,7 +146,13 @@ export function createMorphivEditor(api, showTab) {
   host.querySelectorAll('#me-advanced > details > summary').forEach((summary, index) => { summary.dataset.morphHelp = advancedHelp[index]; });
   const setText = (id, text) => { $(id).textContent = text; };
   const errorMessage = error => (error.message || String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
-  const notice = (text, failure = false) => { setText('status', text); $('status').classList.toggle('me-error', failure); };
+  const notice = (text, failure = false, savedPath = false) => {
+    const status = $('status');
+    setText('status', text);
+    status.classList.toggle('me-error', failure);
+    status.classList.toggle('me-path-status', savedPath);
+    if (savedPath) status.title = text; else status.removeAttribute('title');
+  };
   const numeric = id => {
     const input = $(id);
     if (!input.value.trim() || !input.checkValidity() || !Number.isFinite(Number(input.value))) throw new Error('Enter a valid number.');
@@ -346,6 +352,15 @@ export function createMorphivEditor(api, showTab) {
         reframe ||= sizeChange >= 0.1 || centerChange >= 0.08 || (boundsChanged && projectedClipping(newBounds));
       }
       if (reframe) fit(); else render();
+    } else {
+      mode = 'select'; selectedId = null; selectedMaterial = null; multi.clear();
+      $('transform-panel').hidden = true;
+      $('curve-panel').hidden = true;
+      $('parts-panel').hidden = true; $('parts-toggle').setAttribute('aria-expanded', 'false');
+      $('material-panel').hidden = true; $('material-toggle').setAttribute('aria-expanded', 'false');
+      for (const axis of ['x', 'y', 'z']) { $(axis).value = ''; $(axis).removeAttribute('title'); }
+      $('height').value = '';
+      host.querySelector('.me-inspector').scrollTop = 0;
     }
     if (!component(selectedId)) selectedId = null;
     const bindings = materialsFor(findNode(selectedId));
@@ -525,7 +540,7 @@ export function createMorphivEditor(api, showTab) {
     $('proportions').disabled = isLocked || movingGroup();
     $('proportions').setAttribute('aria-pressed', String(proportions));
     $('proportions').querySelector('strong').textContent = proportions ? 'On' : 'Off';
-    const hasTransform = ['translate', 'rotate', 'scale'].includes(mode);
+    const hasTransform = ready && ['translate', 'rotate', 'scale'].includes(mode);
     $('transform-panel').hidden = !hasTransform;
     for (const control of $('transform-panel').querySelectorAll('input,button')) control.disabled = isLocked || !item;
     if (hasTransform && item) {
@@ -546,7 +561,9 @@ export function createMorphivEditor(api, showTab) {
     const bindings = materialsFor(selectedNode);
     if (!bindings.has(selectedMaterial)) selectedMaterial = bindings.keys().next().value || null;
     const mat = material(selectedMaterial);
-    const unlit = Boolean(bindings.get(selectedMaterial)?.isMeshBasicMaterial);
+    const selectedSurface = bindings.get(selectedMaterial);
+    const unlit = Boolean(selectedSurface?.isMeshBasicMaterial);
+    const textured = Boolean(selectedSurface?.map);
     $('material-toggle').disabled = isLocked || movingGroup() || !bindings.size;
     $('apply-material').disabled = isLocked || movingGroup() || !mat;
     $('materials').disabled = isLocked || movingGroup() || !bindings.size;
@@ -570,6 +587,9 @@ export function createMorphivEditor(api, showTab) {
     const color = colorOf(mat);
     $('material-swatch').style.background = color;
     setText('material-name', mat?.name || 'No material on selected part');
+    setText('material-caption', textured ? 'Texture tint' : 'Edit color and surface');
+    setText('color-label', textured ? 'Texture tint' : 'Color');
+    $('color').dataset.morphHelp = textured ? 'Texture tint|Multiply the existing base-color texture by this tint while keeping the original alpha value.' : helpText.color;
     if (document.activeElement !== $('color')) $('color').value = color;
     if (document.activeElement !== $('roughness')) $('roughness').value = unlit ? '' : mat?.roughness ?? '';
     if (document.activeElement !== $('metallic')) $('metallic').value = unlit ? '' : mat?.metallic ?? '';
@@ -726,7 +746,7 @@ export function createMorphivEditor(api, showTab) {
   on('redo', () => run(async () => { await load(await api.morphivRedo(request())); notice('Edit restored.'); }));
   on('save', () => run(async () => {
     const result = output === 'master' ? await api.morphivSave(request()) : await api.morphivExport({ ...request(), format: output, ...(output === 'png' ? { pngBytes: await pngBytes() } : {}) });
-    notice(result ? `Saved ${result.path}` : 'Save canceled.');
+    notice(result ? `Saved ${result.path}` : 'Save canceled.', false, Boolean(result));
   }, `Saving ${outputNames[output].toLowerCase()}…`));
   on('fit', fit);
   $('project-list').addEventListener('change', syncControls);

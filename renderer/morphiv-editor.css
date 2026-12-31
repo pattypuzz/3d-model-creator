@@ -106,11 +106,14 @@
 .me-outputs strong { font-size: 14px; line-height: 1.25; font-weight: 650; }
 .me-outputs small { font-weight: 400; }
 .me-stage .me-footnote { margin-top: 0; padding-top: 14px; }
+.me-stage .me-path-status { flex: 0 0 auto; white-space: nowrap; overflow: hidden; overflow-wrap: normal; text-overflow: ellipsis; }
 .me-inspector > h3 + .me-caption { margin-bottom: 10px; }
 .me-inspector .me-height { min-height: 49px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; background: var(--me-control); border: 1px solid var(--me-line); border-radius: 10px; margin: 4px 0 8px; }
 .me-height:hover, .me-height:focus-within { border-color: var(--me-ice); }
-.me-height span { display: flex; align-items: center; color: var(--me-ink); font-weight: 650; font-size: 16px; }
+.me-height:focus-within { box-shadow: 0 0 0 1px var(--me-ice); }
+.me-height span { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--me-ink); font-weight: 650; font-size: 16px; }
 .morphiv-editor .me-height input { width: 92px; border: 0; font-weight: 650; font-size: 17px; text-align: right; padding: 0 2px; }
+.morphiv-editor .me-height input:focus-visible { outline: none; }
 .me-height input::-webkit-inner-spin-button { appearance: none; }
 .morphiv-editor .me-switch { background: var(--me-raised); display: flex; justify-content: space-between; align-items: center; font-weight: 400; text-align: left; }
 .me-switch strong { color: var(--me-ice); font-size: 12px; }
@@ -150,7 +153,7 @@
 .morphiv-editor #me-copy-fallback { margin-top: 7px; }
 .morphiv-editor #me-open-archive { margin-top: 8px; }
 .morphiv-editor #me-ai-plan, .morphiv-editor #me-copy-fallback { font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
-.morphiv-editor .me-remove-object { min-height: 28px; margin-top: 6px; padding: 4px 8px; color: var(--me-muted); background: transparent; font-size: 12px; }
+.morphiv-editor .me-remove-object { min-height: 32px; margin-top: 6px; padding: 5px 8px; color: var(--me-muted); background: var(--me-control); border: 1px solid var(--me-line); font-size: 12px; }
 .morphiv-editor .me-group-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .morphiv-editor .me-ungroup { padding: 6px; flex: 0 0 auto; }
 @media (max-height: 900px) {
