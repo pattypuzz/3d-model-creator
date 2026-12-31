@@ -27,6 +27,7 @@ export function pairedModelPane(host,model,center,span,light){
 export function createPlantController(api, navigate){
   let assets=[],selected=null,versionId=null,choice=null,fromQueue=false,light=false,previews=[],urls=[],epoch=0,pageToken=null,plants=[],busy=false;
   let activePage=null, activeJob=null, savingDecision=false, exporting=false, detailAvailable=false;
+  let comparedAssetId=null;
   let baseNeedsConfirmation=false, baseReady=false, baseCandidateEligible=false;
   let catalogQuery = "", catalogRequest = 0;
   const status=(id,message)=>{$(id).textContent=message;};
@@ -126,6 +127,8 @@ export function createPlantController(api, navigate){
   }
 
   async function compare(){
+    if(!busy&&comparedAssetId!==selected?.assetId)status('plant-job-status','');
+    comparedAssetId=selected?.assetId??null;
     clearPreview();
     choice=null;setChoices();
     const current=epoch;
@@ -410,7 +413,10 @@ export function createPlantController(api, navigate){
         if(activePage==='review')await reviewList();
         status('plant-job-status','Candidate ready in the review queue.');
       }
-    }catch(error){status('plant-job-status',job?.canceling?'Job canceled.':error.message||String(error));}
+    }catch(error){
+      const message=job?.canceling?'Job canceled.':error.message||String(error);
+      status('plant-job-status',selected?.assetId===asset.assetId?message:`${asset.plantName||asset.name}: ${message}`);
+    }
     finally{if(poll!==null)clearInterval(poll);busy=false;activeJob=null;setJobControls();}
   }
 
