@@ -95,7 +95,27 @@ function inventory(host, model, parser) {
   if (!materials.size) host.textContent = 'No mesh materials found.';
 }
 
-function createPane(host, model, center, span) {
+// Fit all eight shared bounding-box corners inside both perspective views.
+function comparisonDistance(size, aspect, direction, fov) {
+  const right = new THREE.Vector3(0, 1, 0).cross(direction).normalize();
+  const up = direction.clone().cross(right).normalize();
+  const vertical = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * 0.86;
+  const horizontal = vertical * Math.max(0.2, aspect);
+  let distance = 0;
+  for (const x of [-size.x / 2, size.x / 2]) {
+    for (const y of [-size.y / 2, size.y / 2]) {
+      for (const z of [-size.z / 2, size.z / 2]) {
+        const corner = new THREE.Vector3(x, y, z);
+        const fit = Math.max(Math.abs(corner.dot(right)) / horizontal,
+          Math.abs(corner.dot(up)) / vertical);
+        distance = Math.max(distance, corner.dot(direction) + fit);
+      }
+    }
+  }
+  return distance;
+}
+
+function createPane(host, model, center, size, span, comparisonAspect) {
   const scene = new THREE.Scene();
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -118,9 +138,9 @@ function createPane(host, model, center, span) {
     renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix(); draw();
   }
   function reset() {
-    const aspect = host.clientWidth / Math.max(1, host.clientHeight);
-    const scale = Math.max(1, 1 / Math.max(.2, aspect));
-    camera.position.set(span * 1.05 * scale, span * .48 * scale, span * 1.75 * scale);
+    const direction = new THREE.Vector3(1.05, 0.48, 1.75).normalize();
+    const distance = comparisonDistance(size, comparisonAspect(), direction, camera.fov);
+    camera.position.copy(direction.multiplyScalar(Math.max(distance, camera.near * 2)));
     controls.target.set(0, 0, 0); camera.zoom = 1; camera.updateProjectionMatrix(); controls.update(); draw();
   }
   function lighting(preset, azimuth, elevation, intensity) {
@@ -220,10 +240,14 @@ export function createMaterialStudioController(api, navigate) {
       if (parentBounds.isEmpty() || candidateBounds.isEmpty()) throw new Error('Both comparison versions require visible geometry.');
       const bounds = parentBounds.clone().union(candidateBounds);
       const center = bounds.getCenter(new THREE.Vector3());
-      const span = Math.max(...bounds.getSize(new THREE.Vector3()).toArray());
+      const size = bounds.getSize(new THREE.Vector3());
+      const span = Math.max(...size.toArray());
       if (bounds.isEmpty() || !Number.isFinite(span) || span <= 0) throw new Error('Source GLB has no visible bounds.');
-      panes.push(createPane($('material-before'), models[0], center, span));
-      panes.push(createPane($('material-after'), models[1], center, span));
+      const hosts = [$('material-before'), $('material-after')];
+      const comparisonAspect = () => Math.min(...hosts.map(host =>
+        host.clientWidth && host.clientHeight ? host.clientWidth / host.clientHeight : 1));
+      panes.push(createPane(hosts[0], models[0], center, size, span, comparisonAspect));
+      panes.push(createPane(hosts[1], models[1], center, size, span, comparisonAspect));
       inventory($('material-before-inventory'), models[0], parsed[0].parser); inventory($('material-after-inventory'), models[1], parsed[1].parser);
       seasonal = models.map((model, index) => prepareMapleSeason(model, pair[index]));
       const supported = seasonal.every(Boolean);
@@ -254,7 +278,7 @@ export function createMaterialStudioController(api, navigate) {
       $('material-index').replaceChildren(...mapInventory.map(item => new Option(item.name, item.materialIndex)));
       comparisonReady = true; syncControls();
       for (const pane of panes) { pane.setBackdrop(backdrop, preset()); if (hdri) pane.setEnvironment(hdri); }
-      sync(); lights();
+      sync(); panes[0].reset(); lights();
       status(before.versionId === candidate.versionId ? 'Original shown on both sides. Select a candidate to compare changes.' : `${label(before)} → ${label(candidate)}. Both views share camera and lighting.`);
     } catch (error) {
       if (!active || token !== request) return;
