@@ -229,6 +229,7 @@ app.whenReady().then(async () => {
       if (result.runtimeErrors.length || result.browserErrors.length || result.selectionStatus!=='research-preview' ||
         result.raw.instanceCount!==input.selection.instances.length || result.portable.instanceCount!==result.raw.instanceCount ||
         result.raw.uniqueModels!==unique || result.portable.uniqueModels!==unique ||
+        ['raw','portable'].some(variant=>result[variant].repeatRenderComparisons?.length!==3 || result[variant].repeatRenderComparisons.some(view=>!view.exact)) ||
         result.portable.comparisons.length!==3 || result.portable.comparisons.some(view=>!view.exact) ||
         textureSignature(result.raw)!==textureSignature(result.portable)) failures++;
       report.assembly = result;

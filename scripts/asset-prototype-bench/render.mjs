@@ -283,6 +283,7 @@ function drawAssembly(model,frame,reference) {
   const {group,assets,uniqueModels,instanceCount,buildMs} = model;
   const materialInventory = inventory(group);
   const pixels = [], pngs = [], visiblePixels = [], comparisons = [];
+  const firstDrawVsSettled = [], repeatRenderComparisons = [];
   renderer.render(scene,camera);
   gl.finish();
   const background = renderedPixels();
@@ -298,7 +299,18 @@ function drawAssembly(model,frame,reference) {
         firstRenderMs = performance.now()-start;
         ({calls:drawCalls,triangles} = renderer.info.render);
       }
+      const firstDraw = renderedPixels();
+      // Separate first-frame latency from fidelity capture. Require two independent
+      // synchronized draws of the settled scene to produce identical pixels.
+      renderer.render(scene,camera);
+      gl.finish();
+      const settled = renderedPixels();
+      renderer.render(scene,camera);
+      gl.finish();
       const rgba = renderedPixels();
+      firstDrawVsSettled.push(difference(firstDraw,settled));
+      repeatRenderComparisons.push(difference(settled,rgba));
+      if (!repeatRenderComparisons.at(-1).exact) throw new Error('Assembly view is not repeatably rasterized');
       const visible = difference(background,rgba).changedPixels;
       if (!visible || !triangles) throw new Error('Assembly has no visible triangles');
       if (reference) comparisons.push(difference(reference[pixels.length],rgba));
@@ -306,7 +318,7 @@ function drawAssembly(model,frame,reference) {
       visiblePixels.push(visible);
       pngs.push(renderer.domElement.toDataURL('image/png').split(',')[1]);
     }
-    return {pixels,pngs,stats:{visiblePixels,comparisons,uniqueModels,instanceCount,assets,buildMs,firstRenderMs,drawCalls,triangles,...materialInventory}};
+    return {pixels,pngs,stats:{visiblePixels,comparisons,firstDrawVsSettled,repeatRenderComparisons,uniqueModels,instanceCount,assets,buildMs,firstRenderMs,drawCalls,triangles,...materialInventory}};
   } finally {
     scene.remove(group);
     dispose(group);
