@@ -1,7 +1,7 @@
 /** Local prototype CLI. All outputs are research artifacts. */
 const fs = require('node:fs');
 const path = require('node:path');
-const {createPrototype,loadPrototype,restoreRepresentation,prototypeStats,selectRepresentation} = require('../lib/assetPrototype');
+const {createPrototype,loadPrototype,restoreRepresentation,prototypeStats,selectRepresentation,selectAssembly} = require('../lib/assetPrototype');
 
 function print(value) {
   process.stdout.write(JSON.stringify(value,null,2) + '\n');
@@ -16,7 +16,7 @@ function main() {
     const representations=document.representations.map(rep=>({
       ...rep,bytes:fs.readFileSync(path.resolve(path.dirname(file),rep.path))
     }));
-    const manifest=createPrototype(path.resolve(target),{assetId:document.assetId,name:document.name,representations});
+    const manifest=createPrototype(path.resolve(target),{assetId:document.assetId,name:document.name,representations,assemblies:document.assemblies},{chunking:'hybrid-v1'});
     print({revision:manifest.revision,stats:prototypeStats(target),status:'research-only'});
     return;
   }
@@ -31,6 +31,10 @@ function main() {
     const manifest=loadPrototype(source);
     for (const rep of manifest.representations) restoreRepresentation(source,rep.id);
     print({revision:manifest.revision,verified:manifest.representations.length,status:'research-only'});
+    return;
+  }
+  if (command === 'assembly' && target) {
+    print(selectAssembly(source,target));
     return;
   }
   if (command === 'select' && target) {

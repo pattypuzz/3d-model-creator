@@ -13,7 +13,8 @@ test('portable web reader restores exact compressed and shared representations a
   createPrototype(pack, {assetId:'example', name:'Example', representations:[
     {id:'first', state:'summer', format:'dae', bytes, hold:'Unverified appearance'},
     {id:'second', state:'winter', format:'dae', bytes, hold:'Unverified appearance'}
-  ]});
+  ],assemblies:[{id:'demo',units:'m',instances:[{id:'one',representationId:'first',translationM:[0,0,0]},
+    {id:'two',representationId:'first',translationM:[1,0,0]}],constraints:[{status:'unverified',evidence:'Illustrative spacing'}]}]},{chunking:'hybrid-v1'});
   const manifestBytes = await fs.readFile(path.join(pack, 'manifest.json'));
   const readBlob = hash => fs.readFile(path.join(pack, 'blobs', hash));
   const opened = await openAssetPrototype(manifestBytes, readBlob);
@@ -22,6 +23,13 @@ test('portable web reader restores exact compressed and shared representations a
   assert.equal(opened.select({state:'summer',format:'dae'}).hold,'Unverified appearance');
   assert.throws(()=>opened.select({state:'summer',target:'ios-ar'}),/unavailable/);
   assert.equal(opened.manifest.representations.length, 2);
+  const group=opened.selectAssembly('demo');
+  assert.equal(group.instances.length,2);
+  assert.equal(group.instances[1].representation.hold,'Unverified appearance');
+  assert.deepEqual(group.instances[1].translationM,[1,0,0]);
+  assert.equal(group.constraints[0].status,'unverified');
+  group.instances[1].translationM[0]=99;
+  assert.equal(opened.selectAssembly('demo').instances[1].translationM[0],1);
   assert.deepEqual(Buffer.from(await opened.restore('first')), bytes);
   assert.deepEqual(Buffer.from(await opened.restore('second')), bytes);
   assert.equal(opened.stats().resourceRequests,1);
