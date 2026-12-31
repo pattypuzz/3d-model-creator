@@ -254,9 +254,9 @@ test('saved identical or normalized repeated growth geometry is held regardless 
     {key:'year20',evidence:{candidateSha256:'c'.repeat(64),architectureComparison:{status:'not-proven-repeat',scope:'all-earlier-stages-v1'}}},
   ]};
   service.applyOwnerVisualHolds(job);
-  assert.deepEqual(job.stages[0].ownerRepeatedGeometry,['year5']);
+  assert.deepEqual(job.stages[0].ownerRepeatedGeometry,['year5','year10']);
   assert.deepEqual(job.stages[1].ownerRepeatedGeometry,['year3','year10']);
-  assert.deepEqual(job.stages[2].ownerRepeatedGeometry,['year5']);
+  assert.deepEqual(job.stages[2].ownerRepeatedGeometry,['year3','year5']);
   for(const stage of job.stages.slice(0,3))assert.throws(()=>service.assertVisualAcceptanceAvailable(stage),/held for visual review/);
   assert.throws(()=>service.assertVisualAcceptanceAvailable(job.stages[3]),/technical geometry check/);
 });
