@@ -113,6 +113,9 @@ test('desktop export publishes a verified compact companion and preserves the pr
   assert.equal(receipt.output.sha256, hash(ordinary));
   const compact = receipt.output.evidence.compact;
   assert.equal(compact.status, 'saved');
+  assert.equal(compact.verification.lossless, true);
+  assert.equal(compact.verification.accessorExact, true);
+  assert.ok(compact.verification.meshoptViews > 0);
   assert.equal(compact.file, 'model-compact.glb');
   const reduced = await fs.readFile(path.join(path.dirname(output.path), compact.file));
   assert.ok(reduced.length < ordinary.length);

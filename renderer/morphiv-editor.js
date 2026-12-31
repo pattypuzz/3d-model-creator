@@ -67,7 +67,7 @@ export function createMorphivEditor(api, showTab) {
         <div class="me-output-heading"><h3>Output</h3><p class="me-caption">Choose the representation for how you’ll use this object.</p></div>
         <div class="me-outputs" role="group" aria-label="Output representation">
           <button data-me-output="master" data-morph-help="Master / cinematic|Save the editable Morphiv model, including sources, parts, materials and edits."><strong>Master / cinematic</strong><small>Full detail + editable</small></button>
-          <button data-me-output="glb" data-morph-help="Desktop / web|Save the standard GLB and a compact copy when exact compression saves space. Use the standard file for broad compatibility."><strong>Desktop / web</strong><small id="me-compact-status" aria-live="polite">GLB + compact</small></button>
+          <button data-me-output="glb" data-morph-help="Desktop / web|Save the standard GLB and a compact copy when exact compression saves space. Compact copies may require meshopt support. Use the standard GLB for broad compatibility."><strong>Desktop / web</strong><small id="me-compact-status" aria-live="polite">GLB + compact</small></button>
           <button data-me-output="usdz" data-morph-help="Mobile AR|Export a USDZ representation for compatible AR viewers."><strong>Mobile AR</strong><small>USDZ model</small></button>
           <button data-me-output="png" data-morph-help="2D image|Render the current model at the viewing angle with a transparent background."><strong>2D image</strong><small>Transparent PNG</small></button>
         </div>
