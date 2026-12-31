@@ -1,4 +1,5 @@
-"""Run inside Blender against an actual exported hydrangea growth receipt."""
+"""Run inside Blender against an actual exported matched-season hydrangea receipt."""
+import copy
 import json
 import sys
 from pathlib import Path
@@ -9,18 +10,25 @@ from growth_stages import mark_repeated_scaffolds
 receipt = Path(sys.argv[sys.argv.index('--') + 1])
 output = Path(sys.argv[sys.argv.index('--') + 2])
 stages = json.loads(receipt.read_text())['stages']
-existing_hold = stages[-1]['componentMorphology']['visualHold']
-assert existing_hold
-stages[-2]['componentMorphology'].pop('visualHold', None)
+assert len(stages) == 7
+assert all(stage['componentMorphology']['seasonProfile'] == 'vegetative' for stage in stages)
+assert all(stage['componentMorphology']['retainedInferredFlowerGroups'] == 0 for stage in stages)
 mark_repeated_scaffolds(stages, receipt.parent)
-assert stages[-1]['componentMorphology']['visualHold'] == existing_hold
-assert 'Same normalized source geometry' in stages[-2]['componentMorphology']['visualHold']
 comparisons = {stage['key']: stage['architectureComparison'] for stage in stages}
-assert comparisons['atPlanting']['status'] == 'not-proven-repeat'
-assert comparisons['year1']['status'] == 'not-proven-repeat'
-for key in ('year20', 'mature'):
-    assert comparisons[key]['status'] == 'verified-repeat', comparisons[key]
-    assert comparisons[key]['maxNormalizedCornerError'] <= comparisons[key]['normalizedTolerance']
+assert all(comparison['status'] == 'not-proven-repeat' for comparison in comparisons.values()), comparisons
+
+# Prove the repeat detector and hold-preservation behavior with exact copies
+# of one serialized stage. Real stage nonmatches alone cannot prove it works.
+repeat = copy.deepcopy(stages[-1])
+repeat['componentMorphology'].pop('visualHold', None)
+with_hold = copy.deepcopy(stages[-1])
+existing_hold = with_hold['componentMorphology']['visualHold']
+copies = [copy.deepcopy(stages[-1]), repeat, with_hold]
+mark_repeated_scaffolds(copies, receipt.parent)
+assert all(stage['architectureComparison']['status'] == 'verified-repeat' for stage in copies[1:])
+assert 'Same normalized source geometry' in repeat['componentMorphology']['visualHold']
+assert with_hold['componentMorphology']['visualHold'] == existing_hold
+assert repeat['architectureComparison']['maxNormalizedCornerError'] <= repeat['architectureComparison']['normalizedTolerance']
 with output.open('x') as file:
     json.dump(comparisons, file, indent=2)
-print('PASS: actual changing early and repeating late hydrangea geometry')
+print('PASS: hydrangea matched-season stages differ and exact repeats are detected')

@@ -33,11 +33,14 @@ SOURCE_HASHES = {
 }
 STAGES = ('atPlanting', 'year1', 'year3', 'year5', 'year10', 'year20', 'mature')
 # Stem and inferred bloom-group retention fractions are visual design assumptions.
+# Matched-season profiles recruit additional source cohorts across the stages;
+# source-season flowering uses all proven supports and vegetative season uses none.
+# These fractions are illustration parameters, including after a size plateau.
 PROFILES = {
-    'hydrangea': ((.16, .10), (.34, .45), (.62, .75), (.86, .95), (1, 1), (1, 1), (1, 1)),
-    'lavender': ((.20, .75), (.36, .75), (.55, .75), (.70, .75), (.83, .75), (.93, .75), (1, .75)),
+    'hydrangea': ((.16, 1), (.34, 1), (.55, 1), (.72, 1), (.84, 1), (.93, 1), (1, 1)),
+    'lavender': ((.20, 1), (.36, 1), (.55, 1), (.70, 1), (.83, 1), (.93, 1), (1, 1)),
     'pineapple-sage': ((.25, .10), (.60, .50), (.85, .80), (.96, .96), (1, 1), (1, 1), (1, 1)),
-    'silver-bush-lupine': ((.25, 0), (.48, 0), (.78, .75), (.94, .95), (1, 1), (1, 1), (1, 1)),
+    'silver-bush-lupine': ((.25, 1), (.48, 1), (.65, 1), (.78, 1), (.88, 1), (.95, 1), (1, 1)),
 }
 BRANCHED = {'hydrangea', 'pineapple-sage', 'silver-bush-lupine'}
 ATTACHMENT_LIMIT = .045
@@ -464,8 +467,8 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height, season='source
                 index=parents[index];chosen.add(index)
     supported_flower={index for index in chosen if any(part['label']=='flower' and part['distance']<=2*cap for part in cohorts[index])}
     variant='rooted-source-cohorts'
-    if season=='vegetative' or (kind=='silver-bush-lupine' and key in ('atPlanting','year1')):
-        bloom_fraction=0.;variant='pre-flowering'
+    if season=='vegetative':
+        bloom_fraction=0.;variant='vegetative-season'
     flowers=sorted(supported_flower,key=lambda index:(rank_key(by_id[index],anchor,height),index))
     keep_bloom=set(flowers[:round(bloom_fraction*len(flowers))])
     keep_by_stem=collections.defaultdict(list)
@@ -637,13 +640,14 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height, season='source
         'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
         **({'visualHold':'Revised layered rooted source crown requires independent actual visual review; cultivar, age and survival remain unverified.'} if kind=='lavender' else {}),
-        **({'visualReviewNote':'Independent visual review of corrected source terminal trimming found the young vegetative shrub illustration acceptable; biological age and survival remain unverified.'} if kind=='silver-bush-lupine' and key in ('atPlanting','year1') else {}),
+        **({'visualReviewNote':'Independent visual review of corrected source terminal trimming found the young vegetative shrub illustration acceptable; biological age and survival remain unverified.'} if kind=='silver-bush-lupine' and season=='vegetative' and key in ('atPlanting','year1') else {}),
         'juvenileShootCompression':kind=='lavender',
         **({'vegetativeStemTipsShortened':stem_tips_trimmed,'vegetativeTipMethod':'Cut nonflowering terminal stem geometry above measured retained dependent contacts with one source ring allowance; remeasure all contacts.'} if kind in ('lavender','silver-bush-lupine') else {}),
         **({'subgradeFoliageOmissions':subgrade_foliage_omissions,'subgradeFoliageMethod':'Omit whole dependents extending below the replanted stem foot by more than the contact tolerance.','juvenileShootTransform':'Whole leafy source cohorts distributed at ground level within a radial crown; each connected cohort receives one height and outward-tilt affine map after unsupported terminal extensions are trimmed. All retained contacts are remeasured.'} if kind=='lavender' else {}),
         **({'sourceReproductiveAtlasBound':True,'reproductiveScenario':'Source gray bud tiles and purple petals both classified as reproductive; stem-strip details alone do not justify retaining unsupported terminal stems.'} if kind=='silver-bush-lupine' else {}),
         **({'visualReviewNote':'Source has angular lower wood; actual lower-crown leaf-bearing rooted branches are prioritized while preserving the intact woody scaffold. Exact cultivar and juvenile naturalism require visual review.'} if kind=='hydrangea' and key in ('atPlanting','year1') else {}),
-        'seasonScenario':'Illustrative vegetative season; independent of landscape age' if not chosen & keep_bloom else 'Illustrative flowering-season source cohorts; independent of landscape age',
+        'seasonScenario': ('Illustrative vegetative season; independent of landscape age' if season=='vegetative' else
+                           'Illustrative source season; only proven attached reproductive groups retained; absence or abundance is not a calendar-age prediction'),
         'attachmentHeuristic':'Source boundary and neighboring face-surface contacts, root-cohort ground translations and inherited offsets; flowers retained in supported source cohorts',
     }
 
@@ -698,7 +702,7 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
         if season == 'vegetative':
             bloom_fraction = 0.
-        full_source = kind=='lavender' and season=='source'
+        full_source = kind in SOURCE_RING_CAP and season=='source' and fraction == 1.
         rooted=kind in SOURCE_RING_CAP and not full_source and (fraction<1 or bloom_fraction<1)
         if rooted:
             keep,discard,detail=rooted_stage_parts(obj,bm,parts,kind,key,anchor,height,season=season)
@@ -760,13 +764,11 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     detail['scriptSha256'] = file_hash(__file__)
     detail['candidateSha256'] = file_hash(glb)
     detail['candidateBytes'] = glb.stat().st_size
-    flower_changes = (
-        'Pre-flowering visual scenario; all inferred bloom groups omitted. Plant age and season are unverified.'
-        if detail['variant'] == 'pre-flowering'
-        else 'Illustrative flowering-season source groups retained; landscape age does not establish flowering season or abundance.')
     if season == 'vegetative':
         flower_changes = 'All stages compare the same foliage-season scenario. The original flowering appearance is an independent reference.'
-        detail['seasonProfile'] = season
+    else:
+        flower_changes = 'Source-season illustration; flowering is conditional on available source cohorts, and landscape age does not establish flower timing or abundance.'
+    detail['seasonProfile'] = season
     stage = {'key': key, 'target': milestone, 'source': original, 'actual': actual,
              'transformation': transformation, 'estimate': True,
              'foliage': {'eligibleFoliageComponents': detail['sourceComponents'].get('foliage', 0),
