@@ -10,33 +10,77 @@ const report = JSON.parse(fs.readFileSync(reportPath));
 const shotsRoot = path.join(os.homedir(),'Developer','_shots',`asset-prototype-benchmark-${Date.now()}`);
 let failures = 0;
 let origin;
-const roots = new Map([['repo', path.resolve(__dirname, '../..')]]);
+const repo = path.resolve(__dirname, '../..');
+const roots = new Map([['repo', { directory: repo, allowed: new Set([
+  'scripts/asset-prototype-bench/render.html',
+  'scripts/asset-prototype-bench/render.mjs',
+  'renderer/asset-prototype.mjs',
+  'node_modules/three/build/three.module.js',
+  'node_modules/three/examples/jsm/loaders/GLTFLoader.js',
+  'node_modules/three/examples/jsm/loaders/DRACOLoader.js',
+  'node_modules/three/examples/jsm/utils/BufferGeometryUtils.js',
+  'node_modules/three/examples/jsm/libs/meshopt_decoder.module.js',
+  'node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.js',
+  'node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.wasm',
+  'node_modules/three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js'
+]) }]]);
 const mime = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.gltf':'model/gltf+json',
   '.glb':'model/gltf-binary', '.wasm':'application/wasm', '.png':'image/png' };
 function url(filename) {
   const directory = path.dirname(filename);
-  let key = [...roots].find(([,value]) => value === directory)?.[0];
+  let key = [...roots].find(([id,value]) => id !== 'repo' && value.directory === directory)?.[0];
   if (!key) {
     key = `files${roots.size}`;
-    roots.set(key, directory);
+    roots.set(key, { directory, allowed: new Set() });
   }
-  return `${origin}/${key}/${encodeURIComponent(path.basename(filename))}`;
+  const {allowed} = roots.get(key);
+  const basename = path.basename(filename);
+  allowed.add(basename);
+  // The benchmark itself writes these manifests. Only their declared content-addressed files are served.
+  if (path.extname(filename) === '.gltf') {
+    const document = JSON.parse(fs.readFileSync(filename));
+    for (const buffer of document.buffers || []) {
+      if (!buffer.uri) continue;
+      if (!/^resources\/[a-f0-9]{64}\.bin$/.test(buffer.uri)) throw new Error('Unexpected external resource path');
+      allowed.add(buffer.uri);
+    }
+  } else if (basename === 'manifest.json') {
+    const manifest = JSON.parse(fs.readFileSync(filename));
+    for (const digest of Object.keys(manifest.blobs)) {
+      if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Unexpected prototype resource path');
+      allowed.add(`blobs/${digest}`);
+    }
+  }
+  return `${origin}/${key}/${encodeURIComponent(basename)}`;
 }
 app.whenReady().then(async () => {
   // Loopback HTTP is a browser secure context. Bind an ephemeral port and expose only registered roots.
   const server = http.createServer((request, response) => {
     try {
+      if (request.method !== 'GET') { response.writeHead(405).end('Method not allowed'); return; }
       const parts = new URL(request.url, 'http://localhost').pathname.split('/').slice(1).map(decodeURIComponent);
-      const root = roots.get(parts.shift());
-      if (!root) { response.writeHead(404).end('Missing route'); return; }
-      const filename = path.resolve(root, ...parts);
+      const route = roots.get(parts.shift());
+      if (!route || parts.some(part => !part || part === '.' || part === '..' || part.includes('/') || part.includes('\\') || part.includes('\0'))) {
+        response.writeHead(404).end('Missing route'); return;
+      }
+      const relative = parts.join('/');
+      if (!route.allowed.has(relative)) { response.writeHead(403).end('Forbidden'); return; }
+      const root = fs.realpathSync(route.directory);
+      const filename = fs.realpathSync(path.resolve(root, ...parts));
       if (!filename.startsWith(root + path.sep)) { response.writeHead(403).end('Forbidden'); return; }
-      const stat = fs.statSync(filename);
-      if (!stat.isFile()) { response.writeHead(404).end('Missing file'); return; }
+      const fd = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      let stat;
+      try { stat = fs.fstatSync(fd); } catch (error) { fs.closeSync(fd); throw error; }
+      if (!stat.isFile()) { fs.closeSync(fd); response.writeHead(404).end('Missing file'); return; }
       response.writeHead(200, { 'Content-Type': mime[path.extname(filename)] || 'application/octet-stream',
         'Content-Length': stat.size, 'Cache-Control': 'no-store, no-cache' });
-      fs.createReadStream(filename).on('error', () => response.destroy()).pipe(response);
-    } catch (error) { response.writeHead(404).end(String(error)); }
+      const stream = fs.createReadStream(filename, { fd, autoClose: true });
+      response.once('close', () => stream.destroy());
+      stream.on('error', () => response.destroy()).pipe(response);
+    } catch (error) {
+      if (response.headersSent) response.destroy();
+      else response.writeHead(404).end('File unavailable');
+    }
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
