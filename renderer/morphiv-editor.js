@@ -488,7 +488,9 @@ export function createMorphivEditor(api, showTab) {
     setText('identity', catalogId ? `Catalog asset · ${catalogId}${hold ? ' · Identity review' : ''}` : ready ? `${sourceRoots().length} editable ${sourceRoots().length === 1 ? 'object' : 'objects'}` : 'Create or import a 3D object');
     setText('inspect-name', movingGroup() ? `${multi.size} objects selected` : item?.name || 'No object selected');
     $('empty').hidden = ready;
-    $('selection').hidden = !item;
+    // Inspector and scene list already identify the selection. Keep the viewport
+    // tag out of the way of the move/rotate/scale handles while using the gizmo.
+    $('selection').hidden = !item || (!movingGroup() && ['translate','rotate','scale'].includes(mode));
     setText('selection', movingGroup() ? `${multi.size} objects selected` : item?.name || '');
     $('undo').disabled = busy || !state?.canUndo;
     $('redo').disabled = busy || !state?.canRedo;
@@ -625,7 +627,7 @@ export function createMorphivEditor(api, showTab) {
   }
   async function refreshCatalog() {
     try { catalog = await api.plantList(); localCatalog(); }
-    catch (error) { $('catalog-results').textContent = error.message; }
+    catch (error) { $('catalog-results').textContent = errorMessage(error); }
   }
   async function searchCatalog() {
     const query = $('catalog-search').value.trim(); if (!query) { localCatalog(); return; }
@@ -648,7 +650,7 @@ export function createMorphivEditor(api, showTab) {
         }, 'Importing catalog object…')));
       }
       if (!matches.length) results.append(element('p', 'No available 3D models found.', 'me-caption'));
-    } catch (error) { if (epoch === catalogRun) { setText('matches-label', 'Catalog unavailable'); $('catalog-results').textContent = error.message; } }
+    } catch (error) { if (epoch === catalogRun) { setText('matches-label', 'Catalog unavailable'); $('catalog-results').textContent = errorMessage(error); } }
   }
   async function openAsset(assetId, versionId, appendToScene = false) {
     showTab('morphiv');
