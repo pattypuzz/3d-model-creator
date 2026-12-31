@@ -210,15 +210,22 @@ def accessor_values(doc, binary, index, component, type_name, fmt):
     view = doc['bufferViews'][accessor['bufferView']]
     size = struct.calcsize(fmt)
     start = view.get('byteOffset', 0)
-    offset = start + accessor.get('byteOffset', 0)
+    relative_offset = accessor.get('byteOffset', 0)
+    offset = start + relative_offset
     count = accessor['count']
+    stride = view.get('byteStride', size)
+    alignment = 4 if component == 5126 else 2
     if (accessor['componentType'] != component or accessor['type'] != type_name or
             accessor.get('sparse') or accessor.get('normalized') or view.get('buffer', 0) != 0 or
-            view.get('extensions') or view.get('byteStride', size) != size or
-            count <= 0 or start < 0 or offset < start or offset + count * size > start + view['byteLength'] or
+            view.get('extensions') or stride < size or
+            ('byteStride' in view and (type_name == 'SCALAR' or stride > 252 or stride % 4)) or
+            count <= 0 or start < 0 or relative_offset < 0 or relative_offset % alignment or offset % alignment or
+            offset + (count - 1) * stride + size > start + view['byteLength'] or
             start + view['byteLength'] > len(binary)):
         raise UnsupportedMaterial('Unsupported native split source accessor.')
-    values = list(struct.iter_unpack(fmt, binary[offset:offset + count * size]))
+    # The editor's GLB writer interleaves position, normal and UV vertex data.
+    # Read only this accessor's element at each stride, including its offset.
+    values = [struct.unpack_from(fmt, binary, offset + row * stride) for row in range(count)]
     if any(not math.isfinite(value) for row in values for value in row):
         raise UnsupportedMaterial('Nonfinite native split source accessor.')
     return values
