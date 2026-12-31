@@ -142,6 +142,9 @@ test('actual multi-source grouping and GLB/PNG output are tied to the current re
   await workspace.save(id,removed.document.revision,archive);
   const restored = await readMorphivArchive(archive);
   assert.equal(restored.sources.size,2);
+  const evidence = prototype.loadPrototype(archive).representations.find(rep=>rep.id==='master').evidence;
+  assert.deepEqual(evidence.sourceIds,[removed.document.sources[0].id]);
+  assert.deepEqual(evidence.archivedSourceIds,removed.document.sources.map(source=>source.id));
   assert.deepEqual(restored.preview.bytes,Buffer.from(removed.preview.bytes));
   const undo = await workspace.moveHistory(id,removed.document.revision,-1);
   assert.deepEqual(undo.preview.bytes,grouped.preview.bytes);
