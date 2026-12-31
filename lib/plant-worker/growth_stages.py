@@ -392,25 +392,27 @@ def normalized_stage_triangles(glb):
 def mark_repeated_scaffolds(stages, output):
     """Prove only repeats; a failed match does not establish visible change."""
     from triangle_roundtrip import match_triangles
-    previous = None
-    previous_geometry = None
+    representatives = {}
     tolerance = 5e-5
     for stage in stages:
         geometry = normalized_stage_triangles(output/(stage['key']+'.glb'))
         comparison = {'status':'not-proven-repeat','method':'Serialized triangle corners normalized independently to world bounding extents; a nonmatch does not prove visible biological change.'}
-        if previous is not None and len(previous_geometry)==len(geometry):
+        same_count = representatives.setdefault(len(geometry), [])
+        for earlier, earlier_geometry in same_count:
             try:
-                error = match_triangles(previous_geometry, geometry, tolerance)
+                error = match_triangles(earlier_geometry, geometry, tolerance)
             except ValueError:
-                pass
-            else:
-                comparison.update({'status':'verified-repeat','previousStage':previous['key'],
-                                   'maxNormalizedCornerError':error,'normalizedTolerance':tolerance})
-                detail = stage.get('componentMorphology')
-                if detail is not None and not detail.get('visualHold'):
-                    detail['visualHold'] = 'Same normalized source geometry as the previous stage; independent growth-specific evidence is required.'
+                continue
+            comparison.update({'status':'verified-repeat','previousStage':earlier['key'],
+                               'maxNormalizedCornerError':error,'normalizedTolerance':tolerance})
+            detail = stage.get('componentMorphology')
+            if detail is not None and not detail.get('visualHold'):
+                detail['visualHold'] = 'Same normalized source geometry as an earlier stage; independent growth-specific evidence is required.'
+            break
+        else:
+            same_count.append((stage,geometry))
         stage['architectureComparison'] = comparison
-        previous, previous_geometry = stage, geometry
+
 
 
 def main():

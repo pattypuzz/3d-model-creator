@@ -24,6 +24,7 @@ export function createGrowthController(api) {
   let assets = [];
   let jobs = [];
   let selectedAsset = '';
+  let componentAssetId = null;
   let job = null;
   let stageKey = 'atPlanting';
   let epoch = 0;
@@ -880,6 +881,10 @@ export function createGrowthController(api) {
     floweringReference=false;
     const source=asset();
     showCultivarObservations($('growth-cultivar-observations'),source,url=>api.openExternal(url));
+    if (componentAssetId !== source?.assetId) {
+      componentAssetId=source?.assetId;
+      $('growth-component').checked=Boolean(source?.growthComponentProfile);
+    }
     if(!source?.growthComponentProfile)$('growth-component').checked=false;
     const oldAnchor=$('growth-young-source').value;
     const candidates=assets.filter(item=>supported(item)&&source&&item.assetId!==source.assetId&&item.catalogAssetId!==source.catalogAssetId&&item.catalogRecordId===source.catalogRecordId&&item.botanicalName===source.botanicalName&&item.cultivar===source.cultivar);

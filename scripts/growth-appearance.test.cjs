@@ -251,7 +251,7 @@ test('saved identical or normalized repeated growth geometry is held regardless 
     {key:'year3',decision:'approve',evidence:{candidateSha256:hash}},
     {key:'year5',decision:'approve',evidence:{candidateSha256:hash}},
     {key:'year10',decision:'approve',evidence:{candidateSha256:other,architectureComparison:{status:'verified-repeat',previousStage:'year5'}}},
-    {key:'year20',evidence:{candidateSha256:'c'.repeat(64)}},
+    {key:'year20',evidence:{candidateSha256:'c'.repeat(64),architectureComparison:{status:'not-proven-repeat'}}},
   ]};
   service.applyOwnerVisualHolds(job);
   assert.deepEqual(job.stages[0].ownerRepeatedGeometry,['year5']);
@@ -270,4 +270,16 @@ test('owner rejected Douglas iris chronology remains held on saved reviews',()=>
   service.applyOwnerVisualHolds(job);
   assert.match(job.stages[0].ownerVisualHold,/Owner rejected the repeated Douglas iris/);
   assert.throws(()=>service.assertVisualAcceptanceAvailable(job.stages[0]),/held for visual review/);
+});
+
+test('historical unexamined sequences and separate unexamined age-source runs remain held',()=>{
+  const {GrowthWorkspace}=require('../lib/growthWorkspace');
+  const service=new GrowthWorkspace('/private/tmp');
+  const job={stages:[{key:'year1',evidence:{candidateSha256:'1'.repeat(64)}},{key:'year3',evidence:{candidateSha256:'2'.repeat(64)}}]};
+  service.applyOwnerVisualHolds(job);
+  assert.ok(job.stages.every(stage=>/lacks normalized geometry comparison/.test(stage.ownerVisualHold)));
+  job.stages.forEach(stage=>stage.evidence.architectureComparison={status:'not-proven-repeat'});
+  job.sourceAnchors=[{},{}];
+  service.applyOwnerVisualHolds(job);
+  assert.ok(job.stages.every(stage=>/separately generated age sources/.test(stage.ownerVisualHold)));
 });
