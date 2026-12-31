@@ -26,6 +26,7 @@ const roots = new Map([
     'examples/jsm/loaders/GLTFLoader.js',
     'examples/jsm/loaders/DRACOLoader.js',
     'examples/jsm/utils/BufferGeometryUtils.js',
+    'examples/jsm/utils/SkeletonUtils.js',
     'examples/jsm/libs/meshopt_decoder.module.js',
     'examples/jsm/libs/draco/gltf/draco_decoder.js',
     'examples/jsm/libs/draco/gltf/draco_decoder.wasm',
@@ -206,6 +207,36 @@ app.whenReady().then(async () => {
       console.log(`Rendered ${family.id}/${rep.id}`);
     }
     for (const route of roots.values()) if (route.familyScope === familyScope) route.compressed.clear();
+  }
+  if (report.assemblyInput) {
+    familyScope = 'assembly';
+    const input = report.assemblyInput;
+    const manifestUrl = url(path.join(input.packageDir,'manifest.json'));
+    const originals = Object.fromEntries(Object.entries(input.originals).map(([id,value])=>[id,url(value.file)]));
+    const plan = {base:new URL('.',manifestUrl).href,selection:input.selection,originals};
+    const errorStart = browserErrors.length;
+    try {
+      const result = await wc.executeJavaScript(`window.benchmarkAssembly(${JSON.stringify(plan)})`);
+      const imageDir = path.join(shotsRoot,'assembly');
+      fs.mkdirSync(imageDir,{recursive:true});
+      for (const variant of ['raw','portable']) {
+        result[variant].pngs.forEach((png,index)=>fs.writeFileSync(path.join(imageDir,`${variant}-${index}.png`),Buffer.from(png,'base64')));
+        delete result[variant].pngs;
+      }
+      result.browserErrors = browserErrors.slice(errorStart);
+      const textureSignature = value=>JSON.stringify([value.decodedImages,value.decodedTextures,value.decodedImageDimensions,value.decodedTextureRGBA8EstimateBytes]);
+      const unique = new Set(input.selection.instances.map(instance=>instance.representationId)).size;
+      if (result.runtimeErrors.length || result.browserErrors.length || result.selectionStatus!=='research-preview' ||
+        result.raw.instanceCount!==input.selection.instances.length || result.portable.instanceCount!==result.raw.instanceCount ||
+        result.raw.uniqueModels!==unique || result.portable.uniqueModels!==unique ||
+        result.portable.comparisons.length!==3 || result.portable.comparisons.some(view=>!view.exact) ||
+        textureSignature(result.raw)!==textureSignature(result.portable)) failures++;
+      report.assembly = result;
+    } catch(error) {
+      report.assembly = {error:String(error),browserErrors:browserErrors.slice(errorStart)};
+      failures++;
+    }
+    console.log(`Rendered assembly ${input.selection.id}`);
   }
   report.renderer.verificationFailures = failures;
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));

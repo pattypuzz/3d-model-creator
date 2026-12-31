@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { fetchAssetPrototype } from '../../renderer/asset-prototype.mjs';
+import {clone as cloneModel} from 'three/addons/utils/SkeletonUtils.js';
 
 const resolution = 512;
 const views = [0.65, 2.23, 3.81];
@@ -245,6 +246,94 @@ window.finishBenchmark = () => {
   }
   variants = {};
   return result;
+};
+function assemblyTransforms(selection) {
+  return selection.instances.map(({id,representationId,translationM,rotationQuaternion,scale})=>({id,representationId,translationM,rotationQuaternion,scale}));
+}
+async function buildAssembly(selection, getModelBytes) {
+  const start = performance.now();
+  const models = new Map();
+  const group = new THREE.Group();
+  const assets = [];
+  try {
+    for (const instance of selection.instances) {
+      if (!models.has(instance.representationId)) {
+        const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
+        const {bytes,base} = await getModelBytes(instance.representationId);
+        const parsed = await loader.parseAsync(bytes,base);
+        models.set(instance.representationId,parsed.scene);
+        const modelStats = inventory(parsed.scene);
+        assets.push({representationId:instance.representationId,...modelStats,...await verifyTextures(parsed,modelStats)});
+      }
+      const wrapper = new THREE.Group();
+      wrapper.name = instance.id;
+      wrapper.position.fromArray(instance.translationM);
+      wrapper.quaternion.fromArray(instance.rotationQuaternion);
+      wrapper.scale.fromArray(instance.scale);
+      wrapper.add(cloneModel(models.get(instance.representationId)));
+      group.add(wrapper);
+    }
+    return {group,assets,uniqueModels:models.size,instanceCount:group.children.length,buildMs:performance.now()-start};
+  } catch(error) {
+    for (const model of models.values()) dispose(model);
+    throw error;
+  }
+}
+function drawAssembly(model,frame,reference) {
+  const {group,assets,uniqueModels,instanceCount,buildMs} = model;
+  const materialInventory = inventory(group);
+  const pixels = [], pngs = [], visiblePixels = [], comparisons = [];
+  renderer.render(scene,camera);
+  gl.finish();
+  const background = renderedPixels();
+  scene.add(group);
+  try {
+    let firstRenderMs, drawCalls, triangles;
+    for (const angle of views) {
+      frameCamera(frame,angle);
+      const start = performance.now();
+      renderer.render(scene,camera);
+      gl.finish();
+      if (!pixels.length) {
+        firstRenderMs = performance.now()-start;
+        ({calls:drawCalls,triangles} = renderer.info.render);
+      }
+      const rgba = renderedPixels();
+      const visible = difference(background,rgba).changedPixels;
+      if (!visible || !triangles) throw new Error('Assembly has no visible triangles');
+      if (reference) comparisons.push(difference(reference[pixels.length],rgba));
+      pixels.push(rgba);
+      visiblePixels.push(visible);
+      pngs.push(renderer.domElement.toDataURL('image/png').split(',')[1]);
+    }
+    return {pixels,pngs,stats:{visiblePixels,comparisons,uniqueModels,instanceCount,assets,buildMs,firstRenderMs,drawCalls,triangles,...materialInventory}};
+  } finally {
+    scene.remove(group);
+    dispose(group);
+    renderer.renderLists.dispose();
+  }
+}
+window.benchmarkAssembly = async plan => {
+  const errorStart = window.benchmarkRuntimeErrors.length;
+  await MeshoptDecoder.ready;
+  const original = await buildAssembly(plan.selection,async id=>{
+    const url = plan.originals[id];
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Original assembly asset unavailable: ${id}`);
+    return {bytes:await response.arrayBuffer(),base:new URL('.',url).href};
+  });
+  const frame = bounds(original.group);
+  const raw = drawAssembly(original,frame);
+  const started = performance.now();
+  const reader = await fetchAssetPrototype(plan.base);
+  const selection = await reader.selectAssembly(plan.selection.id);
+  if (JSON.stringify(assemblyTransforms(selection))!==JSON.stringify(assemblyTransforms(plan.selection))) throw new Error('Browser and validated source assembly transforms differ');
+  const restored = await buildAssembly(selection,async id=>({bytes:(await reader.restore(id)).buffer,base:plan.base}));
+  const portable = drawAssembly(restored,frame,raw.pixels);
+  const errors = window.benchmarkRuntimeErrors.slice(errorStart);
+  return {raw:{...raw.stats,pngs:raw.pngs},portable:{...portable.stats,pngs:portable.pngs,openBuildAndRenderMs:performance.now()-started,readerStats:reader.stats()},
+    selectionStatus:selection.status,transforms:assemblyTransforms(selection),constraints:selection.constraints,
+    runtimeErrors:errors};
 };
 window.benchmarkEnvironment = { resolution, views, frames, secureContext: window.isSecureContext, transport: 'loopback HTTP immutable static assets, standard resources use gzip-6 transport when smaller, native prototype blobs served in their stored encoding', gpuVendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null,
   gpuRenderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null, threeRevision: THREE.REVISION,
