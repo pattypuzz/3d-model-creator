@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('gen3d', {
   plantAiCandidate: (assetId, parentVersionId, recipe, jobId, materialIndex) => ipcRenderer.invoke('plant:ai-candidate', { assetId, parentVersionId, recipe, jobId, materialIndex }),
   plantJobStatus: (jobId) => ipcRenderer.invoke('plant:job-status', { jobId }),
   plantCancel: (jobId) => ipcRenderer.invoke('plant:cancel', { jobId }),
-  plantExport: (assetId) => ipcRenderer.invoke('plant:export', { assetId }),
+  plantExport: (assetId, cutout) => ipcRenderer.invoke('plant:export', { assetId, cutout }),
   plantPbrInventory: (assetId, versionId) => ipcRenderer.invoke('plant:pbr-inventory', { assetId, versionId }),
   plantPbrCandidate: (assetId, parentVersionId, recipe) => ipcRenderer.invoke('plant:pbr-candidate', { assetId, parentVersionId, recipe }),
   plantPbrAttach: (assetId, parentVersionId, recipe) => ipcRenderer.invoke('plant:pbr-attach', { assetId, parentVersionId, recipe }),

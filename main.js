@@ -271,14 +271,14 @@ ipcMain.handle('plant:ai-candidate', (_event, { assetId, parentVersionId, recipe
   runAi(getPlantWorkspace(), assetId, parentVersionId, recipe, jobId, materialIndex));
 ipcMain.handle('plant:job-status', (_event, { jobId }) => getJobStatus(getPlantWorkspace(), jobId));
 ipcMain.handle('plant:cancel', (_event, { jobId }) => cancelJob(jobId));
-ipcMain.handle('plant:export', async (_event, { assetId }) => {
+ipcMain.handle('plant:export', async (_event, { assetId, cutout }) => {
   const workspace = getPlantWorkspace();
   const { manifest } = await workspace.load(assetId);
   const selection = await dialog.showOpenDialog(mainWindow, { title: 'Choose export folder', properties: ['openDirectory', 'createDirectory'] });
   if (selection.canceled) return { canceled: true };
   const referenceUsdzPath = await workspace.readArReference(assetId);
   const accepted = manifest.versions.find(version => version.versionId === manifest.acceptedVersionId);
-  return runExclusive(() => exportAccepted(workspace, assetId, selection.filePaths[0], { includeUsdz: Boolean((referenceUsdzPath || manifest.provenance?.arSourceUri || manifest.provenance?.arReferenceError) && accepted?.fileName.endsWith('.glb')), referenceUsdzPath }));
+  return runExclusive(() => exportAccepted(workspace, assetId, selection.filePaths[0], { includeUsdz: Boolean((referenceUsdzPath || manifest.provenance?.arSourceUri || manifest.provenance?.arReferenceError) && accepted?.fileName.endsWith('.glb')), referenceUsdzPath, cutout }));
 });
 let animationWorkspace;
 function getAnimationWorkspace(){
