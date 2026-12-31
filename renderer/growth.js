@@ -615,7 +615,7 @@ export function createGrowthController(api) {
       const title = document.createElement('span');
       title.textContent = label;
       const detail = document.createElement('small');
-      detail.textContent = entry ? (entry.ownerRepeatedGeometry?.length || entry.evidence?.architectureComparison?.status==='verified-repeat' ? 'Repeated shape · held' : decisionLabel(entry)) : 'Unavailable';
+      detail.textContent = entry ? (entry.ownerRepeatedGeometry?.length || entry.evidence?.architectureComparison?.status==='verified-repeat' ? (visualHoldFor(entry)?'Repeated shape · held':'Repeated shape · evidence reviewed') : decisionLabel(entry)) : 'Unavailable';
       if (entry) button.dataset.available = 'true';
       button.append(title, detail);
       button.addEventListener('click', () => {

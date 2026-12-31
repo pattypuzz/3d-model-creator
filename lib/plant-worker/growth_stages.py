@@ -405,9 +405,6 @@ def mark_repeated_scaffolds(stages, output):
                 continue
             comparison.update({'status':'verified-repeat','previousStage':earlier['key'],
                                'maxNormalizedCornerError':error,'normalizedTolerance':tolerance})
-            detail = stage.get('componentMorphology')
-            if detail is not None and not detail.get('visualHold'):
-                detail['visualHold'] = 'Same normalized source geometry as an earlier stage; independent growth-specific evidence is required.'
             break
         else:
             same_count.append((stage,geometry))
