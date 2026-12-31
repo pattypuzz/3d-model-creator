@@ -1,6 +1,6 @@
-/** Offline benchmark: node scripts/asset-prototype-benchmark.cjs corpus.json output [--render] [--optimize].
+/** Offline benchmark: node scripts/asset-prototype-benchmark.cjs corpus.json output [--render] [--optimize|--optimize-all].
  * corpus = { families: [{id, name, representations:[{id,state,format:'glb',path,evidence?}]}] }
- * Run --render-only with the same output to render an existing storage report.
+ * Run --render-only with the same output to render an existing storage report; --optimize samples one GLB per family.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,7 +37,6 @@ async function main() {
       fidelity: 'source GLB is the reference; exact file SHA and rendered RGBA compare representation fidelity, no independent real-world photo score',
       decodedMemory: 'CPU-side unique geometry array buffers and image RGBA8 estimate; GPU allocation may differ'
     }, families: [] };
-    const optimize = flags.includes('--optimize') ? (await import('../lib/optimize.mjs')).optimizeGlb : null;
     for (let i = 0; i < corpus.families.length; i++) {
       const family = corpus.families[i];
       const dir = path.join(output, `family-${i}`);
@@ -95,15 +94,6 @@ async function main() {
               requestGzipBytes: ext.metadataGzipBytes + countBytes(ext.resources,'gzipBytes'), requestObjects: ext.resources.size+1 };
             row.renderFiles.external = ext.target;
           } catch(error) { row.external = {error: String(error)}; }
-          if (optimize) {
-            try {
-              const optimized = await optimize(rep.bytes);
-              const optimizedPath = path.join(dir, `${j}-optimized.glb`);
-              fs.writeFileSync(optimizedPath,optimized.bytes);
-              row.optimized = {...optimized.after, gzipBytes: gzipBytes(optimized.bytes), before: optimized.before};
-              row.renderFiles.optimized = optimizedPath;
-            } catch(error) { row.optimized = {error: String(error)}; }
-          }
         } else {
           standardOpaque.set(originalSha, {bytes: rep.bytes.length, gzipBytes: row.rawGzipBytes, wireBytes: row.rawWireBytes});
         }
@@ -111,7 +101,6 @@ async function main() {
         console.log(`${family.id}/${rep.id}: ${row.rawBytes} bytes, exact ${originalSha.slice(0,12)}`);
       }
       const extRows = rows.filter(r => r.external && !r.external.error);
-      const optimizedRows = rows.filter(r => r.optimized && !r.optimized.error);
       const totals = { raw: {bytes: sum(rows.map(r=>r.rawBytes)), gzipBytes:sum(rows.map(r=>r.rawGzipBytes)), wireBytes:sum(rows.map(r=>r.rawWireBytes)),
         randomRequestBytes: summary(rows.map(r=>r.rawBytes)), randomRequestGzipBytes: summary(rows.map(r=>r.rawGzipBytes)), randomRequestWireBytes: summary(rows.map(r=>r.rawWireBytes)) },
       prototype: { bytes: manifestBytes + sum(Object.values(manifest.blobs).map(blob=>blob.encodedBytes)), manifestBytes,
@@ -148,9 +137,37 @@ async function main() {
           standardRandomRequestWireBytes: subset.some(r=>r.external?.error) ? null : summary(subset.map(r=>r.external?.requestWireBytes || r.rawWireBytes)) }];
       }));
       // The full family manifest is reported once above. Format lanes measure only the referenced encoded blobs.
-      if (optimizedRows.length && optimizedRows.length === rows.filter(r=>r.format === 'glb').length) totals.optimizedGLBOnly = { bytes: sum(optimizedRows.map(r=>r.optimized.bytes)),
-        gzipBytes: sum(optimizedRows.map(r=>r.optimized.gzipBytes)), randomRequestBytes: summary(optimizedRows.map(r=>r.optimized.bytes)) };
       report.families.push({ id: family.id, name: family.name, totals, representations: rows });
+      writeReport(report);
+    }
+  }
+  if (flags.includes('--optimize') || flags.includes('--optimize-all')) {
+    // The app's existing lossy real-time derivative is a separate comparison.
+    // A mature scene (or first GLB) from each family bounds the optional run cost.
+    const optimizeGlb = (await import('../lib/optimize.mjs')).optimizeGlb;
+    const report = JSON.parse(fs.readFileSync(reportPath));
+    report.methods.optimized = 'existing app optimizeGlb defaults: geometry simplification, texture resizing, quantization and Meshopt compression; sampled derivative, pixel errors measured against raw, exact equality not required';
+    for (const [index,family] of report.families.entries()) {
+      const glbs = family.representations.filter(rep=>rep.format==='glb');
+      const mature = glbs.find(rep=>/mature/i.test(`${rep.id} ${JSON.stringify(rep.state)}`)) || glbs[0];
+      const sample = flags.includes('--optimize-all') ? glbs : [mature].filter(Boolean);
+      for (const rep of sample) {
+        try {
+          const raw = fs.readFileSync(rep.sourcePath);
+          if (hash(raw)!==rep.sourceSha256) throw new Error('Input SHA changed since storage benchmark');
+          const started = performance.now();
+          const optimized = await optimizeGlb(raw);
+          const optimizedPath = path.join(output,`family-${index}`, `${rep.outputKey}-optimized.glb`);
+          fs.writeFileSync(optimizedPath,optimized.bytes);
+          rep.optimized = {...optimized.after, gzipBytes:gzipBytes(optimized.bytes), wireBytes:wireBytes(optimized.bytes),
+            before:optimized.before, optimizationMs:performance.now()-started};
+          rep.renderFiles.optimized = optimizedPath;
+        } catch(error) { rep.optimized = {error:String(error)}; }
+      }
+      const successes = sample.filter(rep=>rep.optimized && !rep.optimized.error);
+      family.totals.optimizedSample = { attempted:sample.length, successful:successes.length, totalGlbs:glbs.length,
+        rawBytes:sum(successes.map(rep=>rep.rawBytes)), rawWireBytes:sum(successes.map(rep=>rep.rawWireBytes)),
+        optimizedBytes:sum(successes.map(rep=>rep.optimized.bytes)), optimizedWireBytes:sum(successes.map(rep=>rep.optimized.wireBytes)) };
       writeReport(report);
     }
   }
