@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createPrototype, loadPrototype, restoreRepresentation, prototypeStats, selectAssembly } = require('../lib/assetPrototype');
+const { createPrototype, loadPrototype, restoreRepresentation, prototypeStats, selectAssembly, reviseAssembly } = require('../lib/assetPrototype');
 
 function sha256(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex'); }
 
@@ -417,4 +417,121 @@ test('content revision is verified separately from package revision and old mani
   resign();
   assert.equal(loadPrototype(folder).contentRevision, undefined);
   assert.deepEqual(restoreRepresentation(folder, 'a'), original);
+});
+
+
+function editableAssemblyPackage(directory) {
+  const first = model('plant', fixture(), {hold: {status: 'held', reason: 'Botanical identity unverified'}});
+  const second = model('bench', fixture('bench'), {role: 'hardscape', hold: 'Research only'});
+  const manifest = createPrototype(directory, {...spec([first, second]), assemblies: [
+    {id: 'garden', units: 'm', instances: [
+      {id: 'plant-one', representationId: 'plant', translationM: [0, 0, 0]},
+      {id: 'plant-two', representationId: 'plant', translationM: [2, 0, 0]},
+      {id: 'bench-one', representationId: 'bench', translationM: [3, 0, 0]}
+    ], constraints: [{status: 'unverified', evidence: 'Illustrative spacing only'}]},
+    {id: 'other', units: 'm', instances: [{id: 'plant-one', representationId: 'plant', translationM: [1, 0, 1]}]}
+  ]}, {chunking: 'hybrid-v1'});
+  return {manifest, representations: [first, second]};
+}
+
+test('revising placement creates an independent immutable package with unchanged blobs and holds', t => {
+  const root = temporary(t);
+  const source = path.join(root, 'source');
+  const target = path.join(root, 'revision');
+  const {manifest: initial, representations} = editableAssemblyPackage(source);
+  const previousManifest = fs.readFileSync(path.join(source, 'manifest.json'));
+  const request = {edits: [
+    {instanceId: 'plant-one', translationM: [4, 0, 8], rotationQuaternion: [0, 1, 0, 0], scale: [1, 1.2, 1]},
+    {instanceId: 'plant-two', remove: true}
+  ]};
+  const requestCopy = structuredClone(request);
+  const {manifest, receipt} = reviseAssembly(source, 'garden', request, target);
+  assert.deepEqual(request, requestCopy);
+  assert.equal(manifest.assetId, initial.assetId);
+  assert.notEqual(manifest.revision, initial.revision);
+  assert.notEqual(manifest.contentRevision, initial.contentRevision);
+  assert.equal(receipt.sourceRevision, initial.revision);
+  assert.equal(receipt.contentRevision, manifest.contentRevision);
+  assert.deepEqual(receipt.editedInstanceIds, ['plant-one']);
+  assert.deepEqual(receipt.removedInstanceIds, ['plant-two']);
+  assert.equal(receipt.reusedBlobs, Object.keys(initial.blobs).length);
+  assert.equal(receipt.reusedEncodedBytes, prototypeStats(source).encodedBytes);
+  assert.equal(receipt.reusedRawBytes, prototypeStats(source).uniqueRawBytes);
+  assert.deepEqual(manifest.blobs, JSON.parse(previousManifest).blobs);
+  assert.deepEqual(manifest.representations, initial.representations);
+  assert.deepEqual(manifest.assemblies[1], initial.assemblies[1]);
+  assert.deepEqual(manifest.assemblies[0].constraints, initial.assemblies[0].constraints);
+  assert.deepEqual(manifest.assemblies[0].instances.map(instance => instance.id), ['plant-one', 'bench-one']);
+  const selected = selectAssembly(target, 'garden');
+  assert.deepEqual(selected.instances[0].translationM, [4, 0, 8]);
+  assert.deepEqual(selected.instances[0].scale, [1, 1.2, 1]);
+  assert.deepEqual(selected.instances[0].rotationQuaternion, [0, 1, 0, 0]);
+  assert.deepEqual(selected.instances[0].representation.hold, initial.representations[0].hold);
+  assert.deepEqual(fs.readFileSync(path.join(source, 'manifest.json')), previousManifest);
+  for (const rep of representations) {
+    assert.deepEqual(restoreRepresentation(source, rep.id), rep.bytes);
+    assert.deepEqual(restoreRepresentation(target, rep.id), rep.bytes);
+  }
+  for (const hash of Object.keys(initial.blobs)) {
+    const sourceFile = path.join(source, 'blobs', hash);
+    const targetFile = path.join(target, 'blobs', hash);
+    assert.deepEqual(fs.readFileSync(sourceFile), fs.readFileSync(targetFile));
+  }
+  assert.deepEqual(loadPrototype(target), manifest);
+  assert.equal(receipt.manifestSha256, sha256(fs.readFileSync(path.join(target, 'manifest.json'))));
+  assert.equal(receipt.newBlobBytes, 0);
+  const hash = Object.keys(initial.blobs)[0];
+  const changedFile = path.join(target, 'blobs', hash);
+  const changedBytes = fs.readFileSync(changedFile);
+  const originalBytes = Buffer.from(changedBytes);
+  changedBytes[0] ^= 1;
+  fs.writeFileSync(changedFile, changedBytes);
+  assert.deepEqual(fs.readFileSync(path.join(source, 'blobs', hash)), originalBytes);
+});
+
+test('assembly revision rejects invalid edits and source-contained destination before writes', t => {
+  const root = temporary(t);
+  const source = path.join(root, 'source');
+  editableAssemblyPackage(source);
+  const initial = fs.readFileSync(path.join(source, 'manifest.json'));
+  const cases = [
+    [{instanceId: 'missing', translationM: [1, 0, 0]}],
+    [{instanceId: 'plant-one', translationM: [1, 0, 0]}, {instanceId: 'plant-one', remove: true}],
+    [{instanceId: 'plant-one', remove: true, translationM: [1, 0, 0]}],
+    [{instanceId: 'plant-one', remove: false}],
+    [{instanceId: 'plant-one', scale: [0, 1, 1]}],
+    [{instanceId: 'plant-one', rotationQuaternion: [0, 0, 0, 2]}],
+    [{instanceId: 'plant-one', translationM: [Infinity, 0, 0]}],
+    [{instanceId: 'plant-one', representationId: 'bench'}],
+    [{instanceId: 'plant-one', hold: 'approved'}],
+    [{instanceId: 'plant-one', remove: true}, {instanceId: 'plant-two', remove: true}, {instanceId: 'bench-one', remove: true}]
+  ];
+  cases.forEach((edits, index) => assert.throws(() => reviseAssembly(source, 'garden', {edits}, path.join(root, `bad-${index}`)), /assembly/i));
+  const request = {edits: [{instanceId: 'plant-one', translationM: [2, 0, 0]}]};
+  assert.throws(() => reviseAssembly(source, 'garden', request, source), /outside the source/);
+  assert.throws(() => reviseAssembly(source, 'garden', request, path.join(source, 'nested')), /outside the source/);
+  const alias = path.join(root, 'alias');
+  fs.symlinkSync(source, alias, 'dir');
+  assert.throws(() => reviseAssembly(source, 'garden', request, path.join(alias, 'nested')), /outside the source/);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['alias', 'source']);
+  const occupied = path.join(root, 'occupied');
+  fs.mkdirSync(occupied);
+  fs.writeFileSync(path.join(occupied, 'marker'), 'untouched');
+  assert.throws(() => reviseAssembly(source, 'garden', request, occupied), /destination must be empty/);
+  assert.equal(fs.readFileSync(path.join(occupied, 'marker'), 'utf8'), 'untouched');
+  assert.deepEqual(fs.readFileSync(path.join(source, 'manifest.json')), initial);
+});
+
+test('a corrupted source blob cannot publish an assembly revision manifest', t => {
+  const root = temporary(t);
+  const source = path.join(root, 'source');
+  const target = path.join(root, 'revision');
+  const {manifest} = editableAssemblyPackage(source);
+  const hash = Object.keys(manifest.blobs)[0];
+  const file = path.join(source, 'blobs', hash);
+  const bytes = fs.readFileSync(file);
+  bytes[0] ^= 1;
+  fs.writeFileSync(file, bytes);
+  assert.throws(() => reviseAssembly(source, 'garden', {edits: [{instanceId: 'plant-one', translationM: [1, 0, 0]}]}, target), /hash mismatch/);
+  assert.equal(fs.existsSync(path.join(target, 'manifest.json')), false);
 });
