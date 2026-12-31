@@ -330,6 +330,40 @@ $('conceptBtn').addEventListener('click', async () => {
   }
 });
 
+// A catalog record may prefill the local generation request. It is read again by the main process.
+window.addEventListener('plant-create-cutout', event => {
+  showTab('generate');
+  $('create-cutout-panel').open = true;
+  $('create-cutout-slug').value = event.detail.slug;
+  $('create-cutout-botanical').value = event.detail.botanicalName || '';
+  $('create-cutout-notes').value = '';
+  $('create-cutout-status').textContent = 'Review the selected identity. Add appearance notes if needed.';
+  $('create-cutout-notes').focus();
+});
+$('create-cutout').addEventListener('click', async () => {
+  const button = $('create-cutout');
+  const status = $('create-cutout-status');
+  button.disabled = true;
+  $('create-cutout-cancel').hidden = false;
+  $('create-cutout-cancel').disabled = false;
+  status.textContent = 'Generating a local plant and isolating its foreground. This can take several minutes.';
+  try {
+    await api.plantCreateCutout({
+      catalogSlug:$('create-cutout-slug').value.trim(),
+      botanicalName:$('create-cutout-botanical').value.trim(),
+      notes:$('create-cutout-notes').value.trim(),
+      size:Number($('create-cutout-size').value),
+    });
+    status.textContent = 'New cutout ready. Verify its botanical identity and natural base in Review.';
+    if (document.querySelector('.tab.active')?.dataset.tab === 'generate') showTab('review');
+  } catch (error) { status.textContent = error.message || String(error); }
+  finally { button.disabled = false; $('create-cutout-cancel').hidden = true; }
+});
+$('create-cutout-cancel').onclick = async () => {
+  $('create-cutout-cancel').disabled = true;
+  try { await api.plantCreateCancel(); } catch (error) { $('create-cutout-status').textContent = error.message; }
+};
+
 // ---------------------------------------------------------------- critique
 function previewDataUri() {
   renderer.render(scene, camera);

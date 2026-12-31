@@ -212,6 +212,19 @@ ipcMain.handle('plant:list', async () => {
   return assets;
 });
 ipcMain.handle('plant:capabilities', () => capabilities());
+let createCutoutController;
+ipcMain.handle('plant:create-cutout', async (_event, request) => {
+  if (createCutoutController) throw new Error('A new cutout is already being generated.');
+  const controller = new AbortController();
+  createCutoutController = controller;
+  try {
+    return await runExclusive(() => require('./lib/plantCreate').createPlant(getPlantWorkspace(),request,{signal:controller.signal}));
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('Plant creation canceled.');
+    throw error;
+  } finally { createCutoutController = null; }
+});
+ipcMain.handle('plant:create-cancel', () => { createCutoutController?.abort(); });
 // The internal catalog client uses only the clean playground hub and authorized copied asset buckets.
 ipcMain.handle('catalog:list', (_event, options) => catalogHub.listPlants(options));
 ipcMain.handle('catalog:import', async (_event, { slug, assetIds }) => {
@@ -670,5 +683,6 @@ app.on('before-quit', event => {
   growthController?.abort();
   growthPhotoFit?.cancel();
   photoCapture?.cancel();
+  createCutoutController?.abort();
   shutdownJobs().finally(() => { quitReady = true; app.quit(); });
 });

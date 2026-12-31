@@ -7,7 +7,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const $ = id => document.getElementById(id);
 function element(tag, text, className) { const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n; }
 function action(text, fn, help) { const b=element('button',text,'ghost');b.type='button';if(help)b.dataset.help=help;b.addEventListener('click',fn);return b; }
-function labelVersion(version) {return version.recipe==='original'?'Original':`${version.recipe} · ${new Date(version.createdAt).toLocaleTimeString()}`;}
+function labelVersion(version) {return version.recipe==='original'?'Original':`${version.recipe==='create-cutout'?'New plant cutout':version.recipe} · ${new Date(version.createdAt).toLocaleTimeString()}`;}
 function buffer(bytes) { const v=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);return v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength); }
 function glbJson(bytes) {const view=new DataView(buffer(bytes));const len=view.getUint32(12,true);return JSON.parse(new TextDecoder().decode(new Uint8Array(view.buffer,20,len)));}
 const loader=new GLTFLoader();loader.setMeshoptDecoder(MeshoptDecoder);
@@ -50,8 +50,9 @@ export function createPlantController(api, navigate){
 
   function updateAccepted(){
     const accepted=selected?.versions.find(v=>v.versionId===selected.acceptedVersionId);
-    const reviewed=accepted&&selected.decisions.some(d=>d.acceptedVersionId===accepted.versionId);
-    status('plant-accepted-label',accepted?`${labelVersion(accepted)}${reviewed?' · accepted after review':''}`:'No accepted candidate.');
+    const generatedRaw=selected?.generatedCutout&&accepted?.versionId===selected.originalVersionId;
+    const reviewed=accepted&&!generatedRaw&&selected.decisions.some(d=>d.acceptedVersionId===accepted.versionId);
+    status('plant-accepted-label',generatedRaw?'Generated source — review transparent cutout before export.':accepted?`${labelVersion(accepted)}${reviewed?' · accepted after review':''}`:'No accepted candidate.');
     $('plant-export').disabled=!reviewed||exporting||typeof api.plantExport!=='function';
   }
 
@@ -122,7 +123,7 @@ export function createPlantController(api, navigate){
     }
     const asset=selected;
     if(asset.kind==='cutout'){
-      status('plant-review-guidance','Check the edges and base. Approve only plants with no visible soil or ground.');
+      status('plant-review-guidance',asset.generatedCutout?'Verify species or cultivar against real photographs, then check transparent edges and a natural base without visible soil or ground.':'Check the edges and base. Approve only plants with no visible soil or ground.');
       $('plant-accept').dataset.help='Use this cutout only if the full plant has a clean natural base, with no soil patch, disc, ground or cast shadow.';
     }
     $('plant-operation-title').hidden=fromQueue;
@@ -132,7 +133,7 @@ export function createPlantController(api, navigate){
     if(!parent){status('plant-evidence','The exact parent version is unavailable.');return;}
     const isCandidate=candidate.versionId!==parent.versionId;
     const decision=asset.decisions.findLast(d=>d.versionId===candidate.versionId&&d.action!=='rollback');
-    status('plant-identity',`${asset.plantName||asset.name}${asset.catalogAssetId?' · '+asset.catalogAssetId:''}`);
+    status('plant-identity',`${asset.plantName||asset.name}${asset.generatedCutout&&asset.botanicalName?' · '+asset.botanicalName:''}${asset.catalogAssetId?' · '+asset.catalogAssetId:asset.generatedCutout&&asset.catalogRecordId?' · '+asset.catalogRecordId:''}`);
     status('plant-before-label',`Before · ${labelVersion(parent)}`);
     status('plant-after-label',isCandidate?`After · ${labelVersion(candidate)}`:'After · no new candidate');
     applyBackground();
@@ -146,7 +147,8 @@ export function createPlantController(api, navigate){
         else $('plant-after').appendChild(element('p','Create a candidate to compare.'));
         await Promise.all(pending);
         if(current!==epoch)return;
-        $('plant-cutout-controls').hidden=fromQueue;
+        const hasApprovedCutout=asset.versions.some(v=>v.recipe==='create-cutout'&&asset.decisions.some(d=>d.action==='accept'&&d.versionId===v.versionId));
+        $('plant-cutout-controls').hidden=fromQueue||(asset.generatedCutout&&(!hasApprovedCutout||candidate.versionId===asset.originalVersionId));
         $('plant-zoom-label').hidden=false;
         $('plant-reset-view').hidden=false;
       }else if(parent.fileName.endsWith('.glb')){
@@ -273,7 +275,7 @@ export function createPlantController(api, navigate){
       status('catalog-status',error.message);
     }
   }
-  function selectRecord(p){const detail=$('catalog-detail');detail.replaceChildren(element('h3',p.name),element('p',p.slug,'muted'),element('p',p.botanicalName));const form=element('form');for(const a of p.assets){const row=element('label',undefined,'plant-record'),cb=element('input');cb.type='checkbox';cb.value=a.assetId;cb.disabled=!a.available;cb.checked=a.available&&a.primary;const text=element('div');text.append(element('strong',`${a.kind==='cutout'?'2D cutout':'3D model'}${a.variant?' · '+a.variant:''}`),element('small',a.assetId),element('small',`${a.license||'unknown license'} · ${a.quality?.tier||'unscored'}${a.available?'':' · unavailable'}`));row.append(cb,text);form.append(row);}const importButton=element('button','Import selected assets','primary');importButton.type='submit';form.append(importButton);form.addEventListener('submit',async e=>{e.preventDefault();const assetIds=[...form.querySelectorAll('input:checked')].map(x=>x.value);if(!assetIds.length)return;importButton.disabled=true;status('catalog-status','Copying exact catalog assets to the local workspace…');try{const results=await api.catalogImport(p.slug,assetIds);const ok=results.filter(r=>r.asset);const failed=results.filter(r=>r.error);status('catalog-status',`${ok.length} imported${failed.length?`; ${failed.map(r=>r.error).join(' • ')}`:''}`);if(ok.length&&!failed.length&&activePage==='catalog'){selected=ok[0].asset;versionId=selected.originalVersionId;fromQueue=false;navigate('enhance');}}catch(e){status('catalog-status',e.message);}finally{importButton.disabled=false;}});detail.append(form);}
+  function selectRecord(p){const detail=$('catalog-detail');detail.replaceChildren(element('h3',p.name),element('p',p.slug,'muted'),element('p',p.botanicalName));const form=element('form');for(const a of p.assets){const row=element('label',undefined,'plant-record'),cb=element('input');cb.type='checkbox';cb.value=a.assetId;cb.disabled=!a.available;cb.checked=a.available&&a.primary;const text=element('div');text.append(element('strong',`${a.kind==='cutout'?'2D cutout':'3D model'}${a.variant?' · '+a.variant:''}`),element('small',a.assetId),element('small',`${a.license||'unknown license'} · ${a.quality?.tier||'unscored'}${a.available?'':' · unavailable'}`));row.append(cb,text);form.append(row);}const importButton=element('button','Import selected assets','primary');importButton.type='submit';form.append(importButton);form.addEventListener('submit',async e=>{e.preventDefault();const assetIds=[...form.querySelectorAll('input:checked')].map(x=>x.value);if(!assetIds.length)return;importButton.disabled=true;status('catalog-status','Copying exact catalog assets to the local workspace…');try{const results=await api.catalogImport(p.slug,assetIds);const ok=results.filter(r=>r.asset);const failed=results.filter(r=>r.error);status('catalog-status',`${ok.length} imported${failed.length?`; ${failed.map(r=>r.error).join(' • ')}`:''}`);if(ok.length&&!failed.length&&activePage==='catalog'){selected=ok[0].asset;versionId=selected.originalVersionId;fromQueue=false;navigate('enhance');}}catch(e){status('catalog-status',e.message);}finally{importButton.disabled=false;}});detail.append(form);if(p.enabled&&p.botanicalName)detail.append(action('Create new cutout',()=>window.dispatchEvent(new CustomEvent('plant-create-cutout',{detail:{slug:p.slug,botanicalName:p.botanicalName}})),'Create a separate local image candidate for this exact catalog identity.'));}
   async function pollJob(job){
     if(typeof api.plantJobStatus!=='function'||activeJob!==job)return;
     try{
