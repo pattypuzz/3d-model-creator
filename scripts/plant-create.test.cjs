@@ -94,6 +94,14 @@ test('valid generated RGBA is pending review, rejected raw cannot export, accept
     await assert.rejects(workspace.decide(asset.assetId,proposed.versionId,'accept',true,['graphite']),/both graphite and light/);
     const reviewed=await workspace.decide(asset.assetId,proposed.versionId,'accept',true,['graphite','light']);
     assert.deepEqual(reviewed.decisions.at(-1).baseReview.reviewedBackgrounds,['graphite','light']);
+    // Older decisions with matching pixels but no recorded background checks
+    // must remain in history while requiring a fresh confirmation.
+    const {dir,manifest:legacy}=await workspace.load(asset.assetId);
+    delete legacy.decisions.at(-1).baseReview.reviewedBackgrounds;
+    await workspace.saveManifest(dir,legacy);
+    await assert.rejects(exportAccepted(workspace,asset.assetId,destination),/accept the transparent cutout/);
+    await assert.rejects(workspace.createImageCandidate(asset.assetId,proposed.versionId,'restore',rgba,{}),/accept the generated transparent cutout/);
+    await workspace.decide(asset.assetId,proposed.versionId,'accept',true,['graphite','light']);
     const result=await exportAccepted(workspace,asset.assetId,destination);
     assert.deepEqual(await fs.readFile(result.acceptedPath),rgba);
     assert.equal(result.receipt.files.accepted.hasAlpha,true);

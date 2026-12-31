@@ -68,7 +68,7 @@ export function createPlantController(api, navigate){
     const generatedRaw=selected?.generatedCutout&&accepted?.versionId===selected.originalVersionId;
     const needsBase=baseReviewRequired(selected,accepted);
     const reviewed=accepted&&!generatedRaw&&selected.decisions.some(d=>d.acceptedVersionId===accepted.versionId)&&(!needsBase||baseConfirmed(selected,accepted));
-    status('plant-accepted-label',generatedRaw?'Generated source — review transparent cutout before export.':accepted?`${labelVersion(accepted)}${reviewed?' · accepted after review':''}`:'No accepted candidate.');
+    status('plant-accepted-label',generatedRaw?'Generated source — review transparent cutout before export.':accepted?`${labelVersion(accepted)}${reviewed?' · accepted after review':needsBase?' · inspect both backgrounds before export':''}`:'No accepted candidate.');
     $('plant-cutout-export-options').hidden=selected?.kind!=='cutout';
     $('plant-export').disabled=!reviewed||exporting||typeof api.plantExport!=='function';
   }
@@ -111,7 +111,7 @@ export function createPlantController(api, navigate){
     }
     return true;
   }
-  function baseConfirmed(asset,version){return Boolean(version&&asset.decisions.some(d=>d.versionId===version.versionId&&d.action==='accept'&&d.baseReview?.sourceSha256===version.sha256&&d.baseReview.status==='needs-human-review'&&d.plantOnlyBaseConfirmed));}
+  function baseConfirmed(asset,version){return Boolean(version&&asset.decisions.some(d=>d.versionId===version.versionId&&d.action==='accept'&&d.baseReview?.sourceSha256===version.sha256&&d.baseReview.status==='needs-human-review'&&d.plantOnlyBaseConfirmed&&Array.isArray(d.baseReview.reviewedBackgrounds)&&d.baseReview.reviewedBackgrounds.length===2&&d.baseReview.reviewedBackgrounds.includes('graphite')&&d.baseReview.reviewedBackgrounds.includes('light')));}
   function mime(file){return file.endsWith('.png')?'image/png':file.endsWith('.webp')?'image/webp':'image/jpeg';}
   async function image(host,value,label){
     const url=URL.createObjectURL(new Blob([buffer(value.bytes)],{type:mime(value.version.fileName)}));
@@ -192,7 +192,7 @@ export function createPlantController(api, navigate){
         else $('plant-after').appendChild(element('p','Create a candidate to compare.'));
         await Promise.all(pending);
         if(current!==epoch)return;
-        const hasApprovedCutout=asset.versions.some(v=>['create-cutout','base-cleanup'].includes(v.recipe)&&asset.decisions.some(d=>d.action==='accept'&&d.versionId===v.versionId&&d.baseReview?.sourceSha256===v.sha256&&d.plantOnlyBaseConfirmed));
+        const hasApprovedCutout=asset.versions.some(v=>['create-cutout','base-cleanup'].includes(v.recipe)&&baseConfirmed(asset,v));
         $('plant-cutout-controls').hidden=fromQueue||(asset.generatedCutout&&(!hasApprovedCutout||candidate.versionId===asset.originalVersionId));
         $('plant-zoom-label').hidden=false;
         $('plant-reset-view').hidden=false;
@@ -298,7 +298,10 @@ export function createPlantController(api, navigate){
     for(const asset of assets){
       if(asset.unavailable){list.appendChild(element('p',asset.error));continue;}
       for(const version of asset.versions){
-        if(!version.parentVersionId||asset.decisions.some(d=>d.versionId===version.versionId))continue;
+        if(!version.parentVersionId)continue;
+        const decision=asset.decisions.findLast(d=>d.versionId===version.versionId&&d.action!=='rollback');
+        const needsRecheck=decision?.action==='accept'&&baseReviewRequired(asset,version)&&!baseConfirmed(asset,version);
+        if(decision&&!needsRecheck)continue;
         const parent=asset.versions.find(item=>item.versionId===version.parentVersionId);
         pending++;
         const row=element('div',undefined,'plant-review-row'),text=element('div');
