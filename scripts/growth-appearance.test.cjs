@@ -192,7 +192,7 @@ test('conflicted Abigail Rose record holds alternate growth assets and restored 
   const reconciled=await service.generate(workspace,'new-source');
   assert.notEqual(reconciled.sourceSha256,job.sourceSha256);
   assert.equal(reconciled.identityReview.status,'unverified');
-  assert.equal(reconciled.stages[0].ownerVisualHold,undefined);
+  assert.match(reconciled.stages[0].ownerVisualHold,/technical geometry check/);
   assert.equal(reconciled.stages[0].evidence.scientificAgeStatus,'unverified');
 });
 
