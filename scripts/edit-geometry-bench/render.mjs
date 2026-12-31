@@ -210,11 +210,16 @@ async function load(url, controls, analyticCards=false) {
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
   const buffer=await response.arrayBuffer();
   const fetched=performance.now();
-  if (declaresBasisTextures(buffer)) {
+  const basis=declaresBasisTextures(buffer);
+  if (basis) {
     ktx2 ??= new KTX2Loader().setTranscoderPath('/three/examples/jsm/libs/basis/').detectSupport(renderer);
     loader.setKTX2Loader(ktx2);
   }
-  const parsed = await loader.parseAsync(buffer, new URL('.',url).href);
+  let parsed, timer;
+  try {
+    const parsing=loader.parseAsync(buffer,new URL('.',url).href);
+    parsed=await (basis?Promise.race([parsing,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Basis transcode timed out')),90000);})]):parsing);
+  }catch(error){if(basis){ktx2?.dispose();ktx2=undefined;}throw error;}finally{clearTimeout(timer);}
   const decoded=performance.now();
   const object = parsed.scene;
   const entries = [], maskMaterials = new Map(), analyticMasks=new Map(),analyticColors=new Map(),textures = new Set(), geometries = new Set(), originals = new Set();
