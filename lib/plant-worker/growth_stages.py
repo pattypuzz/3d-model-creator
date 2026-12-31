@@ -374,7 +374,7 @@ def run_converter(glb, usd, preview, preserve_textures=False):
         sys.argv = saved
 
 
-def normalized_stage_triangles(glb):
+def normalized_stage_triangles(glb, *, include_bounds=False):
     """Read serialized world geometry, removing translation and axis scale."""
     objects = reset_and_import(glb)
     bounds = snapshot(objects)
@@ -386,16 +386,23 @@ def normalized_stage_triangles(glb):
         points = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
         normal = [tuple((point[i]-minimum[i])/span[i] for i in range(3)) for point in points]
         result.extend(tuple(normal[index] for index in face.vertices) for face in obj.data.loop_triangles)
-    return result
+    return (result, bounds) if include_bounds else result
 
 
-def mark_repeated_scaffolds(stages, output):
+def mark_repeated_scaffolds(stages, output, source_sha256=None):
     """Prove only repeats; a failed match does not establish visible change."""
     from triangle_roundtrip import match_triangles
+    from growth_visual_metrics import file_sha256, geometry_metrics
     representatives = {}
+    previous_visual = None
     tolerance = 5e-5
     for stage in stages:
-        geometry = normalized_stage_triangles(output/(stage['key']+'.glb'))
+        glb = output/(stage['key']+'.glb')
+        geometry, bounds = normalized_stage_triangles(glb, include_bounds=True)
+        if source_sha256 is not None:
+            visual, masks = geometry_metrics(geometry, bounds, file_sha256(glb), source_sha256, previous_visual)
+            stage['visualGeometryMetrics'] = visual
+            previous_visual = (stage['key'], visual, masks)
         comparison = {'status':'not-proven-repeat','scope':'all-earlier-stages-v1','method':'Serialized triangle corners normalized independently to world bounding extents; a nonmatch does not prove visible biological change.'}
         same_count = representatives.setdefault(len(geometry), [])
         for earlier, earlier_geometry in same_count:
@@ -517,7 +524,7 @@ def main():
                 except Exception as error:
                     stage['usdzError'] = str(error)
         results.append(stage)
-    mark_repeated_scaffolds(results, output)
+    mark_repeated_scaffolds(results, output, hashlib.sha256(source_bytes).hexdigest())
     receipt_path.write_text(json.dumps({'verified':True,'source':source_bounds,'stages':results},indent=2))
 
 
