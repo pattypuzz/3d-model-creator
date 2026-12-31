@@ -526,7 +526,11 @@ export function createPlantController(api, navigate){
         versions();await compare();
         if(sameVersion&&selected?.assetId===asset.assetId&&versionId===asset.originalVersionId)status('plant-job-status','Original version restored.');
       }
-    }catch(error){status('plant-job-status',error.message);$('plant-rollback').disabled=false;}
+    }catch(error){
+      if(activePage==='enhance'&&selected?.assetId===asset.assetId&&versionId===startingVersionId){
+        status('plant-job-status',error.message);$('plant-rollback').disabled=asset.acceptedVersionId===asset.originalVersionId;
+      }
+    }
     finally{savingDecision=false;setChoices();}
   };
   function updateExportOptions(){
