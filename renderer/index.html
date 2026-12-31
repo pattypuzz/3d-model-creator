@@ -198,7 +198,7 @@
           <button class="primary" id="growth-generate" disabled>Generate stages</button>
         </div>
         <label id="growth-component-label" class="growth-component-label" hidden><input type="checkbox" id="growth-component" /> Experimental component growth <small id="growth-component-description">Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.</small></label>
-        <label id="growth-seed-label" class="growth-component-label" hidden><input type="checkbox" id="growth-seed" /> Seed-grown iris scenario <small>Use a USDA-documented seedling planting size, estimated spread and later illustrative growth and flowering.</small></label>
+        <label id="growth-seed-label" class="growth-component-label" hidden><input type="checkbox" id="growth-seed" /> Seed-grown iris scenario <small>Use a USDA-documented seedling planting size and estimated spread; foliage-season clump development is illustrative.</small></label>
         <p id="growth-status" class="muted" role="status">Import a catalog GLB to begin.</p>
         <details class="plant-card growth-advanced" id="growth-advanced">
           <summary title="Local reconstruction from overlapping photos and offline GPU measurements">Advanced local tools</summary>
@@ -234,7 +234,7 @@
         </details>
         <div class="growth-layout">
           <div class="plant-card">
-            <div class="growth-preview-header"><h3 id="growth-name">Plant comparison</h3><div class="growth-view-controls"><button id="growth-scale" class="ghost" aria-pressed="false" data-help="Toggle between fitted details and true relative growth size." disabled>Same scale</button><button id="growth-reset-view" class="ghost" disabled>Reset views</button></div></div>
+            <div class="growth-preview-header"><h3 id="growth-name">Plant comparison</h3><div class="growth-view-controls"><button id="growth-flowering-reference" class="ghost" hidden aria-pressed="false" data-help="Compare the stage with the verified original flowering asset. The reference is independent of landscape age and displayed at its own fitted size.">Show flowering source</button><button id="growth-scale" class="ghost" aria-pressed="false" data-help="Toggle between fitted details and true relative growth size." disabled>Same scale</button><button id="growth-reset-view" class="ghost" disabled>Reset views</button></div></div>
             <div class="plant-compare">
               <div><h3 id="growth-stage-label">Selected stage</h3><div id="growth-stage-view" class="plant-media growth-media" aria-label="Selected growth stage"></div></div>
               <div><h3 id="growth-reference-label">Mature reference</h3><div id="growth-mature-view" class="plant-media growth-media" aria-label="Mature growth stage reference"></div></div>

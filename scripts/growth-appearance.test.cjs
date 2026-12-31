@@ -242,3 +242,32 @@ test('public cultivar references exclude a contradictory botanical name', async 
   assert.ok(observationsForAsset({catalogRecordId:'japanese-laceleaf-maple',botanicalName:'Acer palmatum dissectum',cultivar:'Abigail Rose'}).length);
   assert.equal(observationsForAsset({catalogRecordId:'douglas-iris',botanicalName:'Iris douglasiana',cultivar:'other cultivar'}).length,0);
 });
+
+test('saved identical or normalized repeated growth geometry is held regardless of an old approval',()=>{
+  const {GrowthWorkspace}=require('../lib/growthWorkspace');
+  const service=new GrowthWorkspace('/private/tmp');
+  const hash='a'.repeat(64), other='b'.repeat(64);
+  const job={stages:[
+    {key:'year3',decision:'approve',evidence:{candidateSha256:hash}},
+    {key:'year5',decision:'approve',evidence:{candidateSha256:hash}},
+    {key:'year10',decision:'approve',evidence:{candidateSha256:other,architectureComparison:{status:'verified-repeat',previousStage:'year5'}}},
+    {key:'year20',evidence:{candidateSha256:'c'.repeat(64)}},
+  ]};
+  service.applyOwnerVisualHolds(job);
+  assert.deepEqual(job.stages[0].ownerRepeatedGeometry,['year5']);
+  assert.deepEqual(job.stages[1].ownerRepeatedGeometry,['year3','year10']);
+  assert.deepEqual(job.stages[2].ownerRepeatedGeometry,['year5']);
+  for(const stage of job.stages.slice(0,3))assert.throws(()=>service.assertVisualAcceptanceAvailable(stage),/held for visual review/);
+  assert.doesNotThrow(()=>service.assertVisualAcceptanceAvailable(job.stages[3]));
+});
+
+test('owner rejected Douglas iris chronology remains held on saved reviews',()=>{
+  const {GrowthWorkspace}=require('../lib/growthWorkspace');
+  const service=new GrowthWorkspace('/private/tmp');
+  const job={sourceSha256:'420da1ca8cf92571992507a4954952643ac852a152f1fa11a6403fe55fc80c71',stages:[
+    {key:'atPlanting',decision:'approve',evidence:{candidateSha256:'a'.repeat(64)}},
+  ]};
+  service.applyOwnerVisualHolds(job);
+  assert.match(job.stages[0].ownerVisualHold,/Owner rejected the repeated Douglas iris/);
+  assert.throws(()=>service.assertVisualAcceptanceAvailable(job.stages[0]),/held for visual review/);
+});

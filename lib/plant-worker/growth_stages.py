@@ -425,7 +425,7 @@ def main():
     results = []
     selected_profile = config.get('profile')
     season = config.get('season', 'source')
-    matched_profiles = ('hydrangea','lavender','siberian-iris','pineapple-guava')
+    matched_profiles = ('hydrangea','lavender','siberian-iris','pineapple-guava','douglas-iris','silver-bush-lupine')
     if season not in ('source','vegetative') or (season == 'vegetative' and selected_profile not in matched_profiles):
         raise RuntimeError('Unsupported matched foliage-season request.')
     if config.get('seedGrownIris') and selected_profile != 'douglas-iris':
@@ -448,7 +448,11 @@ def main():
         if selected_profile:
             args = (source,growth,key,output,selected_profile,config.get('includeUsdz'),config.get('includePreview'))
             if selected_profile == 'douglas-iris':
-                results.append(generate_stage(*args, seed_grown=config.get('seedGrownIris', False)))
+                stage = generate_stage(*args, seed_grown=config.get('seedGrownIris', False), season=season)
+                if stage['componentMorphology'].get('retainedInferredFlowerGroups') != 0:
+                    raise RuntimeError('Douglas iris foliage-stage retained reproductive components.')
+                stage['componentMorphology']['seasonProfile'] = season
+                results.append(stage)
             elif selected_profile == 'japanese-laceleaf-maple':
                 results.append(generate_stage(*args, original_source=config.get('mapleOriginal')))
             elif selected_profile in matched_profiles:
@@ -514,8 +518,7 @@ def main():
                 except Exception as error:
                     stage['usdzError'] = str(error)
         results.append(stage)
-    if season == 'vegetative':
-        mark_repeated_scaffolds(results, output)
+    mark_repeated_scaffolds(results, output)
     receipt_path.write_text(json.dumps({'verified':True,'source':source_bounds,'stages':results},indent=2))
 
 

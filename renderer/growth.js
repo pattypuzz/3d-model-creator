@@ -32,6 +32,7 @@ export function createGrowthController(api) {
   let panes = [];
   let sync = false;
   let sameScale = false;
+  let floweringReference = false;
   let pendingPhotos = null;
   let photoEpoch = 0;
   let photoUrls = [];
@@ -69,6 +70,11 @@ export function createGrowthController(api) {
   let visualSeen=new Set();
 
   const stage = () => job?.stages?.find(item => item.key === stageKey);
+  const floweringReferenceAvailable = () => Boolean(job?.sourceVersionId && job?.sourceSha256 &&
+    !job?.sourceAnchors?.length && job.stages?.length &&
+    job.stages.every(item => item.evidence?.componentMorphology?.seasonProfile === 'vegetative'));
+  const showingFloweringReference = () => floweringReference && floweringReferenceAvailable() &&
+    !arComparing && !visualComparing && !photoComparing;
   const appearanceReady = () => !job?.photoReferences || (stage()?.appearanceReview?.decision === 'pass' && !stage()?.appearanceReviewStale);
   const masterApproved = () => approved(stage()) && appearanceReady() && !visualHoldFor(stage());
   const photoReviewKey = (photoSha256 = selectedPhoto) => JSON.stringify([job?.jobId,stageKey,stage()?.evidence?.candidateSha256,photoSha256]);
@@ -101,8 +107,8 @@ export function createGrowthController(api) {
     $('growth-component').disabled = busy || Boolean($('growth-young-source').value);
     $('growth-component-description').textContent = asset()?.growthComponentProfile === 'japanese-laceleaf-maple'
       ? 'Develops inferred rooted branch groups and foliage from an open juvenile scaffold to the mature source. Plant age remains an estimate.'
-      : asset()?.growthComponentProfile === 'siberian-iris'
-        ? 'Develops a foliage-season clump; compare the original flowering source separately. Age remains estimated.'
+      : ['siberian-iris','douglas-iris'].includes(asset()?.growthComponentProfile)
+        ? 'Develops an illustrative foliage-season clump; compare the original flowering source separately. Age and renewal remain unverified.'
         : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
     const seedAvailable = asset()?.growthSeedScenarioEligible === true && $('growth-component').checked;
     $('growth-seed-label').hidden = !seedAvailable;
@@ -113,10 +119,15 @@ export function createGrowthController(api) {
     $('growth-photos-clear').disabled = busy;
     $('growth-generate').disabled = busy || !eligible(asset());
     $('growth-reset-view').disabled = !stageVisible||arComparing||visualComparing||photoComparing;
-    $('growth-scale').disabled = !stageVisible;
+    const floweringControl=$('growth-flowering-reference');
+    floweringControl.hidden=!floweringReferenceAvailable();
+    floweringControl.disabled=busy||!stageVisible||arComparing||visualComparing||photoComparing;
+    floweringControl.setAttribute('aria-pressed',String(showingFloweringReference()));
+    floweringControl.textContent=showingFloweringReference()?'Show mature estimate':'Show flowering source';
+    $('growth-scale').disabled = !stageVisible || showingFloweringReference();
     updateComparisonBackground();
     const visualHold = visualHoldFor(stage());
-    $('growth-approve').disabled = busy || !stageVisible || !appearanceReady() || approved(stage()) || Boolean(visualHold);
+    $('growth-approve').disabled = busy || !stageVisible || !appearanceReady() || approved(stage()) || Boolean(visualHold) || showingFloweringReference();
     $('growth-reject').disabled = busy || !stageVisible || rejected(stage());
     $('growth-export').disabled = busy || !stageVisible || !masterApproved();
     renderArControls();
@@ -603,7 +614,7 @@ export function createGrowthController(api) {
       const title = document.createElement('span');
       title.textContent = label;
       const detail = document.createElement('small');
-      detail.textContent = entry ? (entry.evidence?.architectureComparison?.status==='verified-repeat' ? 'Repeated shape' : decisionLabel(entry)) : 'Unavailable';
+      detail.textContent = entry ? (entry.ownerRepeatedGeometry?.length || entry.evidence?.architectureComparison?.status==='verified-repeat' ? 'Repeated shape · held' : decisionLabel(entry)) : 'Unavailable';
       if (entry) button.dataset.available = 'true';
       button.append(title, detail);
       button.addEventListener('click', () => {
@@ -640,8 +651,10 @@ export function createGrowthController(api) {
       append('Review sources',issue.sourceUrls?.join(' · '),true);
     }
     append('Mature envelope', evidence.matureEnvelopeRepeated ? 'Catalog repeats its mature target for this stage. Plant survival, renewal and seasonal appearance are unverified.' : null);
-    append('Architecture comparison', evidence.architectureComparison?.status==='verified-repeat' ? 'Same normalized geometry as '+caption(evidence.architectureComparison.previousStage)+'. No separate age-specific shape established.' : null);
-    append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · pre-flowering early stages' : null);
+    append('Architecture comparison', stage()?.ownerRepeatedGeometry?.length ?
+      'The same geometry is used at '+stage().ownerRepeatedGeometry.map(caption).join(', ')+'. Mature stability and renewal require separate evidence.' :
+      evidence.architectureComparison?.status==='verified-repeat' ? 'Same normalized geometry as '+caption(evidence.architectureComparison.previousStage)+'. No separate age-specific shape established.' : null);
+    append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · illustrative foliage-season development' : null);
     append('Seedling planting target', evidence.scenarioPlantingSize ? (evidence.scenarioPlantingSize.illustratedHeightFt * 12) + ' in height · USDA seedling scenario; spread estimated' : null);
     append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
     append('Stage source', evidence.ageSource?.sourceName);
@@ -726,9 +739,10 @@ export function createGrowthController(api) {
     const currentJob = job;
     const currentStage = stage();
     const comparison=arComparing&&arVersion?.decision!=='reject'&&arVersion;
-    status('growth-reference-label',comparison?'AR version · rendered USDZ':'Mature reference');
+    const flowering=showingFloweringReference();
+    status('growth-reference-label',comparison?'AR version · rendered USDZ':flowering?'Original flowering source · age unverified':'Mature reference');
     status('growth-stage-label',comparison?'High-detail master · rendered GLB':stageCaption());
-    status('growth-camera-note',comparison?'Matched camera and stage size. Return to the mature reference to orbit the models.':sameScale?'True relative size at the same camera scale. Drag to orbit both.':'Both stages are fitted for detail. Drag to rotate, scroll to zoom.');
+    status('growth-camera-note',comparison?'Matched camera and stage size. Return to the mature reference to orbit the models.':flowering?'Independent source season example; both models are fitted separately. Flowering does not indicate a particular landscape age.':sameScale?'True relative size at the same camera scale. Drag to orbit both.':'Both stages are fitted for detail. Drag to rotate, scroll to zoom.');
     if (!currentJob || !currentStage) {
       emptyPreview('Generate growth stages to view the models.');
       status('growth-review-status','Select a generated stage to review.');
@@ -785,7 +799,7 @@ export function createGrowthController(api) {
       }
       const [stageValue, matureValue] = await Promise.all([
         api.growthRead(currentJob.jobId, currentStage.key,Boolean(comparison)),
-        comparison?api.growthArRead(currentJob.jobId,currentStage.key,comparison.derivativeId):api.growthRead(currentJob.jobId, 'mature')
+        comparison?api.growthArRead(currentJob.jobId,currentStage.key,comparison.derivativeId):flowering?api.plantReadVersion(currentJob.assetId,currentJob.sourceVersionId):api.growthRead(currentJob.jobId, 'mature')
       ]);
       if (current !== epoch || !active) return;
       currentStage.appearanceReviewStale=stageValue.appearanceReviewStale;
@@ -800,6 +814,7 @@ export function createGrowthController(api) {
         status('growth-review-status','Master and AR render loaded from verified artifacts.');
         return;
       }
+      if (flowering && matureValue.version?.sha256 !== currentJob.sourceSha256) throw new Error('Flowering source version changed. Regenerate the growth set.');
       const results = await Promise.allSettled([parse(stageValue.bytes), parse(matureValue.bytes)]);
       const models = results.map(result => result.status === 'fulfilled' ? result.value.scene : null);
       if (current !== epoch || !active) { models.forEach(disposeObject); return; }
@@ -818,8 +833,9 @@ export function createGrowthController(api) {
       // remain visually smaller with the same grounded origin.
       const center = matureBox.getCenter(new THREE.Vector3());
       const stageBox = new THREE.Box3().setFromObject(models[0]);
-      const stageSpan = sameScale ? span : stageBox.getSize(new THREE.Vector3()).length();
-      const stageCenter = sameScale ? center.clone() : stageBox.getCenter(new THREE.Vector3());
+      const useSharedScale = sameScale && !flowering;
+      const stageSpan = useSharedScale ? span : stageBox.getSize(new THREE.Vector3()).length();
+      const stageCenter = useSharedScale ? center.clone() : stageBox.getCenter(new THREE.Vector3());
       if (stageBox.isEmpty() || !Number.isFinite(stageSpan) || stageSpan <= 0) {
         models.forEach(disposeObject);
         throw new Error('Growth stage has no visible bounds.');
@@ -861,6 +877,7 @@ export function createGrowthController(api) {
   }
 
   function selectJob() {
+    floweringReference=false;
     const source=asset();
     showCultivarObservations($('growth-cultivar-observations'),source,url=>api.openExternal(url));
     if(!source?.growthComponentProfile)$('growth-component').checked=false;
@@ -1010,6 +1027,7 @@ export function createGrowthController(api) {
   $('growth-fit-cancel').onclick=()=>api.growthFitCancel().catch(error=>status('growth-fit-status',error.message));
   $('growth-fit-reveal').onclick=()=>{if(fitJob)api.growthFitReveal(fitJob).catch(error=>status('growth-fit-status',error.message));};
   $('growth-job').onchange = () => {
+    floweringReference=false;
     job = jobs.find(item => item.jobId === $('growth-job').value) || null;
     selectedPhoto='';
     stageKey = 'atPlanting';
@@ -1080,6 +1098,11 @@ export function createGrowthController(api) {
       busy = false;
       if (active) setControls();
     }
+  };
+  $('growth-flowering-reference').onclick = () => {
+    if (!floweringReferenceAvailable() || busy || !stageVisible || arComparing || visualComparing || photoComparing) return;
+    floweringReference=!floweringReference;
+    showModels();
   };
   $('growth-scale').onclick = () => {
     if (!stageVisible) return;
