@@ -177,7 +177,8 @@ export function createPlantController(api, navigate){
     const isCandidate=candidate.versionId!==parent.versionId;
     const savedDecision=asset.decisions.findLast(d=>d.versionId===candidate.versionId&&d.action!=='rollback');
     const needsBase=isCandidate&&baseReviewRequired(asset,candidate);
-    const decision=needsBase&&savedDecision?.action==='accept'&&!baseConfirmed(asset,candidate)?null:savedDecision;
+    const needsNewAcceptance=savedDecision?.action==='accept'&&(candidate.versionId!==asset.acceptedVersionId||(needsBase&&!baseConfirmed(asset,candidate)));
+    const decision=needsNewAcceptance?null:savedDecision;
     status('plant-identity',`${asset.plantName||asset.name}${asset.generatedCutout&&asset.botanicalName?' · '+asset.botanicalName:''}${asset.catalogAssetId?' · '+asset.catalogAssetId:asset.generatedCutout&&asset.catalogRecordId?' · '+asset.catalogRecordId:''}`);
     status('plant-before-label',`Before · ${labelVersion(parent)}`);
     status('plant-after-label',isCandidate?`After · ${labelVersion(candidate)}`:'After · no new candidate');
@@ -502,22 +503,28 @@ export function createPlantController(api, navigate){
     savingDecision=true;setChoices();
     try{
       const result=await api.plantDecision(assetId,candidateId,decision,$('plant-base-confirm').checked,[...baseViews]);
-      if(activePage==='enhance'&&selected?.assetId===assetId&&versionId===candidateId){
-        selected=result;await compare();
-        status('plant-job-status','Review decision saved.');
+      assets=assets.map(asset=>asset.assetId===assetId?result:asset);
+      if(activePage==='enhance'&&selected?.assetId===assetId){
+        const sameVersion=versionId===candidateId;
+        selected=result;versions();await compare();
+        if(sameVersion&&selected?.assetId===assetId&&versionId===candidateId)status('plant-job-status','Review decision saved.');
       }else if(activePage==='review')await reviewList();
-    }catch(error){status('plant-job-status',error.message);}
+    }catch(error){if(selected?.assetId===assetId&&versionId===candidateId)status('plant-job-status',error.message);}
     finally{savingDecision=false;setChoices();}
   };
   $('plant-rollback').onclick=async()=>{
     if(!selected||savingDecision)return;
     const asset=selected;
+    const startingVersionId=versionId;
     savingDecision=true;setChoices();$('plant-rollback').disabled=true;
     try{
       const result=await api.plantDecision(asset.assetId,asset.originalVersionId,'rollback');
+      assets=assets.map(item=>item.assetId===asset.assetId?result:item);
       if(activePage==='enhance'&&selected?.assetId===asset.assetId){
-        selected=result;versionId=asset.originalVersionId;versions();await compare();
-        status('plant-job-status','Original version restored.');
+        const sameVersion=versionId===startingVersionId;
+        selected=result;if(sameVersion)versionId=asset.originalVersionId;
+        versions();await compare();
+        if(sameVersion&&selected?.assetId===asset.assetId&&versionId===asset.originalVersionId)status('plant-job-status','Original version restored.');
       }
     }catch(error){status('plant-job-status',error.message);$('plant-rollback').disabled=false;}
     finally{savingDecision=false;setChoices();}
