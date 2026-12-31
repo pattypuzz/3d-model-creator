@@ -3,6 +3,7 @@ import argparse, json, os, signal, subprocess
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
+from restore_detail import restore_detail
 p=argparse.ArgumentParser();p.add_argument('source');p.add_argument('output');p.add_argument('engine');p.add_argument('mode',choices=['restore','regenerate','texture']);p.add_argument('name');a=p.parse_args()
 source=Path(a.source);output=Path(a.output);engine=Path(a.engine);root=source.parent
 Image.MAX_IMAGE_PIXELS=64_000_000
@@ -35,7 +36,12 @@ try:
 except subprocess.TimeoutExpired:
     stop(None,None)
 raw=Image.open(root/'raw.png').convert('RGB')
-if a.mode in ('restore','texture'):
+if a.mode == 'restore':
+    restored,evidence=restore_detail(original,raw)
+    profile = original.info.get('icc_profile')
+    restored.save(output, **({'icc_profile': profile} if profile else {}))
+    evidence['sourceColorProfilePreserved'] = bool(profile)
+elif a.mode == 'texture':
     arr=np.asarray(original,dtype=np.uint8);alpha=arr[:,:,3];rgb=arr[:,:,:3].astype(np.float32);edited=np.asarray(raw.resize((w,h),Image.Resampling.LANCZOS),dtype=np.float32)
     def lum(z): return z[...,0]*.2126+z[...,1]*.7152+z[...,2]*.0722
     def blur(z,r): return np.asarray(Image.fromarray(np.rint(np.clip(z,0,255)).astype('uint8'),'L').filter(ImageFilter.GaussianBlur(r)),dtype=np.float32)
