@@ -18,6 +18,26 @@ test('known root balls cannot be accepted or exported; operator-selected cleanup
       const [raw,cutout]=await Promise.all([fs.readFile(known.raw),fs.readFile(known.source)]);
       const audit=await auditBase(cutout);
       assert.equal(audit.status,'base-risk',known.label);
+      // Regeneration of a catalog/local import must enforce the same gate as new creation.
+      const imported=await workspace.importBytes({bytes:raw,ext:'.png',name:'Known regenerated failure'});
+      const regenerated=await workspace.createImageCandidate(imported.assetId,imported.originalVersionId,'regenerate',cutout,{});
+      const regeneratedId=regenerated.versions.at(-1).versionId;
+      await assert.rejects(workspace.decide(imported.assetId,regeneratedId,'accept',true),/root ball or earthy base/);
+      for(const recipe of ['restore','upscale','detail']) await assert.rejects(workspace.createImageCandidate(imported.assetId,regeneratedId,recipe,cutout,{}),/parent plant-only base/);
+      const {dir,manifest:legacy}=await workspace.load(imported.assetId);
+      const legacyVersionId=require('node:crypto').randomUUID(), legacyFile=`${legacyVersionId}.png`;
+      await fs.writeFile(path.join(dir,legacyFile),cutout,{flag:'wx'});
+      const parentVersion=regenerated.versions.at(-1);
+      legacy.versions.push({versionId:legacyVersionId,fileName:legacyFile,sha256:parentVersion.sha256,bytes:cutout.length,parentVersionId:regeneratedId,parentSha256:parentVersion.sha256,recipe:'upscale',evidence:{}});
+      legacy.acceptedVersionId=legacyVersionId;
+      legacy.decisions.push({versionId:legacyVersionId,action:'accept',acceptedVersionId:legacyVersionId});
+      await workspace.saveManifest(dir,legacy);
+      await assert.rejects(exportAccepted(workspace,imported.assetId,destination),/confirm the plant-only base/);
+      await assert.rejects(workspace.decide(imported.assetId,legacyVersionId,'accept',true),/parent plant-only base/);
+      const ordinaryCleanup=await workspace.cleanPlantBase(imported.assetId,regeneratedId,known.polygons);
+      const ordinaryCandidate=ordinaryCleanup.versions.at(-1);
+      await assert.rejects(workspace.createImageCandidate(imported.assetId,ordinaryCandidate.versionId,'upscale',cutout,{}),/parent plant-only base/);
+      await assert.rejects(workspace.decide(imported.assetId,ordinaryCandidate.versionId,'accept'),/Confirm the plant-only base/);
       const asset=await workspace.importBytes({bytes:raw,ext:'.png',name:'Known failure',generatedCandidate:{bytes:cutout,evidence:{baseAudit:audit}}});
       const parent=asset.versions.at(-1);
       await assert.rejects(workspace.decide(asset.assetId,parent.versionId,'accept',true),/root ball or earthy base/);
