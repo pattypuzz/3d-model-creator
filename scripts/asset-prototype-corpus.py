@@ -27,7 +27,7 @@ for directory in sorted((root / 'userData/plant-growth').glob('growth-*')):
     for stage in job['stages']:
         key = stage['key']
         evidence = stage['evidence']
-        hold = stage.get('ownerVisualHold') or 'Research only; source appearance and chronological accuracy unverified.'
+        hold = stage.get('ownerVisualHold') or (evidence.get('componentMorphology') or {}).get('visualHold') or 'Research only; source appearance and chronological accuracy unverified.'
         for fmt, role, digest_key in [('glb', 'web-mesh', 'candidateSha256'),
                                       ('usdz', 'native-ar', 'usdzSha256'),
                                       ('png', 'preview', 'previewSha256')]:
