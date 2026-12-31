@@ -396,7 +396,7 @@ def mark_repeated_scaffolds(stages, output):
     tolerance = 5e-5
     for stage in stages:
         geometry = normalized_stage_triangles(output/(stage['key']+'.glb'))
-        comparison = {'status':'not-proven-repeat','method':'Serialized triangle corners normalized independently to world bounding extents; a nonmatch does not prove visible biological change.'}
+        comparison = {'status':'not-proven-repeat','scope':'all-earlier-stages-v1','method':'Serialized triangle corners normalized independently to world bounding extents; a nonmatch does not prove visible biological change.'}
         same_count = representatives.setdefault(len(geometry), [])
         for earlier, earlier_geometry in same_count:
             try:

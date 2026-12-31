@@ -251,7 +251,7 @@ test('saved identical or normalized repeated growth geometry is held regardless 
     {key:'year3',decision:'approve',evidence:{candidateSha256:hash}},
     {key:'year5',decision:'approve',evidence:{candidateSha256:hash}},
     {key:'year10',decision:'approve',evidence:{candidateSha256:other,architectureComparison:{status:'verified-repeat',previousStage:'year5'}}},
-    {key:'year20',evidence:{candidateSha256:'c'.repeat(64),architectureComparison:{status:'not-proven-repeat'}}},
+    {key:'year20',evidence:{candidateSha256:'c'.repeat(64),architectureComparison:{status:'not-proven-repeat',scope:'all-earlier-stages-v1'}}},
   ]};
   service.applyOwnerVisualHolds(job);
   assert.deepEqual(job.stages[0].ownerRepeatedGeometry,['year5']);
@@ -279,6 +279,9 @@ test('historical unexamined sequences and separate unexamined age-source runs re
   service.applyOwnerVisualHolds(job);
   assert.ok(job.stages.every(stage=>/lacks normalized geometry comparison/.test(stage.ownerVisualHold)));
   job.stages.forEach(stage=>stage.evidence.architectureComparison={status:'not-proven-repeat'});
+  service.applyOwnerVisualHolds(job);
+  assert.ok(job.stages.every(stage=>/lacks normalized geometry comparison/.test(stage.ownerVisualHold)));
+  job.stages.forEach(stage=>stage.evidence.architectureComparison.scope='all-earlier-stages-v1');
   job.sourceAnchors=[{},{}];
   service.applyOwnerVisualHolds(job);
   assert.ok(job.stages.every(stage=>/separately generated age sources/.test(stage.ownerVisualHold)));
