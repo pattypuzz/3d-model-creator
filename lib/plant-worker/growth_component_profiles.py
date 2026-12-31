@@ -209,13 +209,13 @@ def choose_stems(stems, parents, kind, anchor, height, fraction):
     return chosen, len(roots)
 
 
-def select_parts(parts, stems, parents, kind, key, anchor, height):
-    fraction, bloom_fraction = PROFILES[kind][STAGES.index(key)]
-    variant = 'stage-profile'
+def select_parts(parts, stems, parents, kind, key, anchor, height, full_source=False):
+    fraction, bloom_fraction = (1., 1.) if full_source else PROFILES[kind][STAGES.index(key)]
+    variant = 'source-flowering-reference' if full_source else 'stage-profile'
     if kind == 'hydrangea' and key == 'atPlanting':
         bloom_fraction = 0.
         variant = 'pre-flowering'
-    elif kind == 'lavender' and key in ('atPlanting', 'year1'):
+    elif kind == 'lavender' and not full_source and key in ('atPlanting', 'year1'):
         variant = 'connected-juvenile'
 
     chosen, root_count = choose_stems(stems, parents, kind, anchor, height, fraction)
@@ -698,16 +698,20 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
         if season == 'vegetative':
             bloom_fraction = 0.
-        rooted=kind in SOURCE_RING_CAP and (fraction<1 or bloom_fraction<1)
+        full_source = kind=='lavender' and season=='source'
+        rooted=kind in SOURCE_RING_CAP and not full_source and (fraction<1 or bloom_fraction<1)
         if rooted:
             keep,discard,detail=rooted_stage_parts(obj,bm,parts,kind,key,anchor,height,season=season)
             compact=True
         else:
             stems, parents = assign_attachments(parts, kind, height)
-            keep, discard, stem_map, retained_bloom, detail = select_parts(parts, stems, parents, kind, key, anchor, height)
+            keep, discard, stem_map, retained_bloom, detail = select_parts(parts, stems, parents, kind, key, anchor, height, full_source=full_source)
             compact = detail['variant'] == 'connected-juvenile'
             if compact:
                 compact_lavender(obj, keep, stem_map, retained_bloom, key, anchor, height)
+        if full_source:
+            detail['visualHold']='Source flowering appearance and exact cultivar remain unverified independently of landscape age.'
+            detail['seasonScenario']='Full original flowering geometry as a conditional source reference; no age-specific appearance or abundance implied.'
         if kind=='hydrangea':
             detail['visualHold']='Owner rejected age-linked late flower appearance and generic Annabelle source; cultivar identity and visual morphology require independent review.'
             detail['seasonScenario']='Matched foliage-season architecture; inspect the original flowering asset separately.' if season=='vegetative' else 'Conditional source flowering illustration independent of calendar age; no flower abundance timeline is inferred.'

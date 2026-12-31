@@ -136,9 +136,9 @@ def morph_clump(obj, anchor, height, key, season):
         # Source card width, UVs and existing cross sections remain intact. A
         # length-dependent, smoothly accelerating outward arc and gravity-like
         # tip deflection create layered standing and arching foliage.
-        arc = span * (.14 + .34*seed)
-        upright = .75 + .25*deterministic(part['id'] + 577)
-        drop = span * (.05 + .19*seed)
+        arc = span * (.14 + .42*seed)
+        upright = .70 + .30*deterministic(part['id'] + 577)
+        drop = span * (.05 + .34*seed)
         for index, original in zip(part['indices'], part['points']):
             t = min(1., max(0., (original.z-part['low'])/span))
             point = original + target-base + direction * (arc * t*t)
