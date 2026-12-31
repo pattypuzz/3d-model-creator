@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { randomUUID } = require('node:crypto');
 
 const keyStore = require('./lib/keyStore.js');
 const { generate, downloadToBuffer } = require('./lib/falClient.js');
@@ -246,6 +247,109 @@ ipcMain.handle('catalog:import', async (_event, { slug, assetIds }) => {
 ipcMain.handle('plant:read-version', async (_event, { assetId, versionId }) => {
   const { bytes, version } = await getPlantWorkspace().readVersion(assetId, versionId);
   return { bytes, version };
+});
+
+// Morphiv authoring keeps source files and all accepted semantic revisions local.
+// The renderer supplies IDs and typed operations, and never chooses a storage path.
+let morphivModule, morphivWorkspace;
+async function getMorphivWorkspace() {
+  morphivModule ||= import('./lib/morphivWorkspace.mjs');
+  const { MorphivWorkspace } = await morphivModule;
+  morphivWorkspace ||= new MorphivWorkspace(path.join(app.getPath('userData'), 'morphiv-workspace'));
+  return morphivWorkspace;
+}
+async function chooseMorphivFolder(title) {
+  const selection = await dialog.showOpenDialog(mainWindow, { title, properties: ['openDirectory','createDirectory'] });
+  return selection.canceled ? null : selection.filePaths[0];
+}
+ipcMain.handle('morphiv:list', async () => (await getMorphivWorkspace()).list());
+ipcMain.handle('morphiv:create', async (_event, metadata) => (await getMorphivWorkspace()).create(metadata));
+ipcMain.handle('morphiv:open', async (_event, id) => (await getMorphivWorkspace()).open(id));
+ipcMain.handle('morphiv:open-archive', async () => {
+  const directory = await chooseMorphivFolder('Open a Morphiv archive folder');
+  return directory ? (await getMorphivWorkspace()).importArchive(directory) : null;
+});
+ipcMain.handle('morphiv:import', async (_event, { id, expectedRevision }) => {
+  const selection = await dialog.showOpenDialog(mainWindow, { title: 'Import an editable GLB', properties: ['openFile'], filters: [{ name: 'Embedded glTF model', extensions: ['glb'] }] });
+  if (selection.canceled) return null;
+  const workspace = await getMorphivWorkspace();
+  const { readModelFile } = await morphivModule;
+  const file = selection.filePaths[0];
+  return workspace.add(id, expectedRevision, await readModelFile(file), { name: path.basename(file, '.glb'), provenance: { origin: 'local-import', filename: path.basename(file) } });
+});
+ipcMain.handle('morphiv:add-library', async (_event, { id, expectedRevision, filePath }) => {
+  const configured = getOutputDir();
+  const root = await fsp.realpath(configured);
+  const requested = library.assertModelPath(configured, filePath);
+  const guarded = library.assertModelPath(root, path.join(root, path.relative(configured, requested)));
+  const real = await fsp.realpath(guarded);
+  if (real !== guarded || !library.isInsideDir(root, real)) throw new Error('Library model must be a regular file inside the active library.');
+  const workspace = await getMorphivWorkspace();
+  const { readModelFile } = await morphivModule;
+  return workspace.add(id, expectedRevision, await readModelFile(real), { name: path.basename(real, '.glb'), provenance: { origin: 'local-library', filename: path.basename(real) } });
+});
+ipcMain.handle('morphiv:add-asset', async (_event, { id, expectedRevision, assetId, versionId }) => {
+  const managed = getPlantWorkspace();
+  const { manifest } = await managed.load(assetId);
+  const { bytes, version } = await managed.readVersion(assetId, versionId);
+  if (!version.fileName.endsWith('.glb')) throw new Error('Choose an imported GLB model.');
+  const provenance = { origin: 'managed-catalog-or-local', assetId, versionId, versionSHA256: version.sha256 };
+  for (const key of ['catalogAssetId','catalogRecordId','plantName','botanicalName','cultivar','category','catalogDescription']) {
+    if (typeof manifest[key] === 'string' && manifest[key]) provenance[key] = manifest[key].slice(0, 4096);
+  }
+  if (typeof manifest.provenance?.license === 'string') provenance.license = manifest.provenance.license.slice(0,4096);
+  if (manifest.botanicalName) provenance.objectKind = 'plant';
+  else if (typeof manifest.category === 'string' && /hardscape|paver|stone|patio/i.test(manifest.category)) provenance.objectKind = 'hardscape';
+  // The catalog label remains provenance. An edited model does not inherit a botanical approval.
+  provenance.identityReview = 'source-identity-review-required';
+  return (await getMorphivWorkspace()).add(id, expectedRevision, bytes, { name: String(manifest.plantName || manifest.name || version.fileName).slice(0,512), provenance });
+});
+let morphivGenerationActive = false;
+ipcMain.handle('morphiv:generate', async (event, { id, expectedRevision, prompt }) => {
+  if (morphivGenerationActive) throw new Error('A model is already being generated.');
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000) throw new Error('Enter a model description up to 4,000 characters.');
+  const falKey = keyStore.getKey('FAL');
+  if (!falKey) throw new Error('Save your fal.ai key in Settings before generating a model.');
+  morphivGenerationActive = true;
+  try {
+    const workspace = await getMorphivWorkspace();
+    await workspace.current(id, expectedRevision);
+    const description = prompt.trim();
+    const { glbUrl } = await generate({ modelKey: 'rodin', source: { kind: 'prompt', value: description }, falKey,
+      onProgress: msg => { if (!event.sender.isDestroyed()) event.sender.send('progress', { channel: 'morphiv', msg }); } });
+    const bytes = await downloadToBuffer(glbUrl);
+    // Preserve a paid generation even if its originating project changed during the network job.
+    const recovery = path.join(app.getPath('userData'), 'morphiv-generated');
+    await fsp.mkdir(recovery, { recursive: true, mode: 0o700 });
+    const file = path.join(recovery, `${randomUUID()}.glb`);
+    await fsp.writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
+    try {
+      const result = await workspace.add(id, expectedRevision, bytes, { name: description.replace(/\s+/g,' ').trim().slice(0,120), provenance: { origin: 'ai-generation', provider: 'fal-rodin', prompt: description, review: 'generated-candidate-unreviewed' } });
+      await fsp.unlink(file).catch(() => {}); // The committed immutable source now owns these bytes.
+      return result;
+    } catch (error) { throw new Error(`${error.message} Generated source preserved at ${file}`); }
+  } finally { morphivGenerationActive = false; }
+});
+ipcMain.handle('morphiv:apply', async (_event, { id, expectedRevision, operation }) => (await getMorphivWorkspace()).apply(id, expectedRevision, operation));
+ipcMain.handle('morphiv:apply-plan', async (_event, { id, expectedRevision, operations }) => (await getMorphivWorkspace()).applyPlan(id, expectedRevision, operations));
+ipcMain.handle('morphiv:revise', async (_event, { id, expectedRevision, metadata }) => (await getMorphivWorkspace()).revise(id, expectedRevision, metadata));
+ipcMain.handle('morphiv:undo', async (_event, { id, expectedRevision }) => (await getMorphivWorkspace()).moveHistory(id, expectedRevision, -1));
+ipcMain.handle('morphiv:redo', async (_event, { id, expectedRevision }) => (await getMorphivWorkspace()).moveHistory(id, expectedRevision, 1));
+ipcMain.handle('morphiv:save', async (_event, { id, expectedRevision }) => {
+  const parent = await chooseMorphivFolder('Save the editable Morphiv master');
+  if (!parent) return null;
+  const workspace = await getMorphivWorkspace();
+  const current = await workspace.current(id, expectedRevision);
+  const directory = path.join(parent, `${slug(current.document.name).slice(0,80) || 'model'}-${randomUUID().slice(0,8)}.morphiv`);
+  return workspace.save(id, expectedRevision, directory);
+});
+ipcMain.handle('morphiv:export', async (_event, { id, expectedRevision, format, pngBytes }) => {
+  const parent = await chooseMorphivFolder('Choose a model export folder');
+  if (!parent) return null;
+  const snapshot = await (await getMorphivWorkspace()).snapshot(id, expectedRevision);
+  const { exportMorphiv } = await import('./lib/morphivExport.mjs');
+  const exportModel = () => exportMorphiv(snapshot, parent, format, pngBytes);
+  return format === 'usdz' ? runExclusive(exportModel) : exportModel();
 });
 ipcMain.handle('plant:material-candidate', (_event, { assetId, parentVersionId, recipe }) =>
   getPlantWorkspace().createMaterialCandidate(assetId, parentVersionId, recipe));

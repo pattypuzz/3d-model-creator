@@ -11,6 +11,7 @@ import { createPlantController } from './plant.js';
 import { createGrowthController } from './growth.js';
 import { createAnimationController } from './animation.js';
 import { createMaterialStudioController } from './material-studio.js';
+import { createMorphivEditor } from './morphiv-editor.js';
 import { USDZExporter } from 'three/addons/exporters/USDZExporter.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,7 @@ let plantController;
 let growthController;
 let animationController;
 let materialController;
+let morphivController;
 function syncCutoutStage() {
   const active = document.querySelector('.tab.active')?.dataset.tab === 'generate' && $('create-cutout-panel').open;
   $('workspace').classList.toggle('cutout-creation-active', Boolean(active));
@@ -54,6 +56,8 @@ function showTab(name) {
   $('view-material-studio').classList.toggle('active', name === 'material');
   if (name === 'material') materialController?.show();
   else materialController?.hide();
+  if (name === 'morphiv') morphivController?.show();
+  else morphivController?.hide();
   syncCutoutStage();
   if (inWorkspace) resize();
   if (name === 'settings') { refreshKeyStatus(); refreshPlantEngines(); }
@@ -64,6 +68,8 @@ plantController = createPlantController(api, showTab);
 growthController = createGrowthController(api);
 animationController = createAnimationController(api);
 materialController = createMaterialStudioController(api, showTab);
+morphivController = createMorphivEditor(api, showTab);
+window.addEventListener('plant-open-morphiv', event => morphivController.openAsset(event.detail.assetId, event.detail.versionId));
 async function refreshPlantEngines() {
   const target = $('plant-engine-status');
   try {
@@ -239,6 +245,7 @@ resize();
 
 (function animate() {
   requestAnimationFrame(animate);
+  if ($('workspace').classList.contains('hidden')) return;
   controls.update();
   renderer.render(scene, camera);
 })();
@@ -289,6 +296,11 @@ $('gen').addEventListener('click', async () => {
     reveal.style.marginTop = '6px';
     reveal.addEventListener('click', () => api.revealInFinder(data.path));
     $('saved').append(reveal);
+    const edit = document.createElement('button');
+    edit.className = 'ghost small';
+    edit.textContent = 'Edit model';
+    edit.addEventListener('click', () => morphivController.openGenerated(data, prompt));
+    $('saved').append(document.createTextNode(' '), edit);
     // Preview from the returned (optimized) bytes — parsed in-renderer, meshopt-decoded.
     showModelFromBytes(data.glbBytes);
     selectedModelPath = data.path; // so the Library highlights the just-made model
@@ -471,6 +483,7 @@ async function openModel(item, itemEl) {
     document.querySelectorAll('.lib-item.selected').forEach((el) => el.classList.remove('selected'));
     if (itemEl) itemEl.classList.add('selected');
     selectedModelPath = item.path;
+    $('lib-edit-model').disabled = false;
     const { glbBytes } = await api.readGlbBytes(item.path);
     showModelFromBytes(glbBytes); // reuse the shared preview (GLTFLoader.parse + MeshoptDecoder)
   } catch (e) {
@@ -490,6 +503,7 @@ async function refreshLibrary() {
   const list = $('libList');
   list.innerHTML = '';
   const models = data.models || [];
+  $('lib-edit-model').disabled = !models.some(model => model.path === selectedModelPath);
   $('libEmpty').hidden = models.length > 0;
 
   for (const m of models) {
@@ -569,6 +583,11 @@ async function refreshLibrary() {
   }
 }
 $('libRefresh').addEventListener('click', refreshLibrary);
+$('lib-edit-model').addEventListener('click', () => {
+  if (!selectedModelPath) return;
+  const name = selectedModelPath.split('/').pop().replace(/\.glb$/i, '');
+  morphivController.openGenerated({ path: selectedModelPath }, name);
+});
 
 // Live updates: the main process watches the output folder and emits 'models-changed' whenever it
 // changes on disk (including from OUTSIDE the app, e.g. a CLI generation). Debounce ~300ms so a burst

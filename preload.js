@@ -8,6 +8,22 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('gen3d', {
+  // Semantic editor: immutable project revisions and explicitly chosen local exports.
+  morphivList: () => ipcRenderer.invoke('morphiv:list'),
+  morphivCreate: metadata => ipcRenderer.invoke('morphiv:create', metadata),
+  morphivOpen: id => ipcRenderer.invoke('morphiv:open', id),
+  morphivOpenArchive: () => ipcRenderer.invoke('morphiv:open-archive'),
+  morphivImport: request => ipcRenderer.invoke('morphiv:import', request),
+  morphivAddLibrary: request => ipcRenderer.invoke('morphiv:add-library', request),
+  morphivAddAsset: request => ipcRenderer.invoke('morphiv:add-asset', request),
+  morphivGenerate: request => ipcRenderer.invoke('morphiv:generate', request),
+  morphivApply: request => ipcRenderer.invoke('morphiv:apply', request),
+  morphivApplyPlan: request => ipcRenderer.invoke('morphiv:apply-plan', request),
+  morphivRevise: request => ipcRenderer.invoke('morphiv:revise', request),
+  morphivUndo: request => ipcRenderer.invoke('morphiv:undo', request),
+  morphivRedo: request => ipcRenderer.invoke('morphiv:redo', request),
+  morphivSave: request => ipcRenderer.invoke('morphiv:save', request),
+  morphivExport: request => ipcRenderer.invoke('morphiv:export', request),
   // Local versioned plant workflow: sources selected via dialog, managed IDs for all later operations.
   plantImport: (metadata) => ipcRenderer.invoke('plant:import', metadata),
   plantList: () => ipcRenderer.invoke('plant:list'),

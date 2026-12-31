@@ -72,6 +72,7 @@ export function createPlantController(api, navigate){
     status('plant-accepted-label',generatedRaw?'Generated source — review transparent cutout before export.':accepted?`${labelVersion(accepted)}${reviewed?' · accepted after review':needsBase?' · inspect both backgrounds before export':''}`:'No accepted candidate.');
     $('plant-cutout-export-options').hidden=selected?.kind!=='cutout';
     $('plant-export').disabled=!reviewed||exporting||typeof api.plantExport!=='function';
+    $('plant-open-editor').hidden=!(selected?.kind==='model3d'&&accepted?.fileName.endsWith('.glb'));
   }
 
   function setJobControls(){
@@ -464,6 +465,10 @@ export function createPlantController(api, navigate){
       if(imported){selected=imported.asset;versionId=selected.originalVersionId;await refreshAssets();if(activePage==='enhance')await compare();}
       else if(result.some(r=>r.error))status('plant-evidence',result.map(r=>r.error).join(' • '));
     }catch(error){status('plant-evidence',error.message);}
+  };
+  $('plant-open-editor').onclick=()=>{
+    const accepted=selected?.versions.find(version=>version.versionId===selected.acceptedVersionId);
+    if(accepted?.fileName.endsWith('.glb'))window.dispatchEvent(new CustomEvent('plant-open-morphiv',{detail:{assetId:selected.assetId,versionId:accepted.versionId}}));
   };
   $('plant-select').onchange=()=>{
     selected=assets.find(a=>a.assetId===$('plant-select').value);

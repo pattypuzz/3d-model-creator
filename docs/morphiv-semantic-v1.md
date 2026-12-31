@@ -1,0 +1,134 @@
+# Morphiv semantic editing, version 1
+
+The semantic layer is a versioned JSON scene description and ordered edit recipe for the Morphiv research package. It binds typed operations to specific geometry or materials in immutable GLB sources. An AI agent or a human editor can inspect the same document, select a stable ID, and propose a bounded operation without loading binary vertex and texture data. Standard GLB remains the interoperable rendered result.
+
+## Document shape
+
+| Field | Meaning |
+| --- | --- |
+| `schema`, `version` | Exactly `morphiv-semantic-v1` and `1`. |
+| `id` | Stable safe document ID. |
+| `name`, `description`, `kind` | Editable human labels and description. `kind` is `plant`, `hardscape`, `scene`, or `other`. |
+| `units`, `coordinateSystem` | Exactly `m` (meters) and `gltf-y-up` (glTF right-handed, Y-up coordinates). Rotations use normalized quaternions. |
+| `sources` | Immutable inventories of complete, byte-identifiable source GLBs. |
+| `operations` | Ordered typed recipe, replayed from the archived sources. |
+| `revision` | Lowercase SHA-256 of the canonical UTF-8 JSON document with this field omitted. |
+
+Example of a source and its addressable components and materials, as accepted by `createDocument`:
+
+```json
+{
+  "id": "garden-1",
+  "name": "Garden composition",
+  "description": "Owner-labeled tree study",
+  "kind": "scene",
+  "sources": [
+    {
+      "id": "tree-1",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Imported tree",
+      "provenance": {
+        "sourceType": "local-import",
+        "identityStatus": "unverified",
+        "scientificAgeStatus": "unverified",
+        "ownerVisualHold": true
+      },
+      "components": [
+        {"id":"tree-1:root","name":"Imported tree","parentId":null,"nodeIndex":null,"mesh":false},
+        {"id":"tree-1:n0","name":"Trunk","parentId":"tree-1:root","nodeIndex":0,"mesh":true},
+        {"id":"tree-1:n1","name":"Leaves","parentId":"tree-1:root","nodeIndex":1,"mesh":true}
+      ],
+      "materials": [
+        {"id":"tree-1:m0","index":0,"name":"Bark"}
+      ]
+    }
+  ]
+}
+```
+
+The example hash is a placeholder. Importers calculate the actual SHA-256 from the original GLB bytes and inventory the corresponding source nodes and materials. Every source contains a synthetic `sourceId:root` component with a null parent and node index. Real components have IDs `sourceId:n<nodeIndex>` keyed by original glTF node index and parent IDs within the same source. The component's `mesh` flag records whether that node directly references a mesh. Materials use `sourceId:m<index>`. Original indices establish stable identity even when two node labels are identical, and node renames never change IDs. The parent hierarchy must reach the synthetic root and cannot contain cycles.
+
+Provenance is a bounded map of primitive JSON values. Record source attribution, origin, identity or age review states, and explicit holds from an existing trusted source record. Owner descriptions and AI-edited names are labels. A semantic revision validates structure and content integrity. Establishing authorship, botanical identity, scientific age, suitability, or approval requires separate evidence and review.
+
+## Typed operation vocabulary
+
+| `kind` | Target | Required payload and accepted optional fields |
+| --- | --- | --- |
+| `set-transform` | Component or source root | One or more of `translation` (3 meters), `rotation` (normalized quaternion `[x,y,z,w]`), `scale` (3 positive factors). |
+| `set-height` | Source root | `meters` (positive target height). |
+| `bend` | Mesh-bearing component | `axis` (`x` or `z`), `amount` (signed local tip displacement in meters). |
+| `sculpt` | Mesh-bearing component | `center` (3 local coordinates), `radius` (positive meters), `strength` (signed local displacement in meters). |
+| `uv-transform` | Mesh-bearing component | `offset` (2 UV coordinates), `scale` (2 nonzero signed factors). |
+| `material` | Source material | One or more of `color` (4 linear RGBA values), `roughness`, `metallic` (each 0 through 1). |
+| `rename` | Component, source root, or material | `name` (new display label). |
+| `group` | Source root IDs | Unique `id`, `name`, `targets` (array of source root IDs). |
+| `ungroup` | Active group ID | `id`. |
+
+Except for `group` and `ungroup`, all operations also contain `target` with the exact ID from the source inventory. Groups describe associations between roots. Every root can belong to one active group, and a group ID can only be introduced once in the recipe. Ungrouping removes its association and makes its roots eligible for grouping again.
+
+Example recipe proposals:
+
+```json
+[
+  {"kind":"set-height","target":"tree-1:root","meters":3.2},
+  {"kind":"bend","target":"tree-1:n0","axis":"x","amount":0.15},
+  {"kind":"material","target":"tree-1:m0","roughness":0.8},
+  {"kind":"rename","target":"tree-1:n0","name":"Main trunk"}
+]
+```
+
+A transform replaces the specified local translation, rotation, or scale. Height is measured from the source root’s world-space vertex bounds. The height operation scales uniformly and places the bottom at world Y=0. A bend moves vertices along the selected local X or Z axis, with quadratic displacement from zero at the mesh bottom to `amount` at its top. Sculpt expands or contracts geometry radially from the local brush center, with smooth falloff to zero at the radius. UV transforms apply to all present texture-coordinate sets. A mesh operation is only addressable on a node that directly owns a mesh. Consumers must evaluate actual rendering compatibility when they materialize the document. The materializer isolates shared mesh data for geometry edits. Geometry deformation rejects animated, skinned, morphed, or non-triangle meshes and sculpt operations that fold or collapse the local geometry. Height editing requires static vertex geometry, and transforms cannot overwrite an animated node’s controlled transform. Unsupported source extensions and alternate scenes are rejected at import. Schema validation establishes the validity of the typed recipe, while the materializer verifies the source hash and inventory against the actual file and determines whether all requested edits can safely be rendered. Exact source bytes remain independently restorable even when a delivery export is modified.
+
+## Programmatic workflow
+
+```js
+const {
+  createDocument, encodeDocument, decodeDocument, appendOperation,
+  addSource, reviseDescription, getGroups
+} = require('./lib/morphivSemantic');
+
+let doc = createDocument(input); // The input shape shown above.
+const initialRevision = doc.revision;
+const archivedJson = encodeDocument(doc); // Canonical UTF-8 Buffer.
+const reopened = decodeDocument(archivedJson);
+
+// Read the latest revision immediately before proposing a change.
+doc = appendOperation(reopened, {
+  kind: 'set-height', target: 'tree-1:root', meters: 3.2
+}, initialRevision);
+doc = reviseDescription(doc, {description: '3.2-meter tree study'}, doc.revision);
+// A second imported source can be added with addSource(doc, source, doc.revision).
+const activeGroups = getGroups(doc);
+```
+
+`validateDocument(doc)` returns the input after strict checks or throws. `appendOperation`, `addSource`, and `reviseDescription` require the current revision explicitly and return independent documents. Updates preserve existing source inventory, IDs, provenance, and prior operations. The caller is responsible for committing and persisting the returned revision atomically with any required source resources. The source hash must match archived bytes at materialization time. This permits deterministic reconstruction without overwriting the original.
+
+Canonical JSON uses lexicographically sorted object keys, preserves array order, and uses JavaScript JSON primitive serialization. The digest identifies the description and ordered recipe together, including every source hash and its inventory. The format contains no implicit timestamp or random operation data. Stale updates fail at the revision check when applied to the latest document. An intentionally repeated operation with the latest revision becomes another explicit step in the recipe.
+
+## Version 1 bounds
+
+IDs consist of ASCII letters, digits, underscore, period, or hyphen, begin with a letter or digit, and are limited to 128 characters. Reserved object property names are prohibited. Names are nonblank and limited to 512 characters, and descriptions to 16,384 characters. A document allows up to 510 sources, 100,000 components and 100,000 materials across those sources, 10,000 operations, and 32 MiB of canonical JSON. Each provenance map permits up to 32 safe keys, with string values up to 4,096 characters, finite numbers, booleans, and null. Nested provenance objects and unrecognized fields are rejected.
+
+Numeric operations require finite values. Translation and sculpt center components are bounded by ±100,000 meters. Positive transform scales and heights are restricted to 0.000001–10,000. UV scale magnitudes and offsets are bounded by 10,000, with a minimum scale magnitude of 0.000001. The bend displacement is bounded by ±1,000 meters. Sculpt radius is 0.000001–1,000 meters and strength is ±1,000 meters. Quaternion magnitude must be within 0.000001 of one. These are storage validation limits. Rendering may impose narrower limits for a specific source.
+
+## Creator and command-line authoring
+
+The **Model Editor** exposes scene objects, physical dimensions, transform controls, local mesh bend/sculpt, UV placement, materials, source groups, undo/redo and revision-aware AI instructions. Source groups organize related objects. Each member remains independently editable. The editor uses local source GLBs, managed catalog GLBs, and raw prompt-generated candidates when the configured provider is available. Catalog and original source files are read-only.
+
+Open Object details & advanced → AI edit instructions to copy the current document, physical bounds, component/material inventory and operation vocabulary. Paste a JSON object with `expectedRevision` and `operations`. The editor validates the complete plan and materializes the result before publishing any change. Stale or invalid plans leave the previous model and history available.
+
+An agent may work with the same protocol outside Electron:
+
+```sh
+node scripts/morphiv-agent.mjs create request.json new.morphiv
+node scripts/morphiv-agent.mjs inspect new.morphiv
+node scripts/morphiv-agent.mjs apply new.morphiv plan.json revised.morphiv
+```
+
+A create request has `name`, `description`, `kind`, `sources` (each with `id`, `path`, `name`, optional `provenance`), and optional `operations`. Relative source paths are resolved beside the request file. An edit request has `expectedRevision`, `operations`, and optional `metadata` for name, description or kind. Both require locally available embedded GLBs. The CLI never overwrites an existing archive.
+
+A `.morphiv` archive is a directory containing its content-addressed manifest and blobs. It stores canonical semantic JSON, exact source bytes and an exact materialized master. Opening an archive validates these bindings and independently replays the recipe. A different revision of an existing project imports as a separate project with the same source/part IDs. Version 1 requires deterministic materialization with a compatible Creator. An engine migration must explicitly preserve or verify the archived master before accepting a different replay.
+
+Exports are explicit derivatives. Desktop/web GLB removes editor-only identity tags while preserving every binary chunk. USDZ requires a supported static triangle scene; the export checks geometry and alpha via a Blender USD round trip, applies source-bound native audits and runs `usdchecker --arkit`. These checks do not establish iPhone rendering or optical quality. The PNG output is an editor viewport capture verified for format and transparency; the source revision and capture SHA-256 are recorded. The archive and master retain full detail; optimization work from the separate research pipeline requires its own visual gates.
+
+The editor caps total input bytes and its materialized master at 256 MiB. It rejects unsupported extensions, alternate scenes, unsafe resources, invalid graph topology and oversized data. Geometry editing is local and non-destructive. Existing animations are preserved by compatible GLB imports; editing animated/deformed geometry and static USDZ export of animations are intentionally gated. Physical-device realism and scientific identities/ages require separate evidence.

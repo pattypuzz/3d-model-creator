@@ -1,0 +1,151 @@
+/* Desktop object workspace — Figma 41:3, 41:118. Scoped to the Creator editor. */
+.morphiv-editor {
+  --me-page: #1b1d1f;
+  --me-card: #222426;
+  --me-raised: #282b2d;
+  --me-control: #2d3032;
+  --me-line: #393c3f;
+  --me-ink: #f3f5f7;
+  --me-muted: #a7b0b8;
+  --me-ice: #7fb8ff;
+  --me-selected: #35495e;
+  --me-selection-line: #658cb2;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  color: var(--me-ink);
+  background: var(--me-page);
+  border: none;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.morphiv-editor[hidden], .morphiv-editor [hidden], .me-tooltip[hidden] { display: none !important; }
+.morphiv-editor h2, .morphiv-editor h3, .morphiv-editor p { margin: 0; }
+.morphiv-editor h2 { font-size: 18px; font-weight: 650; }
+.morphiv-editor h3 { font-size: 14px; font-weight: 650; }
+.morphiv-editor .me-caption, .morphiv-editor .me-footnote, .morphiv-editor small { color: var(--me-muted); font-size: 12px; line-height: 1.4; }
+.morphiv-editor .me-caption { margin: 5px 0 12px; }
+.morphiv-editor .me-footnote { margin-top: auto; padding-top: 13px; overflow-wrap: anywhere; }
+.morphiv-editor hr { height: 1px; border: 0; background: var(--me-line); margin: 18px 0 15px; flex: 0 0 1px; }
+.morphiv-editor button, .morphiv-editor input, .morphiv-editor textarea, .morphiv-editor select {
+  color: var(--me-ink);
+  background: var(--me-control);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 8px 10px;
+  min-width: 0;
+  font: inherit;
+  margin: 0;
+}
+.morphiv-editor button { font-weight: 600; min-height: 36px; }
+.morphiv-editor button:hover:not(:disabled) { background: #3a3d40; }
+.morphiv-editor button:disabled, .morphiv-editor input:disabled, .morphiv-editor select:disabled { opacity: .48; cursor: default; }
+.morphiv-editor input, .morphiv-editor textarea, .morphiv-editor select { width: 100%; border-color: var(--me-line); }
+.morphiv-editor textarea { min-height: 70px; resize: vertical; }
+.morphiv-editor button:focus-visible, .morphiv-editor input:focus-visible, .morphiv-editor textarea:focus-visible, .morphiv-editor select:focus-visible, .morphiv-editor summary:focus-visible { outline: 2px solid var(--me-ice); outline-offset: 2px; }
+.morphiv-editor button.me-primary { width: 162px; height: 44px; background: var(--me-ice); color: #0b0d10; font-weight: 650; }
+.morphiv-editor button.me-primary:hover:not(:disabled) { background: #a2ccff; }
+.morphiv-editor button.me-selected { background: var(--me-selected); border-color: var(--me-selection-line); color: var(--me-ice); }
+.morphiv-editor label { margin: 10px 0 7px; color: var(--me-muted); font-weight: 400; }
+.morphiv-editor label > input, .morphiv-editor label > textarea, .morphiv-editor label > select { margin-top: 5px; }
+.me-header { flex: 0 0 64px; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 24px; background: var(--me-card); }
+.me-project { min-width: 0; }
+.me-project h2, .me-project p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-project p { color: var(--me-muted); font-size: 12px; margin-top: 2px; }
+.me-history { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.me-history button { width: 66px; min-height: 34px; }
+.me-history button.me-primary { margin-left: 12px; }
+.me-columns { display: grid; grid-template-columns: minmax(200px, 254px) minmax(390px, 1fr) minmax(246px, 300px); flex: 1; min-height: 0; gap: 16px; padding: 16px; }
+.me-card { min-width: 0; min-height: 0; padding: 15px; display: flex; flex-direction: column; background: var(--me-card); border: 1px solid var(--me-line); border-radius: 14px; overflow-y: auto; }
+.me-left, .me-inspector { scrollbar-width: thin; }
+.me-section-title, .me-row, .me-output-heading { display: flex; align-items: center; gap: 8px; }
+.me-section-title { justify-content: space-between; margin-bottom: 8px; }
+.me-section-title button { width: auto; min-height: 30px; padding: 5px 11px; }
+.me-row { margin-top: 8px; }
+.me-row > button { flex: 1 1 0; }
+.me-objects, .me-catalog-results { display: grid; gap: 6px; }
+.me-objects { min-height: 42px; }
+.me-group-row { display: flex; gap: 3px; align-items: center; }
+.morphiv-editor .me-group-name { min-width: 0; flex: 1; text-align: left; background: var(--me-raised); }
+.morphiv-editor .me-ungroup { width: auto; font-size: 11px; }
+.morphiv-editor .me-object { min-height: 60px; display: flex; text-align: left; align-items: center; gap: 10px; }
+.me-object img, .me-catalog-item img { width: 48px; height: 48px; object-fit: contain; border-radius: 7px; flex: 0 0 48px; }
+.me-object span { min-width: 0; }
+.me-object strong, .me-object small, .me-catalog-item strong, .me-catalog-item small { display: block; overflow-wrap: anywhere; }
+.me-object small, .me-catalog-item small { margin-top: 4px; }
+.me-projects { margin-top: 8px; }
+.morphiv-editor details { padding: 0; margin: 0; border: 0; }
+.morphiv-editor details > summary { cursor: pointer; border-radius: 9px; padding: 10px; background: var(--me-control); font-size: 13px; font-weight: 600; list-style-position: inside; }
+.morphiv-editor .me-projects > summary { background: transparent; color: var(--me-muted); font-size: 12px; padding: 6px 0; }
+.morphiv-editor .me-projects select { margin-top: 5px; }
+.me-left #me-catalog-search { margin-top: 12px; }
+.me-left #me-matches-label { margin-top: 12px; margin-bottom: 5px; }
+.me-catalog-results { max-height: 220px; overflow-y: auto; scrollbar-width: thin; }
+.morphiv-editor .me-catalog-item { background: var(--me-raised); min-height: 58px; text-align: left; }
+.me-catalog-item small { color: var(--me-ice); font-weight: 400; }
+.me-catalog-item img { float: left; margin-right: 7px; }
+.me-left #me-catalog { margin-top: 8px; }
+.me-stage { overflow: hidden; }
+.me-toolbar { display: flex; align-items: center; gap: 8px; padding: 7px 8px; background: var(--me-raised); border-radius: 10px; margin: 3px 0 10px; }
+.me-toolbar button { min-width: 0; flex: 0 1 82px; white-space: nowrap; padding: 7px 6px; min-height: 33px; }
+.me-toolbar #me-fit { margin-left: auto; }
+.me-viewport { position: relative; flex: 1 1 0; min-height: 210px; border-radius: 12px; overflow: hidden; background: #151b20; }
+.me-render, .me-render canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.me-preview { position: absolute; top: 12px; left: 12px; padding: 6px 8px; border-radius: 7px; font-size: 11px; background: #2a2d30; pointer-events: none; }
+.me-selection { position: absolute; bottom: 13%; left: 50%; transform: translateX(-50%); border-radius: 7px; background: var(--me-selected); color: var(--me-ice); padding: 6px 14px; font-size: 12px; pointer-events: none; max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: var(--me-muted); text-align: center; padding: 16px; }
+.morphiv-editor .me-view-hint { position: absolute; bottom: 12px; left: 16px; color: var(--me-muted); font-size: 12px; pointer-events: none; }
+.me-output-heading { gap: 18px; margin: 17px 0 10px; }
+.me-output-heading p.me-caption { margin: 0; }
+.me-outputs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.morphiv-editor .me-outputs button { min-height: 74px; padding: 10px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid var(--me-line); background: var(--me-raised); }
+.morphiv-editor .me-outputs button.me-selected { background: var(--me-selected); border-color: var(--me-selection-line); }
+.me-outputs strong { font-size: 14px; line-height: 1.25; font-weight: 650; }
+.me-outputs small { font-weight: 400; }
+.me-stage .me-footnote { margin-top: 0; padding-top: 14px; }
+.me-inspector > h3 + .me-caption { margin-bottom: 10px; }
+.me-inspector .me-height { min-height: 49px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; background: var(--me-control); border: 1px solid var(--me-line); border-radius: 10px; margin: 4px 0 8px; }
+.me-height:hover, .me-height:focus-within { border-color: var(--me-ice); }
+.me-height span { display: flex; align-items: center; color: var(--me-ink); font-weight: 650; font-size: 16px; }
+.morphiv-editor .me-height input { width: 92px; border: 0; font-weight: 650; font-size: 17px; text-align: right; padding: 0 2px; }
+.me-height input::-webkit-inner-spin-button { appearance: none; }
+.morphiv-editor .me-switch { background: var(--me-raised); display: flex; justify-content: space-between; align-items: center; font-weight: 400; text-align: left; }
+.me-switch strong { color: var(--me-ice); font-size: 12px; }
+.morphiv-editor .me-description-button { background: var(--me-raised); min-height: 70px; text-align: left; margin-top: 10px; }
+.me-description-button strong, .me-description-button small { display: block; }
+.me-description-button small { font-weight: 400; margin-top: 3px; }
+.morphiv-editor .me-whole { text-align: left; min-height: 40px; margin: 10px 0 8px; }
+.me-material-card { display: flex; align-items: center; gap: 10px; background: var(--me-raised); border-radius: 10px; min-height: 62px; padding: 7px; margin: 10px 0 8px; }
+.me-material-card strong, .me-material-card small { display: block; overflow-wrap: anywhere; }
+.me-material-card small { margin-top: 4px; }
+.me-swatch { width: 48px; height: 48px; flex: 0 0 48px; border: 1px solid var(--me-line); border-radius: 7px; }
+.me-inspector .me-triple, .me-inspector .me-pair { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; }
+.me-inspector .me-pair { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.me-inspector details > details { margin-top: 10px; }
+.me-inspector input[type=color] { display: block; height: 35px; padding: 3px; }
+.me-inspector #me-parts-panel, .me-inspector #me-material-panel, .me-inspector #me-curve-panel { margin-top: 8px; }
+.me-inspector .me-footnote { flex-shrink: 0; }
+.morphiv-editor .me-error { color: #ffb8b8; }
+.me-tooltip { position: fixed; z-index: 9000; pointer-events: none; width: 264px; padding: 12px; border-radius: 12px; color: #f3f5f7; background: #34383b; border: 1px solid #5c6268; box-shadow: 0 8px 20px #00000038; font: 12px/1.45 system-ui, -apple-system, sans-serif; }
+.me-tooltip strong { display: block; font-size: 14px; }
+.me-tooltip p { margin: 5px 0; }
+.me-tooltip small { color: #7fb8ff; font-size: 11px; }
+@media (max-width: 1150px) {
+  .me-columns { grid-template-columns: minmax(184px, 21%) minmax(350px, 1fr) minmax(220px, 24%); gap: 10px; padding: 10px; }
+  .me-card { padding: 11px; }
+  .me-toolbar { gap: 4px; padding: 6px; }
+  .me-outputs strong { font-size: 12px; }
+  .me-outputs button { padding: 8px; }
+}
+@media (max-height: 750px) {
+  .me-columns { padding-top: 10px; padding-bottom: 10px; }
+  .morphiv-editor hr { margin: 12px 0; }
+  .me-stage { overflow-y: auto; }
+  .me-viewport { min-height: 250px; }
+}
+.morphiv-editor .me-plan-example { margin: 9px 0; padding: 8px; color: var(--me-muted); border-radius: 8px; background: var(--me-raised); white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.4 ui-monospace, monospace; }
+.morphiv-editor #me-copy-fallback { margin-top: 7px; }
+.morphiv-editor #me-open-archive { margin-top: 8px; }

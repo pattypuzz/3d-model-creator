@@ -61,10 +61,15 @@ body {
 .tabs {
   display: flex;
   gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  flex: 0 1 auto;
 }
 .tab {
   background: transparent;
   border: 1px solid transparent;
+  flex-shrink: 0;
+  white-space: nowrap;
   color: var(--muted);
   padding: 7px 14px;
   border-radius: 8px;

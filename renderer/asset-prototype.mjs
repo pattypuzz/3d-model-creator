@@ -6,7 +6,7 @@ const MAX_MANIFEST = 32 * 1024 * 1024;
 const MAX_CHUNKS = 100000;
 const MAX_REPRESENTATIONS = 512;
 const FORMATS = new Set(['glb','gltf','usd','usda','usdc','usdz','dae','fbx','obj','mtl','ply','stl','abc','blend','reality',
-  '3mf','step','iges','ifc','png','jpg','jpeg','webp','ktx2','exr','bin']);
+  '3mf','step','iges','ifc','png','jpg','jpeg','webp','ktx2','exr','bin','json']);
 const CHUNK_KINDS=new Set(['header','chunk-header','json','bufferView','gap','opaque-chunk','opaque','archive-metadata','archive-payload']);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
