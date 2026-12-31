@@ -201,7 +201,6 @@ function showModelFromBytes(bytes) {
       scene.add(current);
       frameObject(current);
       $('stageEmpty').style.display = 'none';
-      if (document.querySelector('.tab.active')?.dataset.tab === 'generate') closeCutoutStage();
       log('Preview loaded.');
     },
     (err) => log('Preview parse error: ' + (err?.message || err)),

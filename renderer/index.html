@@ -33,7 +33,7 @@
         <span class="logo">◆</span>
         <div>
           <h1>3D Model Creator</h1>
-          <p class="tag">Image / prompt &rarr; .glb via fal.ai &middot; concept &amp; multi-model critique</p>
+          <p class="tag">3D models and plant cutouts</p>
         </div>
       </div>
       <nav class="tabs">
@@ -73,7 +73,7 @@
 
         <label for="concept">Concept image (optional AI reference)</label>
         <div class="row">
-          <input id="concept" type="text" placeholder="a red nun channel buoy, studio render" />
+          <input id="concept" type="text" placeholder="Japanese maple, full plant, soft daylight" />
           <select id="conceptProvider" class="narrow" title="image provider">
             <option value="">auto</option>
             <option value="gemini">gemini</option>
@@ -107,7 +107,7 @@
 
         <p class="or">— or —</p>
         <label for="prompt">Text prompt (Rodin only)</label>
-        <input id="prompt" type="text" placeholder="a red nun channel buoy" />
+        <input id="prompt" type="text" placeholder="Japanese maple with natural branching" />
 
         <button id="gen" class="primary">Generate 3D</button>
         <label class="check">
@@ -124,7 +124,7 @@
 
         <hr />
         <label for="intent">Critique — what should it look like?</label>
-        <input id="intent" type="text" placeholder="a red nun channel buoy, clean low-poly" />
+        <input id="intent" type="text" placeholder="Realistic bark, leaves and natural branching" />
         <button id="critiqueBtn" class="ghost">Critique current preview (all providers)</button>
         <div id="critique" class="critique"></div>
 

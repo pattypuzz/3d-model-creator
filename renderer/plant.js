@@ -27,8 +27,9 @@ export function pairedModelPane(host,model,center,span,light){
 export function createPlantController(api, navigate){
   let assets=[],selected=null,versionId=null,choice=null,fromQueue=false,light=false,previews=[],urls=[],epoch=0,pageToken=null,plants=[],busy=false;
   let activePage=null, activeJob=null, savingDecision=false, exporting=false, detailAvailable=false;
-  let comparedAssetId=null;
+  let comparedAssetId=null, comparedVersionId=null, savedChoice=null;
   let baseNeedsConfirmation=false, baseReady=false, baseCandidateEligible=false;
+  const baseViews=new Set();
   let catalogQuery = "", catalogRequest = 0;
   const status=(id,message)=>{$(id).textContent=message;};
 
@@ -44,10 +45,22 @@ export function createPlantController(api, navigate){
 
   function setChoices(){
     for(const [id,value] of [['plant-keep','reject'],['plant-accept','accept']]){
-      $(id).classList.toggle('selected',choice===value);
-      $(id).setAttribute('aria-pressed',String(choice===value));
+      $(id).classList.toggle('selected',(choice||savedChoice)===value);
+      $(id).setAttribute('aria-pressed',String((choice||savedChoice)===value));
     }
-    $('plant-save-decision').disabled=!choice||savingDecision||(choice==='accept'&&baseNeedsConfirmation&&(!baseReady||!$('plant-base-confirm').checked));
+    $('plant-save-decision').disabled=!choice||savingDecision||(choice==='accept'&&baseNeedsConfirmation&&!baseApprovalReady());
+  }
+
+  function baseApprovalReady(){return baseReady&&baseViews.size===2&&$('plant-base-confirm').checked;}
+
+  function recordBaseView(){
+    if(activePage!=='enhance'||!baseNeedsConfirmation||!baseReady)return;
+    baseViews.add(light?'light':'graphite');
+    const complete=baseViews.size===2;
+    $('plant-base-confirm').disabled=!complete;
+    status('plant-base-status',complete?'Inspect the crown, roots and ground. The color screen cannot certify a clean base.':`Inspect the crown, roots and ground on the ${light?'graphite':'light'} background to continue.`);
+    $('plant-accept').disabled=!baseCandidateEligible||!baseApprovalReady();
+    setChoices();
   }
 
   function updateAccepted(){
@@ -127,16 +140,18 @@ export function createPlantController(api, navigate){
   }
 
   async function compare(){
-    if(!busy&&comparedAssetId!==selected?.assetId)status('plant-job-status','');
+    if(!busy&&(comparedAssetId!==selected?.assetId||comparedVersionId!==versionId))status('plant-job-status','');
     comparedAssetId=selected?.assetId??null;
+    comparedVersionId=versionId;
     clearPreview();
-    choice=null;setChoices();
+    choice=null;savedChoice=null;setChoices();
     const current=epoch;
     status('plant-review-guidance','Compare the exact parent and candidate before saving the local decision.');
     $('plant-accept').dataset.help='Select this candidate as the new local version.';
     $('plant-cutout-controls').hidden=true;
-    $('plant-base-controls').hidden=true;$('plant-base-confirm-label').hidden=true;$('plant-base-confirm').checked=false;
+    $('plant-base-controls').hidden=true;$('plant-base-confirm-label').hidden=true;$('plant-base-confirm').checked=false;$('plant-base-confirm').disabled=true;
     baseNeedsConfirmation=false;baseReady=false;baseCandidateEligible=false;
+    baseViews.clear();
     $('plant-material-controls').hidden=true;
     $('plant-zoom-label').hidden=true;
     $('plant-reset-view').hidden=true;
@@ -185,15 +200,17 @@ export function createPlantController(api, navigate){
         if(cleanable){
           $('plant-base-controls').hidden=false;
           $('plant-base-remove').disabled=false;
-          baseNeedsConfirmation=needsBase;
-          $('plant-base-confirm-label').hidden=!needsBase;
+          baseNeedsConfirmation=needsBase&&!decision;
+          $('plant-base-confirm-label').hidden=!baseNeedsConfirmation;
           status('plant-base-status',needsBase?'Checking the base for exposed roots or soil…':'Trace unwanted base material to make a separate local candidate.');
           if(needsBase){
             try{
               const audit=await api.plantBaseAudit(asset.assetId,candidate.versionId);
               if(current!==epoch)return;
               baseReady=audit.status!=='base-risk';
-              status('plant-base-status',baseReady?'Inspect the crown, roots and ground. The color screen cannot certify a clean base.':'Possible root ball or earthy base detected. Remove it or regenerate before accepting.');
+              if(baseReady&&decision)status('plant-base-status','The saved review decision applies to this exact version.');
+              else if(baseReady)recordBaseView();
+              else status('plant-base-status','Possible root ball or earthy base detected. Remove it or regenerate before accepting.');
             }catch(error){if(current!==epoch)return;baseReady=false;status('plant-base-status',error.message);}
           }
         }
@@ -230,13 +247,14 @@ export function createPlantController(api, navigate){
       }
       if(current!==epoch)return;
       const state=decision ? `Saved decision: ${decision.action==='accept'?'Use candidate':'Keep current'}.` : 'Inspect both views before choosing a decision.';
+      savedChoice=decision?.action||null;
       const resolution = candidate.recipe==='upscale' && candidate.evidence?.dimensions && candidate.evidence?.sourceDimensions ? `Resolution ${candidate.evidence.sourceDimensions.join(' × ')} → ${candidate.evidence.dimensions.join(' × ')}. Local resampling preserves source opacity at the new scale. ` : '';
       status('plant-evidence',isCandidate?`Compared ${labelVersion(parent)} → ${labelVersion(candidate)}. ${resolution}${candidate.evidence?.preservedNonJsonChunksSha256?'Binary geometry and non-material data preserved. ':''}${state}`:'Original version verified.');
       $('plant-keep').disabled=!isCandidate||Boolean(decision)||candidate.versionId===asset.acceptedVersionId;
       baseCandidateEligible=isCandidate&&!decision;
-      $('plant-accept').disabled=!baseCandidateEligible||(baseNeedsConfirmation&&(!baseReady||!$('plant-base-confirm').checked));
+      $('plant-accept').disabled=!baseCandidateEligible||(baseNeedsConfirmation&&!baseApprovalReady());
       $('plant-rollback').disabled=asset.acceptedVersionId===asset.originalVersionId;
-      setJobControls();
+      setJobControls();setChoices();
     }catch(error){
       if(current===epoch){clearPreview();status('plant-evidence',`Preview unavailable: ${error.message||error}`);}
     }
@@ -449,7 +467,7 @@ export function createPlantController(api, navigate){
   };
   $('plant-version-select').onchange=()=>{versionId=$('plant-version-select').value;compare();};
   $('plant-background').onclick=()=>{
-    light=!light;$('plant-background').textContent=light?'Graphite background':'Light background';applyBackground();
+    light=!light;$('plant-background').textContent=light?'Graphite background':'Light background';applyBackground();recordBaseView();
   };
   $('plant-zoom').oninput=setZoom;
   $('plant-reset-view').onclick=()=>{
@@ -466,7 +484,7 @@ export function createPlantController(api, navigate){
   $('plant-run-detail').onclick=()=>runCandidate('detail');
   $('plant-run-regenerate').onclick=()=>runCandidate('regenerate');
   $('plant-base-confirm').onchange=()=>{
-    $('plant-accept').disabled=!baseCandidateEligible||(baseNeedsConfirmation&&(!baseReady||!$('plant-base-confirm').checked));
+    $('plant-accept').disabled=!baseCandidateEligible||(baseNeedsConfirmation&&!baseApprovalReady());
     if(choice==='accept'&&!$('plant-base-confirm').checked)choice=null;
     setChoices();
   };
@@ -480,7 +498,7 @@ export function createPlantController(api, navigate){
     const assetId=selected.assetId,candidateId=versionId,decision=choice;
     savingDecision=true;setChoices();
     try{
-      const result=await api.plantDecision(assetId,candidateId,decision,$('plant-base-confirm').checked);
+      const result=await api.plantDecision(assetId,candidateId,decision,$('plant-base-confirm').checked,[...baseViews]);
       if(activePage==='enhance'&&selected?.assetId===assetId&&versionId===candidateId){
         selected=result;await compare();
         status('plant-job-status','Review decision saved.');

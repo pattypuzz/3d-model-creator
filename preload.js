@@ -28,7 +28,7 @@ contextBridge.exposeInMainWorld('gen3d', {
     ipcRenderer.invoke('plant:material-candidate', { assetId, parentVersionId, recipe }),
   plantBaseAudit: (assetId,versionId) => ipcRenderer.invoke('plant:base-audit',{assetId,versionId}),
   plantBaseClean: (assetId,versionId,polygons) => ipcRenderer.invoke('plant:base-clean',{assetId,versionId,polygons}),
-  plantDecision: (assetId, versionId, action, plantOnlyBaseConfirmed) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action, plantOnlyBaseConfirmed }),
+  plantDecision: (assetId, versionId, action, plantOnlyBaseConfirmed, reviewedBackgrounds) => ipcRenderer.invoke('plant:decision', { assetId, versionId, action, plantOnlyBaseConfirmed, reviewedBackgrounds }),
 
   animationList: assetId => ipcRenderer.invoke('animation:list',{assetId}),
   animationGenerate:(assetId,mode,options)=>ipcRenderer.invoke('animation:generate',{assetId,mode,options}),

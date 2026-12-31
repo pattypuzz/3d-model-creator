@@ -147,6 +147,8 @@ label.check input[type='checkbox'] {
 select,
 input[type='text'],
 input[type='password'],
+input[type='search'],
+input[type='number'],
 button {
   width: 100%;
   padding: 9px 10px;
