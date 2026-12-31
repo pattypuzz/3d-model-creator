@@ -48,7 +48,9 @@
       "lib/plant-worker/**",
       "node_modules/three/examples/jsm/libs/draco/**",
       "scripts/metal-overdraw/**",
-      "scripts/growth-photo-fit/**"
+      "scripts/growth-photo-fit/**",
+      "**/node_modules/sharp/**/*",
+      "**/node_modules/@img/**/*"
     ],
     "mac": {
       "category": "public.app-category.graphics-design",
@@ -72,6 +74,10 @@
     "@gltf-transform/extensions": "^4.4.0",
     "@gltf-transform/functions": "^4.4.0",
     "meshoptimizer": "^1.2.0",
-    "three": "0.160.0"
+    "three": "0.160.0",
+    "sharp": "0.35.6"
+  },
+  "overrides": {
+    "ndarray-pixels": "5.2.0"
   }
 }

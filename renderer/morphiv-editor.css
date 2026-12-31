@@ -113,7 +113,7 @@
 .me-height:focus-within { box-shadow: 0 0 0 1px var(--me-ice); }
 .me-height span { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--me-ink); font-weight: 650; font-size: 16px; }
 .morphiv-editor .me-height input { width: 92px; border: 0; font-weight: 650; font-size: 17px; text-align: right; padding: 0 2px; }
-.morphiv-editor .me-height input:focus-visible { outline: none; }
+.morphiv-editor .me-height input:focus { outline: none; }
 .me-height input::-webkit-inner-spin-button { appearance: none; }
 .morphiv-editor .me-switch { background: var(--me-raised); display: flex; justify-content: space-between; align-items: center; font-weight: 400; text-align: left; }
 .me-switch strong { color: var(--me-ice); font-size: 12px; }
