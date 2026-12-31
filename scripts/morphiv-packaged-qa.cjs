@@ -562,6 +562,30 @@ async function makeBoulder(file, io, Document, secondary = false) {
     record('keyboard undo and redo restore and remove actual group member');
     await shot('model-editor-keyboard-redo');
 
+    await objects().first().click();
+    const emptyScene = await edit('remove-object', 'remove-source', rootId);
+    assert.deepEqual(activeSourceIds(emptyScene.doc), []);
+    assert.equal(await objects().count(), 0);
+    const emptyPreview = await currentPreview();
+    assert.deepEqual(emptyPreview.components, []);
+    assert.equal(emptyPreview.bounds, null);
+    assert.ok(await loc('empty').isVisible());
+    assert.ok(await loc('save').isDisabled());
+    assert.deepEqual(emptyScene.doc.sources, removed.doc.sources);
+    record('removing last object clears active scene and disables save');
+    await shot('model-editor-empty-scene');
+    await loc('undo').focus();
+    await page.keyboard.press('Meta+z');
+    await waitStatus(/Edit undone/);
+    assert.deepEqual((await current()).doc, removed.doc);
+    assert.equal(await objects().count(), 1);
+    assert.ok((await currentPreview()).components.length > 0);
+    assert.equal(await loc('empty').isVisible(), false);
+    assert.ok(await loc('save').isEnabled());
+    await assertFullyFramed('last-source undo');
+    record('undo restores real geometry after empty scene');
+    await shot('model-editor-restored-scene');
+
     await click('new');
     await waitStatus(/New editable model/);
     const desktopRoundTrip = await importFile(glbFile);
