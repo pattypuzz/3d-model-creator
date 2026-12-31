@@ -674,7 +674,7 @@ export function createGrowthController(api) {
       'The same geometry is used at '+stage().ownerRepeatedGeometry.map(caption).join(', ')+'. Mature stability and renewal require separate evidence.' :
       evidence.architectureComparison?.status==='verified-repeat' ? 'Same normalized geometry as '+caption(evidence.architectureComparison.previousStage)+'. No separate age-specific shape established.' : null);
     const silhouette = evidence.visualGeometryMetrics;
-    if (silhouette?.version === 'silhouette-silhouette-v1') {
+    if (silhouette?.version === 'geometry-silhouette-v1') {
       const percent = value => Number.isFinite(value) ? `${(100 * value).toFixed(1)}%` : 'Unavailable';
       append('Normalized geometry overlap', silhouette.comparison ? `${percent(silhouette.comparison.meanIoU)} versus ${caption(silhouette.comparison.previousStage)} across front, side and top views.` : 'First stage in sequence.');
       append('Untextured projected coverage', percent(silhouette.normalized?.meanCoverage), true);
