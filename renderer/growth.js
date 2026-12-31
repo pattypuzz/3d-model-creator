@@ -642,6 +642,7 @@ export function createGrowthController(api) {
     append('Mature envelope', evidence.matureEnvelopeRepeated ? 'Catalog repeats its mature target for this stage. Plant survival, renewal and seasonal appearance are unverified.' : null);
     append('Architecture comparison', evidence.architectureComparison?.status==='verified-repeat' ? 'Same normalized geometry as '+caption(evidence.architectureComparison.previousStage)+'. No separate age-specific shape established.' : null);
     append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · pre-flowering early stages' : null);
+    append('Seedling planting target', evidence.scenarioPlantingSize ? (evidence.scenarioPlantingSize.illustratedHeightFt * 12) + ' in height · USDA seedling scenario; spread estimated' : null);
     append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
     append('Stage source', evidence.ageSource?.sourceName);
     append('Assigned age source', evidence.ageSource ? evidence.ageSource.role + ' · age unverified' : null);

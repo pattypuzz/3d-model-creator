@@ -293,7 +293,7 @@ def select_parts(parts, kind, key, anchor, height, seed_grown=False, season="sou
         detail.update({
             'growthScenario': 'seed-grown-iris',
             'scenarioSource': 'https://plants.sc.egov.usda.gov/DocumentLibrary/plantguide/pdf/pg_irdo.pdf#page=2',
-            'scenarioBasis': 'USDA Plant Guide describes seed-grown propagation with flowering by the second year under its conditions. Early-stage vegetative fan choice is illustrative; dimensions and component proportions remain catalog-based estimates.',
+            'scenarioBasis': 'USDA Plant Guide describes seed-grown propagation with flowering by the second year under its conditions. Planting target follows the documented typical seedling height range; spread and later dimensions and component proportions remain illustrative estimates.',
         })
     return keep, discard, detail
 

@@ -207,3 +207,16 @@ test('calibrated generic maple source and direct PBR lineage receive the same ho
     assert.match(job.stages[0].ownerVisualHold,/Abigail Rose/);
   }
 });
+
+test('Douglas iris seed stock scenario constrains only planting size and preserves the catalog projection', () => {
+  const {seedGrownIrisProjection,validateGrowth,growthAgeEvidence}=require('../lib/plantGrowth');
+  const stage={heightFt:2,spreadFt:3,form:'mounding',canopyDensity:'moderate'};
+  const original=validateGrowth(Object.fromEntries(['atPlanting','year1','year3','year5','year10','year20','mature'].map(key=>[key,{...stage}])));
+  const scenario=seedGrownIrisProjection(original);
+  assert.equal(scenario.atPlanting.heightFt,.5);
+  assert.equal(scenario.atPlanting.spreadFt,.75);
+  assert.equal(original.atPlanting.heightFt,2);
+  for(const key of ['year1','year3','year5','year10','year20','mature'])assert.deepEqual(scenario[key],original[key]);
+  assert.equal(growthAgeEvidence(scenario,'atPlanting').scientificAgeStatus,'unverified');
+  assert.deepEqual(validateGrowth(scenario),scenario);
+});

@@ -198,7 +198,7 @@
           <button class="primary" id="growth-generate" disabled>Generate stages</button>
         </div>
         <label id="growth-component-label" class="growth-component-label" hidden><input type="checkbox" id="growth-component" /> Experimental component growth <small id="growth-component-description">Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.</small></label>
-        <label id="growth-seed-label" class="growth-component-label" hidden><input type="checkbox" id="growth-seed" /> Seed-grown iris scenario <small>Show vegetative planting and Year 1, with later illustrative flowering. Catalog dimensions remain estimates.</small></label>
+        <label id="growth-seed-label" class="growth-component-label" hidden><input type="checkbox" id="growth-seed" /> Seed-grown iris scenario <small>Use a USDA-documented seedling planting size, estimated spread and later illustrative growth and flowering.</small></label>
         <p id="growth-status" class="muted" role="status">Import a catalog GLB to begin.</p>
         <details class="plant-card growth-advanced" id="growth-advanced">
           <summary title="Local reconstruction from overlapping photos and offline GPU measurements">Advanced local tools</summary>
@@ -245,8 +245,8 @@
               <div class="growth-photo-header"><h3 id="growth-photos-heading">Reference photos</h3><div class="growth-view-controls"><button id="growth-photos-clear" class="ghost" hidden data-help="Clear the pending attachment for your next generation. Saved reviews retain their original photos.">Clear attachment</button><button id="growth-photos-import" class="ghost" data-help="Choose a local age-photo manifest with source, species, age convention, license and image hashes. Photos stay local and are bound to a generated review.">Attach photos…</button></div></div>
               <p class="muted" id="growth-photos-status" role="status">Attach documented reference photos before generating stages.</p>
               <details id="growth-cultivar-observations" class="growth-observed-photos" hidden>
-                <summary>Public cultivar references and age observations</summary>
-                <p class="muted">References for the named cultivar. These observations do not certify the selected model or establish an exact growth timeline.</p>
+                <summary>Public plant references and age observations</summary>
+                <p class="muted">Evidence for the matched species or cultivar, with source context and limitations. Exact growth ages and the selected model still require validation.</p>
                 <ul class="growth-reference-list"></ul>
               </details>
               <details id="growth-observed-photos" class="growth-observed-photos" hidden>

@@ -1,5 +1,5 @@
-// Public reference observations for the named cultivar only. No source here
-// establishes a measured elapsed-years-after-landscape-planting trajectory.
+// Public observations for the matched taxon or cultivar. These sources supply
+// context and measured anchors; they do not certify a complete age trajectory.
 const ABIGAIL_ROSE = [
   {title:'RHS cultivar identification',detail:'Accepted dwarf, variegated Acer palmatum Abigail Rose. No time-to-maturity measurement given.',url:'https://www.rhs.org.uk/plants/209940/acer-palmatum-abigail-rose-dw-v/details'},
   {title:'Dated cultivar photographs',detail:'UBC forum photographs include 2005 nursery liners, the US National Arboretum in May 2006, and one collector’s 2020–2022 small-graft history. Years in care differ from plant age. Photos are for viewing; commercial reuse requires permission, which has not been obtained.',url:'https://forums.botanicalgarden.ubc.ca/threads/acer-palmatum-abigail-rose.9663/'},
@@ -8,16 +8,59 @@ const ABIGAIL_ROSE = [
   {title:'Another nursery estimate',detail:'Vineland reports approximately 3 ft × 1 ft at ten years. Nominal nursery age is not elapsed landscape planting age.',url:'https://vinelandnurseries.com/product/acer-palmatum-abigail-rose/'},
   {title:'Original specimen account',detail:'A firsthand nursery interview describes the original specimen as roughly 40 years old and no taller than 6 ft. The date and measurement method were not established. The same interview estimates 4–5 ft tall and wide at ten years, differing from the other published estimates.',url:'https://podscan.fm/podcasts/mrmaple-show/episodes/mrmaples-photographer-joes-favorite-spring-japanese-maples-mrmaple-show-podcast'},
   {title:'Twelve-year nursery estimate',detail:'Mendocino Maples lists a maximum of 5 ft × 10 ft at twelve years, substantially wider than the other estimates. No measurement series or starting conditions are provided.',url:'https://mendocinomaples.com/products/abigail-rose'},
+  {title:'Clemson Extension maple guidance',detail:'Clemson describes many Japanese maple habits and leaf forms. It does not supply an Abigail Rose measurement or establish it as dissectum.',url:'https://hgic.clemson.edu/factsheet/maple/'},
+  {title:'Mobile Botanical Gardens collection',detail:'The 2017 collection list includes Abigail Rose; a labeled 2023 image exists, but specimen age and scale are unverified.',url:'https://www.mobilebotanicalgardens.org/wp-content/uploads/2017/10/FPS-2017-Web-version-Sheet1.pdf'},
   {title:'Documented arboretum accession',detail:'The 2017 Acer holdings inventory records Dawes accession D2006-0083 from the US National Arboretum. It does not document current survival, propagation age or measurements.',url:'https://members.publicgardens.org/wp-content/uploads/2018/09/PCN-Acer-2017-Holdings.pdf#page=74'},
 ];
 
+const PROFILES = {
+  'japanese-laceleaf-maple': {cultivars:['abigail rose'], references:ABIGAIL_ROSE},
+  'wild-hydrangea': {cultivars:['abetwo','incrediball'], references:[
+    {title:'Abetwo patent · three-year nursery observation',detail:'PP20571 documents Abetwo grown for three years in Michigan outdoor nursery beds: about 1.25 m tall, 2 m wide and 36 lateral branches. Annabelle is its seed parent, a different cultivar. The age origin and landscape installation conditions are unspecified.',url:'https://patents.google.com/patent/USPP20571P2/en'},
+    {title:'Dawes cultivar accession and bloom context',detail:'Incrediball is Abetwo. Flowers arise on new growth; bloom season is separate from plant age.',url:'https://dawesarb.arboretumexplorer.org/taxon-22819.aspx'},
+  ]},
+  'flowerkisser-after-midnight-english-lavender': {cultivars:['after midnight','wwg01','wwg02'], references:[
+    {title:'High Country Gardens · cultivar description',detail:'The breeder article gives mature flowering height 24–28 in and spread 30–36 in, compact gray-green foliage and dark calyces with violet-purple corollas. The two-growing-season statement concerns cold-hardiness establishment, not measured mature size.',url:'https://www.highcountrygardens.com/blogs/perennials/plant-of-the-year-flowerkisser-after-midnight-english-lavender-2019-winner'},
+    {title:'Waterwise Gardening · unresolved cultivar code',detail:'The breeder introductions page assigns After Midnight WWG02, while High Country Gardens lists WWG01. Waterwise assigns WWG01 to a sage. The trade identity is consistent but these cultivar codes need reconciliation.',url:'https://www.waterwisegardening.com/plant-breeding'},
+    {title:'Utah State Extension · species cultivation',detail:'English lavender establishment, stock and typical growth vary by conditions. This is species context, not a measured After Midnight trajectory.',url:'https://extension.usu.edu/yardandgarden/research/english-lavender-in-the-garden'},
+  ]},
+  'siberian-iris': {cultivars:['black joker','peacock black joker'], references:[
+    {title:'RHS · Black Joker identity and maturity',detail:'The named cultivar is a compact clumping iris with distinct multicolored flowers; RHS gives one to two years to maturity in its garden context. That range does not supply Year 1 dimensions.',url:'https://www.rhs.org.uk/plants/367366/iris-black-joker-sib/details'},
+    {title:'Walters Gardens · cultivar and establishment',detail:'The exact cultivar has a listed stature around 20 in. Siberian iris clumps can take two or three years to establish and flower strongly; this is general clump guidance, not a measured cultivar series.',url:'https://www.waltersgardens.com/variety.php?ID=IRSBJ'},
+  ]},
+  'douglas-iris': {species:'iris douglasiana', references:[
+    {title:'USDA NRCS · seed-grown planting stock',detail:'In the described seed propagation method, May transplants are usually 3–6 in or taller. Continuous growth may permit second-year bloom. Planting established divisions is a different scenario.',url:'https://plants.sc.egov.usda.gov/DocumentLibrary/plantguide/pdf/pg_irdo.pdf#page=2'},
+    {title:'USDA NRCS · clonal expansion',detail:'New fans radiate outward from the clumping rhizome; propagation through division uses established fans. This supports changing clump architecture but does not quantify its size by landscape age.',url:'https://plants.sc.egov.usda.gov/DocumentLibrary/plantguide/pdf/pg_irdo.pdf#page=2'},
+  ]},
+  'silver-bush-lupine': {species:'lupinus albifrons', references:[
+    {title:'International Dendrology Society · longevity context',detail:'The species account describes long-lived shrubs in favorable California conditions, and recommends renewal from seed under less favorable conditions. A 20-year individual survival assumption is unverified.',url:'https://www.treesandshrubsonline.org/articles/lupinus/lupinus-albifrons/'},
+    {title:'Virginia Tech · species morphology',detail:'The dendrology profile describes an upright, irregularly rounded shrub, silvery compound foliage and purple flowering spikes. It gives no age-conditioned growth series.',url:'https://dendro.cnre.vt.edu/dendrology/syllabus/factsheet.cfm?ID=1159'},
+  ]},
+  'pineapple-guava': {species:'acca sellowiana', synonyms:['feijoa sellowiana'], references:[
+    {title:'UC ANR Sonoma · natural and trained habit',detail:'Thin upright stems can be trained as a tree. The guidance describes slow growth in the first few years; height and form depend on site and pruning. This does not validate the catalog Year 1 jump.',url:'https://ucanr.edu/site/mg-sonoma/pineapple-guava'},
+    {title:'UF IFAS · reproductive development',detail:'Florida guidance places initial fruiting around 2–4 years after planting and full fruiting potential at 8–10 years. These are reproductive milestones, not measurements of height.',url:'https://gardeningsolutions.ifas.ufl.edu/plants/edibles/fruits/pineapple-guava/'},
+    {title:'Brazilian field study · measured cultivar context',detail:'Nava and colleagues measured Helena feijoa in a Brazilian orchard under lime treatments, including the 2–4 years after planting. The named cultivar and site limit applicability to this species record.',url:'https://doi.org/10.1590/S0100-204X2016000800006'},
+  ]},
+};
+
+const normalize = value => String(value ?? '').trim().toLowerCase();
+
+export function observationsForAsset(asset) {
+  const profile = Object.hasOwn(PROFILES,asset?.catalogRecordId) ? PROFILES[asset.catalogRecordId] : null;
+  if (!profile) return [];
+  const cultivar = normalize(asset.cultivar);
+  const name = normalize(asset.botanicalName);
+  if (profile.cultivars ? !profile.cultivars.includes(cultivar) : cultivar || ![profile.species,...(profile.synonyms ?? [])].includes(name)) return [];
+  return profile.references;
+}
+
 export function showCultivarObservations(host, asset, openSource) {
-  const applicable = asset?.catalogRecordId === 'japanese-laceleaf-maple' && String(asset.cultivar).trim().toLowerCase() === 'abigail rose';
-  host.hidden = !applicable;
+  const records = observationsForAsset(asset);
+  host.hidden = records.length === 0;
   const list = host.querySelector('ul');
   list.replaceChildren();
-  if (!applicable) return;
-  for (const record of ABIGAIL_ROSE) {
+  if (!records.length) return;
+  for (const record of records) {
     const row = document.createElement('li');
     const link = document.createElement('button');
     link.type = 'button'; link.className = 'ghost growth-reference-link'; link.textContent = record.title;

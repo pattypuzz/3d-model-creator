@@ -19,3 +19,16 @@ test('asset-specific identity issues do not transfer to an unrelated asset or im
   assert.deepEqual(assetIdentityReview({catalogAssetId:'record:model:2',growthReviewIssues:[issue]}),{status:'unverified',issues:[]});
   assert.deepEqual(assetIdentityReview({identityReview:{status:'verified'}}),{status:'unverified',issues:[]});
 });
+
+test('audited generic cultivar assets and breeder code conflict are held independently',()=>{
+  const hydrangea={catalogRecordId:'wild-hydrangea',catalogAssetId:'wild-hydrangea:model:1',cultivar:'Abetwo'};
+  assert.match(assetIdentityReview(hydrangea).issues[0].reason,/Annabelle/);
+  const replacement={...hydrangea,originalVersionId:'new',versions:[{versionId:'new',sha256:'f'.repeat(64)}]};
+  assert.equal(assetIdentityReview(replacement).status,'unverified');
+  assert.equal(assetIdentityReview({...hydrangea,catalogAssetId:'wild-hydrangea:model:0'}).status,'unverified');
+  assert.match(assetIdentityReview({catalogRecordId:'siberian-iris',catalogAssetId:'siberian-iris:model:0',cultivar:'Black Joker'}).issues[0].reason,/Black Joker/);
+  const lavender=assetIdentityReview({catalogRecordId:'flowerkisser-after-midnight-english-lavender',catalogAssetId:'flowerkisser-after-midnight-english-lavender:model:2',cultivar:'After Midnight'});
+  assert.equal(lavender.status,'held');
+  assert.equal(lavender.issues.length,2);
+  assert.match(lavender.issues.find(issue=>issue.field==='cultivar').reason,/WWG01.*WWG02/);
+});
