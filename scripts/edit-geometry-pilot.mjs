@@ -191,6 +191,7 @@ async function archive(manifestPath, receiptPath, reportPath, target) {
   const frozen = JSON.parse(frozenBytes);
   const report = await readJson(reportPath);
   ensureReport(report, manifest.viewSet);
+  if (frozen.viewSet !== manifest.viewSet) throw new Error('Frozen view-set mismatch');
   if (!['heldout', 'confirmation', 'challenge'].includes(manifest.viewSet)) throw new Error('Archive requires independent camera manifest');
   await createOutput(target);
   const packages = [];
@@ -211,7 +212,7 @@ async function archive(manifestPath, receiptPath, reportPath, target) {
     const trained = JSON.parse(trainedBytes);
     ensureReport(trained,'training');
     const trainingModel = trained.models.find(row=>row.id===entry.id);
-    if (!trainingModel?.rawRepeatPass || !trainingModel.partitionParityPass || !trainingModel.plantedMutation?.detected || !trainingModel.profiles.some(row=>row.pass && trainingModel.inputs.profiles.find(x=>x.id===row.id)?.file.sha256===receipt.sha256)) throw new Error('Frozen candidate lacks passing training evidence');
+    if (!trainingModel?.rawRepeatPass || !trainingModel.partitionParityPass || !trainingModel.plantedMutation?.detected || trainingModel.inputs.original.sha256!==receipt.source.sha256 || trainingModel.inputs.reference.sha256!==receipt.receipt.referenceSHA256 || !equalList(trainingModel.controls,entry.controls) || !equalList(receipt.receipt.controls.map(c=>c.id),entry.controls) || !trainingModel.profiles.some(row=>row.pass && trainingModel.inputs.profiles.find(x=>x.id===row.id)?.file.sha256===receipt.sha256)) throw new Error('Frozen candidate lacks passing training evidence');
     const original = await fs.readFile(entry.original);
     const reference = await fs.readFile(entry.reference);
     const candidate = await fs.readFile(entry.profiles[0].file);
@@ -219,7 +220,7 @@ async function archive(manifestPath, receiptPath, reportPath, target) {
       digest(original) !== receipt.source.sha256 || digest(candidate) !== receipt.sha256 || digest(reference) !== receipt.receipt.referenceSHA256) throw new Error('Archive source receipt mismatch');
     const hold = 'Research geometry derivative only; botanical identity, age, realism, continuous edits and physical-device review remain unverified.';
     const evidence = { sourceSHA256: receipt.source.sha256, trainingRepair: receipt.fallback,
-      quality: 'Sampled 256px static hide/reveal visibility and edited lit color gates passed at three independent camera views', controls: entry.controls,
+      quality: `Sampled ${report.options.resolution}px static hide/reveal visibility and edited lit color gates passed at three independent ${report.options.viewSet} camera views`, controls: entry.controls,
       trainingReportSHA256:receipt.trainingReportSHA256, planSHA256:receipt.planSHA256, validationReportSHA256: digest(await fs.readFile(reportPath)), globalReportHadMeasurementErrors:report.measurementErrors, status: 'research-only' };
     const representations = [
       { id:'source', state:'source', role:'plant', format:'glb', hold, bytes:original },

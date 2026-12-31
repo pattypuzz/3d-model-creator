@@ -44,7 +44,7 @@ const CHALLENGE_VISIBILITY_VIEWS = [
 ];
 const CHALLENGE_COLOR_VIEWS = [
   {id:'challenge-wide',azimuth:2.01,elevation:0.18,light:4},
-  {id:'challenge-backlit',azimuth:5.39,elevation:0.41,light:5},
+  {id:'challenge-cool-front',azimuth:5.39,elevation:0.41,light:5},
   {id:'challenge-close',azimuth:3.69,elevation:0.31,light:4,close:true},
 ];
 const renderer = new THREE.WebGLRenderer({antialias:false, preserveDrawingBuffer:true});
