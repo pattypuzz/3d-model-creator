@@ -703,7 +703,10 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
         fraction,bloom_fraction=PROFILES[kind][STAGES.index(key)]
         if season == 'vegetative':
             bloom_fraction = 0.
-        full_source = kind in SOURCE_RING_CAP and season=='source' and fraction == 1.
+        # Previous lavender flower-cohort edits failed contact verification.
+        # Source season for this asset remains an intact conditional reference;
+        # its vegetative series is the rooted morphology comparison.
+        full_source = season=='source' and (kind=='lavender' or (kind in SOURCE_RING_CAP and fraction == 1.))
         rooted=kind in SOURCE_RING_CAP and not full_source and (fraction<1 or bloom_fraction<1)
         if rooted:
             keep,discard,detail=rooted_stage_parts(obj,bm,parts,kind,key,anchor,height,season=season)
@@ -769,6 +772,8 @@ def generate_stage(source, growth, key, out, profile, include_usdz, include_prev
     detail['candidateBytes'] = glb.stat().st_size
     if season == 'vegetative':
         flower_changes = 'All stages compare the same foliage-season scenario. The original flowering appearance is an independent reference.'
+    elif full_source:
+        flower_changes = 'Original flowering geometry as a conditional appearance reference; landscape age does not establish flower timing or abundance.'
     else:
         flower_changes = 'Source-season illustration; flowering is conditional on available source cohorts, and landscape age does not establish flower timing or abundance.'
     detail['seasonProfile'] = season
