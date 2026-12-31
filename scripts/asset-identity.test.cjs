@@ -7,6 +7,10 @@ test('record-level cultivar conflict applies even without an older asset-specifi
   assert.equal(review.status,'held');
   assert.match(review.issues[0].reason,/RHS classifies Abigail Rose/);
   assert.ok(review.issues[0].sourceUrls[0].startsWith('https://www.rhs.org.uk/'));
+  const renamed=assetIdentityReview({catalogRecordId:'japanese-laceleaf-maple',catalogAssetId:'japanese-laceleaf-maple:model:7',botanicalName:'Acer palmatum',cultivar:'Abigail Rose'});
+  assert.equal(renamed.status,'held');
+  assert.match(renamed.issues[0].reason,/name alone/);
+  assert.equal(assetIdentityReview({catalogRecordId:'japanese-laceleaf-maple',catalogAssetId:'new-verified-source',botanicalName:'Acer palmatum',cultivar:'Abigail Rose'}).status,'unverified');
 });
 
 test('asset-specific identity issues do not transfer to an unrelated asset or imply confirmation', () => {

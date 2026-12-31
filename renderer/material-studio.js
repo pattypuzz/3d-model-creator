@@ -256,7 +256,7 @@ export function createMaterialStudioController(api, navigate) {
       $('material-season').disabled = !supported;
       $('material-leaf-light').disabled = !supported;
       $('material-season').value = 'source';
-      $('material-season-note').textContent = supported ? 'Spring and autumn are illustrative foliage-only colors. Backlighting is a preview of light scattering through leaves. Use Animation Studio for winter leaf shedding.' : 'Seasonal preview requires the calibrated maple source or a preserved derivative. Use Animation Studio for supported seasonal animations.';
+      $('material-season-note').textContent = supported ? 'Spring and autumn are illustrative foliage-only colors. Backlighting is an illustrative species-level green-biased transmission preview; native AR appearance remains unverified. Use Animation Studio for winter leaf shedding.' : 'Seasonal preview requires the calibrated maple source or a preserved derivative. Use Animation Studio for supported seasonal animations.';
       const inspected = await api.plantPbrInventory(current.assetId, candidate.versionId);
       if (!active || token !== request) return;
       mapInventory = inspected.materials || [];

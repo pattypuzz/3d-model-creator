@@ -63,15 +63,20 @@ export function prepareMapleSeason(model, version) {
     entry.foliage.name = 'Illustrative seasonal foliage';
     // Preview-only diffuse backlighting, confined to the verified leaf triangles.
     // Preserve alpha masking, original UVs, and bark material.
-    entry.foliage.customProgramCacheKey = () => 'maple-leaf-backlight-v1';
+    entry.foliage.customProgramCacheKey = () => 'maple-leaf-backlight-v2';
     entry.foliage.onBeforeCompile = shader => {
       shader.uniforms.leafBacklight = backlight;
       shader.fragmentShader = 'uniform float leafBacklight;\n' + shader.fragmentShader.replace(
         '#include <lights_fragment_end>', `#include <lights_fragment_end>
         #if NUM_DIR_LIGHTS > 0
           float leafOpposite = max(dot(directionalLights[0].direction, -geometryViewDir), 0.0);
-          float leafIncidence = abs(dot(geometryNormal, directionalLights[0].direction));
-          reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * leafBacklight * leafOpposite * leafOpposite * leafIncidence;
+          float leafIncidence = max(-dot(geometryNormal, directionalLights[0].direction), 0.0);
+          // Illustrative RGB weighting of the 650/550/450 nm transmission shape
+          // from an Acer palmatum specimen (Morimoto et al., 2022, Zenodo 5217752).
+          // These are spectral samples, not calibrated RGB/mapped cultivar data.
+          vec3 leafTransmission = vec3(0.06755, 0.17333, 0.02365);
+          float leafTexture = sqrt(clamp(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0));
+          reflectedLight.directDiffuse += leafTransmission * directionalLights[0].color * leafBacklight * leafOpposite * leafIncidence * leafTexture;
         #endif`);
     };
     entry.originalColor = entry.material.color.clone();
@@ -99,7 +104,7 @@ export function prepareMapleSeason(model, version) {
       return true;
     },
     setBacklight(enabled) {
-      backlight.value = enabled ? 0.25 : 0;
+      backlight.value = enabled ? 1.0 : 0;
       this.apply(currentSeason);
     },
     dispose() {
