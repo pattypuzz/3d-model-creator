@@ -1,16 +1,15 @@
-const { app, BrowserWindow, protocol } = require('electron');
+const { app, BrowserWindow } = require('electron');
+const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'bench', privileges: {
-  standard: true, secure: true, supportFetchAPI: true, corsEnabled: true
-} }]);
 const output = path.resolve(process.argv[2]);
 const reportPath = path.join(output, 'report.json');
 const report = JSON.parse(fs.readFileSync(reportPath));
 const shotsRoot = path.join(os.homedir(),'Developer','_shots',`asset-prototype-benchmark-${Date.now()}`);
 let failures = 0;
+let origin;
 const roots = new Map([['repo', path.resolve(__dirname, '../..')]]);
 const mime = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.gltf':'model/gltf+json',
   '.glb':'model/gltf-binary', '.wasm':'application/wasm', '.png':'image/png' };
@@ -21,24 +20,32 @@ function url(filename) {
     key = `files${roots.size}`;
     roots.set(key, directory);
   }
-  return `bench://local/${key}/${encodeURIComponent(path.basename(filename))}`;
+  return `${origin}/${key}/${encodeURIComponent(path.basename(filename))}`;
 }
 app.whenReady().then(async () => {
-  protocol.handle('bench', request => {
+  // Loopback HTTP is a browser secure context. Bind an ephemeral port and expose only registered roots.
+  const server = http.createServer((request, response) => {
     try {
-      const parts = new URL(request.url).pathname.split('/').slice(1).map(decodeURIComponent);
+      const parts = new URL(request.url, 'http://localhost').pathname.split('/').slice(1).map(decodeURIComponent);
       const root = roots.get(parts.shift());
-      if (!root) return new Response('Missing route', { status: 404 });
+      if (!root) { response.writeHead(404).end('Missing route'); return; }
       const filename = path.resolve(root, ...parts);
-      if (!filename.startsWith(root + path.sep)) return new Response('Forbidden', { status: 403 });
-      const bytes = fs.readFileSync(filename);
-      return new Response(bytes, { headers: { 'Content-Type': mime[path.extname(filename)] || 'application/octet-stream',
-        'Cache-Control': 'no-store, no-cache' } });
-    } catch (error) { return new Response(String(error), {status: 404}); }
+      if (!filename.startsWith(root + path.sep)) { response.writeHead(403).end('Forbidden'); return; }
+      const stat = fs.statSync(filename);
+      if (!stat.isFile()) { response.writeHead(404).end('Missing file'); return; }
+      response.writeHead(200, { 'Content-Type': mime[path.extname(filename)] || 'application/octet-stream',
+        'Content-Length': stat.size, 'Cache-Control': 'no-store, no-cache' });
+      fs.createReadStream(filename).on('error', () => response.destroy()).pipe(response);
+    } catch (error) { response.writeHead(404).end(String(error)); }
   });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  origin = `http://127.0.0.1:${server.address().port}`;
   const window = new BrowserWindow({ width: 560, height: 560, show: false, webPreferences: { backgroundThrottling: false } });
   window.webContents.on('console-message', (_event, ...args) => console.error('renderer:', ...args));
-  await window.loadURL('bench://local/repo/scripts/asset-prototype-bench/render.html');
+  await window.loadURL(`${origin}/repo/scripts/asset-prototype-bench/render.html`);
   const wc = window.webContents;
   report.renderer = await wc.executeJavaScript(`new Promise((resolve,reject) => {
     const started = performance.now();
@@ -47,15 +54,20 @@ app.whenReady().then(async () => {
     poll();
   })`);
   report.renderer.screenshots = shotsRoot;
-  report.renderer.samplePolicy = process.argv.includes('--render-all') ? 'all GLBs' : 'one GLB per family, mature when labeled otherwise first';
-  for (const family of report.families) {
+  report.renderer.samplePolicy = process.argv.includes('--render-all') ? 'all GLBs' : 'mature or first GLB per family plus year 5 when available, for same-family browser cache reuse';
+  for (const [familyIndex, family] of report.families.entries()) {
     const glbs = family.representations.filter(rep=>rep.renderFiles?.raw);
-    const selected = process.argv.includes('--render-all') ? glbs : [glbs.find(rep=>/mature/i.test(`${rep.id} ${JSON.stringify(rep.state)}`)) || glbs[0]].filter(Boolean);
+    const mature = glbs.find(rep=>/mature/i.test(`${rep.id} ${JSON.stringify(rep.state)}`)) || glbs[0];
+    const year5 = glbs.find(rep=>/year[ _-]?5\b/i.test(`${rep.id} ${JSON.stringify(rep.state)}`));
+    const selected = [...new Set([mature, year5, ...(process.argv.includes('--render-all') ? glbs : [])].filter(Boolean))];
+    const manifestUrl = url(path.join(output, `family-${familyIndex}`, 'prototype', 'manifest.json'));
+    const portableBase = new URL('.', manifestUrl).href;
     for (const rep of selected) {
       if (!rep.renderFiles?.raw) continue;
       try {
         const urls = Object.fromEntries(Object.entries(rep.renderFiles).map(([key,file]) => [key,url(file)]));
-        const result = await wc.executeJavaScript(`window.benchmark(${JSON.stringify(urls)})`);
+        const portable = {base:portableBase, representationId:rep.id, manifestBytes:family.totals.prototype.manifestBytes};
+        const result = await wc.executeJavaScript(`window.benchmark(${JSON.stringify(urls)},${JSON.stringify(portable)})`);
         const imageDir = path.join(shotsRoot, rep.outputKey);
         fs.mkdirSync(imageDir, { recursive: true });
         for (const [variant, stats] of Object.entries(result)) {
@@ -64,8 +76,8 @@ app.whenReady().then(async () => {
           delete stats.pngs;
         }
         rep.render = result;
-        if (['raw','prototype','external'].some(key=>!result[key] || result[key].error) ||
-          ['prototype','external'].some(key=>result[key]?.comparisons?.length!==3 || result[key].comparisons.some(view=>!view.exact))) failures++;
+        if (['raw','prototype','external','portable'].some(key=>!result[key] || result[key].error) ||
+          ['prototype','external','portable'].some(key=>result[key]?.comparisons?.length!==3 || result[key].comparisons.some(view=>!view.exact))) failures++;
       } catch (error) { rep.render = { error: String(error) }; failures++; }
       fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
       console.log(`Rendered ${family.id}/${rep.id}`);
@@ -74,5 +86,6 @@ app.whenReady().then(async () => {
   report.renderer.verificationFailures = failures;
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
   window.destroy();
+  server.close();
   app.exit(failures ? 1 : 0);
 }).catch(error => { console.error(error); app.exit(1); });

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { fetchAssetPrototype } from '../../renderer/asset-prototype.mjs';
 
 const resolution = 512;
 const views = [0.65, 2.23, 3.81];
@@ -13,7 +14,8 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 const gl = renderer.getContext();
 const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-const draco = new DRACOLoader().setDecoderPath('bench://local/repo/node_modules/three/examples/jsm/libs/draco/gltf/');
+const draco = new DRACOLoader().setDecoderPath(new URL('../../node_modules/three/examples/jsm/libs/draco/gltf/',import.meta.url).href);
+const portableReaders = new Map();
 const camera = new THREE.PerspectiveCamera(42, 1, 0.0001, 10000);
 const pct = (array, fraction) => [...array].sort((a,b) => a-b)[Math.ceil(array.length * fraction) - 1];
 const scene = new THREE.Scene();
@@ -87,12 +89,34 @@ function dispose(object) {
     }
   });
 }
-async function runVariant(url, fixedFrame, referencePixels) {
+async function runVariant(url, fixedFrame, referencePixels, portable) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
   const fetchStart = performance.now();
-  const payload = await fetch(url, { cache: 'no-store' });
-  if (!payload.ok) throw new Error(`HTTP ${payload.status}: ${url}`);
-  const array = await payload.arrayBuffer();
+  let array;
+  let portableStats;
+  if (portable) {
+    const hadReader = portableReaders.has(portable.base);
+    const openStart = performance.now();
+    if (!hadReader) portableReaders.set(portable.base, await fetchAssetPrototype(portable.base));
+    const reader = portableReaders.get(portable.base);
+    const before = reader.stats();
+    const openManifestMs = performance.now() - openStart;
+    const restoreStart = performance.now();
+    const decoded = await reader.restore(portable.representationId);
+    const reconstructMs = performance.now() - restoreStart;
+    const after = reader.stats();
+    array = decoded.buffer;
+    portableStats = { hadReader, openManifestMs, reconstructMs, cachedBytes:after.cachedBytes,
+      verifiedBytes:decoded.byteLength, encodedResourceBytes:after.encodedBytes-before.encodedBytes,
+      resourceRequests:after.resourceRequests-before.resourceRequests,
+      reusedResources:after.reusedResources-before.reusedResources,
+      manifestBytes:hadReader ? 0 : portable.manifestBytes,
+      totalResourceAndManifestBytes:after.encodedBytes-before.encodedBytes+(hadReader ? 0 : portable.manifestBytes) };
+  } else {
+    const payload = await fetch(url, { cache: 'no-store' });
+    if (!payload.ok) throw new Error(`HTTP ${payload.status}: ${url}`);
+    array = await payload.arrayBuffer();
+  }
   const fetchMs = performance.now() - fetchStart;
   const loadStart = performance.now();
   const parsed = await loader.parseAsync(array, new URL('.', url).href);
@@ -140,14 +164,14 @@ async function runVariant(url, fixedFrame, referencePixels) {
     return { frame, pixels, pngs, stats: { topLevelFetchMs: fetchMs, parseAndDependencyMs: parseMs,
       firstRenderMs, loadToFirstFrameMs: fetchMs + parseMs + firstRenderMs,
       warmFrameP50Ms: pct(timings,.5), warmFrameP95Ms: pct(timings,.95),
-      comparisons, visiblePixels, animationClips: clips, ...counts, ...inventory(object) } };
+      comparisons, visiblePixels, animationClips: clips, ...counts, ...inventory(object), ...(portable ? {browserReconstruction:portableStats} : {}) } };
   } finally {
     scene.remove(object);
     dispose(object);
     renderer.renderLists.dispose();
   }
 }
-window.benchmark = async (variantUrls) => {
+window.benchmark = async (variantUrls, portable) => {
   await MeshoptDecoder.ready;
   THREE.Cache.enabled = false;
   const raw = await runVariant(variantUrls.raw);
@@ -161,10 +185,14 @@ window.benchmark = async (variantUrls) => {
       results[key] = { error: String(error) };
     }
   }
+  try {
+    const variant = await runVariant(portable.base, raw.frame, raw.pixels, portable);
+    results.portable = { ...variant.stats, pngs: variant.pngs };
+  } catch (error) { results.portable = {error: String(error)}; }
   return results;
 };
-window.benchmarkEnvironment = { resolution, views, frames, gpuVendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null,
+window.benchmarkEnvironment = { resolution, views, frames, secureContext: window.isSecureContext, transport: 'loopback HTTP with Cache-Control no-store', gpuVendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null,
   gpuRenderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null, threeRevision: THREE.REVISION,
   webglVersion: gl.getParameter(gl.VERSION), userAgent: navigator.userAgent,
   warmTiming: '18 synchronized offscreen frames; renderer.render followed by gl.finish, CPU submission and GPU completion; not display FPS',
-  loadTiming: 'uncached loader from local files including already-restored GLB; shared WebGL context and decoder, raw first may include shader compilation; reconstruction timed separately' };
+  loadTiming: 'loopback HTTP uncached loader, shared WebGL context and decoder, raw first may include shader compilation. Portable variant includes actual HTTP manifest and blob fetch, verified browser decompression and assembly with repeated family cache; Node reconstruction measured separately.' };
