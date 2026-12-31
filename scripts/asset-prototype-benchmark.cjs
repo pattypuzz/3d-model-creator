@@ -12,6 +12,7 @@ const { hash, gzipBytes, wireBytes, splitExternal } = require('./asset-prototype
 const [corpusPath, targetPath, ...flags] = process.argv.slice(2);
 if (!corpusPath || !targetPath) throw new Error('Usage: asset-prototype-benchmark.cjs CORPUS_JSON OUTPUT_DIR [--render] [--optimize]');
 const output = path.resolve(targetPath);
+const chunking=flags.find(flag=>flag.startsWith('--chunking='))?.split('=')[1]||'view-v1';
 const reportPath = path.join(output, 'report.json');
 const sum = values => [...values].reduce((total, size) => total + size, 0);
 const percentile = (values, p) => [...values].sort((a,b) => a-b)[Math.ceil(values.length * p)-1];
@@ -25,7 +26,7 @@ async function main() {
     if (!Array.isArray(corpus.families) || !corpus.families.length) throw new Error('Empty benchmark corpus');
     fs.mkdirSync(output, { recursive: true });
     if (fs.readdirSync(output).length) throw new Error('Benchmark output directory must be empty');
-    const report = { corpus: path.resolve(corpusPath), host: { platform: os.platform(), arch: os.arch(), release: os.release(),
+    const report = { corpus: path.resolve(corpusPath), chunking, host: { platform: os.platform(), arch: os.arch(), release: os.release(),
       cpu: os.cpus()[0]?.model, node: process.version }, methods: {
       raw: 'Original standalone artifacts; gzip -6 per object, identity fallback if smaller, for transport',
       external: 'standard glTF JSON per scene plus content-addressed exact bufferView binaries, deduplicated within family; gzip -6 per resource, identity fallback if smaller, for transport',
@@ -47,9 +48,9 @@ async function main() {
       const identity = path.join(dir, 'prototype-identity');
       const start = performance.now();
       const spec = {assetId: family.id, name: family.name || family.id, representations: inputs};
-      createPrototype(prototype, spec);
+      createPrototype(prototype, spec,{chunking});
       const encodeMs = performance.now() - start;
-      createPrototype(identity, spec, { compress: false });
+      createPrototype(identity, spec, { compress: false,chunking });
       const manifest = loadPrototype(prototype);
       const plainManifest = loadPrototype(identity);
       const manifestBytes = fs.statSync(path.join(prototype,'manifest.json')).size;
