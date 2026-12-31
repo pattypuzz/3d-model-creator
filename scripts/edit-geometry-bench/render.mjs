@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { batchControls } from './batch.mjs';
 
 // Fixed camera orientations, established independently of the models under test.
 // Source bounds establish scale and framing. The closeup target is selected only
@@ -47,6 +49,17 @@ const CHALLENGE_COLOR_VIEWS = [
   {id:'challenge-cool-front',azimuth:5.39,elevation:0.41,light:5},
   {id:'challenge-close',azimuth:3.69,elevation:0.31,light:4,close:true},
 ];
+// Independent final-delivery positions, fixed before timing or candidate renders.
+const DELIVERY_VISIBILITY_VIEWS = [
+  {id:'delivery-fit-low',azimuth:0.99,elevation:0.05},
+  {id:'delivery-fit-west',azimuth:3.97,elevation:0.43},
+  {id:'delivery-fit-east',azimuth:5.92,elevation:0.23},
+];
+const DELIVERY_COLOR_VIEWS = [
+  {id:'delivery-wide',azimuth:2.52,elevation:0.27,light:2},
+  {id:'delivery-high',azimuth:4.98,elevation:0.56,light:5},
+  {id:'delivery-close',azimuth:0.29,elevation:0.35,light:3,close:true},
+];
 const renderer = new THREE.WebGLRenderer({antialias:false, preserveDrawingBuffer:true});
 renderer.setPixelRatio(1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -54,7 +67,9 @@ renderer.toneMapping = THREE.NoToneMapping;
 document.body.appendChild(renderer.domElement);
 const gl = renderer.getContext();
 const info = gl.getExtension('WEBGL_debug_renderer_info');
+const gpuTimer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
 const draco = new DRACOLoader().setDecoderPath('/three/examples/jsm/libs/draco/gltf/');
+let ktx2;
 const camera = new THREE.PerspectiveCamera(42, 1, 0.001, 1000);
 const scene = new THREE.Scene();
 const fill = new THREE.HemisphereLight();
@@ -179,17 +194,34 @@ function maskMaterial(material, analyticStats=null) {
   mask.customProgramCacheKey = () => analyticStats ? 'edit-blocker-binary-alpha-card-clip-v1' : 'edit-blocker-binary-alpha-v1';
   return mask;
 }
+function declaresBasisTextures(buffer) {
+  if (buffer.byteLength<20) return false;
+  const header=new DataView(buffer);
+  const jsonLength=header.getUint32(12,true);
+  if (header.getUint32(0,true)!==0x46546c67 || header.getUint32(16,true)!==0x4e4f534a || jsonLength>buffer.byteLength-20) return false;
+  const json=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,jsonLength)));
+  return (json.textures || []).some(texture=>Boolean(texture.extensions?.KHR_texture_basisu));
+}
 async function load(url, controls, analyticCards=false) {
+  const started=performance.now();
   const errorsBefore = window.benchmarkErrors.length;
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
   const response = await fetch(url, {cache:'no-store'});
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
-  const parsed = await loader.parseAsync(await response.arrayBuffer(), new URL('.',url).href);
+  const buffer=await response.arrayBuffer();
+  const fetched=performance.now();
+  if (declaresBasisTextures(buffer)) {
+    ktx2 ??= new KTX2Loader().setTranscoderPath('/three/examples/jsm/libs/basis/').detectSupport(renderer);
+    loader.setKTX2Loader(ktx2);
+  }
+  const parsed = await loader.parseAsync(buffer, new URL('.',url).href);
+  const decoded=performance.now();
   const object = parsed.scene;
   const entries = [], maskMaterials = new Map(), analyticMasks=new Map(),analyticColors=new Map(),textures = new Set(), geometries = new Set(), originals = new Set();
   const nodes = new Map();
   const controlIndex = new Map(controls.map((id,index) => [id,index]));
   const expectedTextures = new Set();
+  const materialTextureIndices = new Map();
   const declaredClipPrimitives=(parsed.parser.json.meshes || []).flatMap(mesh=>mesh.primitives || [])
     .filter(primitive=>Number.isInteger(primitive.attributes?.[CARD_SEMANTIC]));
   let analyticStats=null;
@@ -251,14 +283,19 @@ async function load(url, controls, analyticCards=false) {
           alphaMaskDrawables++;
           if (material.map || material.alphaMap) alphaMaskTexturedDrawables++;
         }
+        const expectedForMaterial=new Set();
         function inspect(value) {
           if (!value || typeof value !== 'object') return;
           for (const [name,child] of Object.entries(value)) {
-            if (/Texture$/.test(name) && Number.isInteger(child?.index)) expectedTextures.add(child.index);
+            if (/Texture$/.test(name) && Number.isInteger(child?.index)) {
+              expectedTextures.add(child.index);
+              expectedForMaterial.add(child.index);
+            }
             else inspect(child);
           }
         }
         inspect(definition);
+        materialTextureIndices.set(material,expectedForMaterial);
         for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
         const cache=active ? analyticMasks : maskMaterials;
         if (!cache.has(material)) cache.set(material,maskMaterial(material,active ? analyticStats : null));
@@ -299,15 +336,39 @@ async function load(url, controls, analyticCards=false) {
       const image = texture.source?.data;
       if (!(image?.width > 0 && image?.height > 0)) throw new Error(`Material texture ${index} did not decode`);
     }
+    const textureDependencies=new Map();
     for (const index of expectedTextures) {
       const texture = await parsed.parser.getDependency('texture',index);
       if (!(texture?.source?.data?.width > 0 && texture.source.data.height > 0)) throw new Error(`Declared material texture ${index} did not decode`);
+      textureDependencies.set(index,texture);
+    }
+    for (const [material,indices] of materialTextureIndices) {
+      const boundTextures=Object.values(material).filter(value=>value?.isTexture);
+      for (const index of indices) {
+        const dependency=textureDependencies.get(index);
+        // Texture transforms and UV channels may clone the Texture but share its
+        // decoded source. Verify that the actual material binds that source.
+        if (!boundTextures.some(texture=>texture.source===dependency.source || texture.source.data===dependency.source.data)) {
+          throw new Error(`Declared texture ${index} is missing from its rendered material`);
+        }
+      }
     }
     if (expectedTextures.size && !textures.size) throw new Error('Declared textures missing from rendered materials');
     assertPageErrors(errorsBefore);
-    return {object, entries, nodes, controls, stats:{meshDrawables:entries.length, triangles, decodedTextures:textures.size,
+    const validated=performance.now();
+    const json=parsed.parser.json;
+    return {object, entries, nodes, controls, loadStartedAt:started, stats:{meshDrawables:entries.length, triangles, decodedTextures:textures.size,
       expectedTextures:expectedTextures.size, alphaMaskDrawables, alphaMaskTexturedDrawables,
       decodedImageDimensions:[...new Set([...textures].map(texture=>`${texture.source.data.width}x${texture.source.data.height}`))],
+      uniqueDecodedSources:new Set([...textures].map(texture=>texture.source.data)).size,
+      textureInventory:[...textures].map(texture=>({mimeType:texture.userData.mimeType || null,width:texture.source.data.width,
+        height:texture.source.data.height,generateMipmaps:texture.generateMipmaps,minFilter:texture.minFilter,colorSpace:texture.colorSpace,
+        isCompressedTexture:texture.isCompressedTexture===true,format:texture.format,type:texture.type,
+        decodedMipLevels:texture.mipmaps.length,decodedMipBytes:texture.mipmaps.reduce((sum,mip)=>sum+(mip.data?.byteLength || 0),0)})),
+      declaredImages:(json.images || []).map(image=>({mimeType:image.mimeType || null,bufferViewBytes:json.bufferViews?.[image.bufferView]?.byteLength ?? null})),
+      extensionsUsed:json.extensionsUsed || [],extensionsRequired:json.extensionsRequired || [],
+      loadTiming:{bytes:buffer.byteLength,fetchMs:fetched-started,parseDecodeMs:decoded-fetched,validationMs:validated-decoded,
+        readyMs:validated-started},
       animationClips:parsed.animations.length,...(analyticStats ? {analyticCards:analyticStats} : {})}, dispose};
   } catch (error) { dispose(); throw error; }
   function dispose() {
@@ -328,6 +389,7 @@ async function load(url, controls, analyticCards=false) {
 function activate(model) { scene.add(model.object); }
 function deactivate(model) { scene.remove(model.object); }
 function choose(model, predicate, masks) {
+  if (model.batchChoose) return model.batchChoose(predicate,masks);
   for (const entry of model.entries) {
     entry.mesh.layers.mask = predicate(entry.control) ? entry.layers : 0;
     entry.mesh.material = masks ? entry.mask : entry.materials;
@@ -493,41 +555,179 @@ function colorRegion(a,b,x0,y0,x1,y1) {
   const mae=union ? absolute/(union*3) : 0, iou=union ? intersection/union : 1;
   return {union,intersection,coverageXor:union-intersection,absolute,changed,mae,iou};
 }
-// Synchronized wall-clock render/readback; the shared context and identical readback
-// budget make this a repeatable desktop comparison, not GPU time or presentation FPS.
-function matchedRenderTiming(reference,candidate,view,sourceFrame,closeFrame) {
-  const repetitions=12;
-  const rgba=new Uint8Array(resolution*resolution*4);
-  const rows={reference:[],candidate:[]};
-  const draw=(model,role,record)=>{
+function summarizeTiming(samplesMs) {
+  if (!samplesMs.length) return null;
+  const sorted=[...samplesMs].sort((a,b)=>a-b);
+  const middle=Math.floor(sorted.length/2);
+  return {samples:sorted.length,medianMs:sorted.length%2 ? sorted[middle] : (sorted[middle-1]+sorted[middle])/2,
+    minMs:sorted[0],maxMs:sorted.at(-1),samplesMs};
+}
+function prepareBeauty(model,view,sourceFrame,closeFrame,hidden) {
+  aim(view,sourceFrame,closeFrame);
+  choose(model,control=>!hidden.includes(control),false);
+  scene.background=background;
+  renderer.setRenderTarget(null);
+}
+function firstUsableFrame(model,sourceFrame,options) {
+  const size=options.timingResolutions[0];
+  renderer.setSize(size,size,false);
+  activate(model);
+  try {
+    prepareBeauty(model,DELIVERY_COLOR_VIEWS[0],sourceFrame,null,[]);
+    gl.finish();
+    const start=performance.now();
+    renderer.render(scene,camera);
+    const submitted=performance.now();
+    gl.finish();
+    const completed=performance.now();
+    checkGL('first usable beauty draw');
+    const {calls,triangles}=renderer.info.render;
+    if (!calls || !triangles) throw new Error('No first usable triangle draw');
+    Object.assign(model.stats.loadTiming,{firstDrawResolution:size,firstDrawView:DELIVERY_COLOR_VIEWS[0].id,
+      firstDrawSubmissionMs:submitted-start,firstDrawCompletionMs:completed-start,firstUsableFrameMs:completed-model.loadStartedAt,
+      firstDrawCalls:calls,firstDrawTriangles:triangles,contextTexturesAfterFirstDraw:renderer.info.memory.textures});
+  } finally {deactivate(model);renderer.setSize(resolution,resolution,false);}
+}
+// Queries may become available only on a later browser task, even after a
+// finish. Poll all three round queries, rejecting the entire round on disjoint.
+async function collectGpuRound(queries) {
+  const deadline=performance.now()+2000;
+  while (true) {
+    if (gl.getParameter(gpuTimer.GPU_DISJOINT_EXT)) return 'disjoint';
+    if (queries.every(query=>gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE))) {
+      const values=queries.map(query=>gl.getQueryParameter(query,gl.QUERY_RESULT)/1e6);
+      if (gl.getParameter(gpuTimer.GPU_DISJOINT_EXT)) return 'disjoint';
+      return values.every(value=>Number.isFinite(value) && value>0) ? values : 'invalid-query-result';
+    }
+    if (performance.now()>=deadline) return 'query-timeout';
+    await new Promise(resolve=>setTimeout(resolve,4));
+  }
+}
+async function matchedRenderRun(reference,candidate,size,view,sourceFrame,closeFrame,state,options) {
+  const models={reference,candidate,referenceRepeat:reference};
+  const roles=Object.keys(models);
+  const orders=[['reference','candidate','referenceRepeat'],['candidate','referenceRepeat','reference'],
+    ['referenceRepeat','reference','candidate'],['referenceRepeat','candidate','reference'],
+    ['reference','referenceRepeat','candidate'],['candidate','reference','referenceRepeat']];
+  const rows=Object.fromEntries(roles.map(role=>[role,[]]));
+  const rejectedGpuRounds=[];
+  const frames=options.timingFramesPerBatch;
+  let useGpu=Boolean(gpuTimer);
+  renderer.setSize(size,size,false);
+  function drawBatch(model,count,query=null) {
     activate(model);
     try {
-      aim(view,sourceFrame,closeFrame);
-      choose(model,()=>true,false);
-      scene.background=background;
-      gl.finish();
+      // State selection, including a custom index rebuild, is outside the steady
+      // render batch. It is also measured independently on actual edit changes.
+      prepareBeauty(model,view,sourceFrame,closeFrame,state.hidden);
+      if (query) gl.beginQuery(gpuTimer.TIME_ELAPSED_EXT,query);
       const start=performance.now();
-      renderer.render(scene,camera);
-      gl.readPixels(0,0,resolution,resolution,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
-      const ms=performance.now()-start;
-      checkGL('timed beauty readback');
+      try {
+        for (let index=0;index<count;index++) renderer.render(scene,camera);
+      } finally {
+        if (query) gl.endQuery(gpuTimer.TIME_ELAPSED_EXT);
+      }
+      const submitted=performance.now();
+      gl.finish();
+      const completed=performance.now();
+      checkGL('timed beauty batch');
       const {calls,triangles}=renderer.info.render;
-      if (!calls || !triangles) throw new Error('No timed geometry draw');
-      if (record) rows[role].push({ms,calls,triangles});
+      if (!state.hidden.length && (!calls || !triangles)) throw new Error('No timed geometry draw');
+      return {submissionMs:(submitted-start)/count,completionMs:(completed-start)/count,calls,triangles,gpuMs:null};
     } finally {deactivate(model);}
-  };
-  draw(reference,'reference',false);draw(candidate,'candidate',false);
-  for (let i=0;i<repetitions;i++) {
-    if (i%2===0) {draw(reference,'reference',true);draw(candidate,'candidate',true);}
-    else {draw(candidate,'candidate',true);draw(reference,'reference',true);}
   }
-  const summarize=values=>{
-    const times=values.map(row=>row.ms).sort((a,b)=>a-b);
-    return {samples:values.length,medianMs:(times[5]+times[6])/2,minMs:times[0],maxMs:times.at(-1),
-      calls:values[0].calls,triangles:values[0].triangles,samplesMs:values.map(row=>row.ms)};
-  };
-  return {view:view.id,resolution,method:'alternating warm synchronized default framebuffer beauty render and RGBA readback',
-    reference:summarize(rows.reference),candidate:summarize(rows.candidate)};
+  try {
+    // Both paths have uploaded geometry/textures and compiled beauty shaders at
+    // this exact resolution and selected state before any recorded round.
+    drawBatch(reference,3);drawBatch(candidate,3);
+    for (let round=0;round<options.timingRounds;round++) {
+      const order=orders[round%orders.length];
+      const queries=[];
+      const measured=[];
+      const preDisjoint=useGpu && gl.getParameter(gpuTimer.GPU_DISJOINT_EXT);
+      const useRoundGpu=useGpu && !preDisjoint;
+      if (preDisjoint) rejectedGpuRounds.push({round,reason:'disjoint-before-round'});
+      try {
+        for (const role of order) {
+          const query=useRoundGpu ? gl.createQuery() : null;
+          if (useRoundGpu && !query) throw new Error('GPU timer query allocation failed');
+          if (query) queries.push(query);
+          const row=drawBatch(models[role],frames,query);
+          rows[role].push(row);
+          measured.push(row);
+        }
+        if (useRoundGpu) {
+          const result=await collectGpuRound(queries);
+          if (Array.isArray(result)) result.forEach((value,index)=>{measured[index].gpuMs=value/frames;});
+          else {
+            rejectedGpuRounds.push({round,reason:result});
+            if (result==='query-timeout') useGpu=false;
+          }
+        }
+      } finally {for (const query of queries) gl.deleteQuery(query);}
+    }
+    const summarize=values=>{
+      if (values.some(row=>row.calls!==values[0].calls || row.triangles!==values[0].triangles)) throw new Error('Timed draw counters changed across steady batches');
+      return {calls:values[0].calls,triangles:values[0].triangles,submission:summarizeTiming(values.map(row=>row.submissionMs)),
+        completion:summarizeTiming(values.map(row=>row.completionMs)),gpu:summarizeTiming(values.filter(row=>row.gpuMs!==null).map(row=>row.gpuMs))};
+    };
+    const ratios=(role,key)=>{
+      const summary=summarizeTiming(rows.reference.flatMap((row,index)=>{
+        const numerator=row[key],denominator=rows[role][index][key];
+        return numerator>0 && denominator>0 ? [numerator/denominator] : [];
+      }));
+      return summary && {samples:summary.samples,median:summary.medianMs,min:summary.minMs,max:summary.maxMs,samplesRatio:summary.samplesMs};
+    };
+    const pairedRatios=Object.fromEntries(['candidate','referenceRepeat'].map(role=>[role,{
+      submission:ratios(role,'submissionMs'),completion:ratios(role,'completionMs'),gpu:ratios(role,'gpuMs')}]));
+    return {view:view.id,state:state.id,hiddenControls:state.hidden.map(index=>reference.controls[index]),resolution:size,
+      framesPerBatch:frames,rounds:options.timingRounds,roundOrder:Array.from({length:options.timingRounds},(_,index)=>orders[index%orders.length]),
+      gpuTimerStatus:{extensionAvailable:Boolean(gpuTimer),validPairedRounds:rows.reference.filter(row=>row.gpuMs!==null).length,rejectedRounds:rejectedGpuRounds},
+      ...Object.fromEntries(roles.map(role=>[role,summarize(rows[role])])),pairedRatios};
+  } finally {renderer.setSize(resolution,resolution,false);}
+}
+function editTransitionTiming(model,view,sourceFrame,closeFrame,hidden,options) {
+  activate(model);
+  try {
+    prepareBeauty(model,view,sourceFrame,closeFrame,[]);
+    renderer.render(scene,camera);
+    gl.finish();
+    const samples={hide:[],reveal:[]};
+    for (let index=0;index<options.timingRounds;index++) {
+      for (const [kind,selection] of [['hide',hidden],['reveal',[]]]) {
+        const start=performance.now();
+        choose(model,control=>!selection.includes(control),false);
+        const selected=performance.now();
+        renderer.render(scene,camera);
+        gl.finish();
+        const completed=performance.now();
+        checkGL('edit transition draw');
+        const {calls,triangles}=renderer.info.render;
+        samples[kind].push({selectionMs:selected-start,completionMs:completed-start,calls,triangles});
+      }
+    }
+    return Object.fromEntries(Object.entries(samples).map(([kind,values])=>[kind,{selection:summarizeTiming(values.map(row=>row.selectionMs)),
+      completion:summarizeTiming(values.map(row=>row.completionMs)),calls:values[0].calls,triangles:values[0].triangles}]));
+  } finally {deactivate(model);}
+}
+async function matchedRenderTiming(reference,candidate,sourceFrame,closeFrame,states,options) {
+  const view=DELIVERY_COLOR_VIEWS[0];
+  const runs=[];
+  for (const size of options.timingResolutions) {
+    for (const state of states) runs.push(await matchedRenderRun(reference,candidate,size,view,sourceFrame,closeFrame,state,options));
+  }
+  const editTransitions=[];
+  if (states.length>1) {
+    for (const size of options.timingResolutions) {
+      renderer.setSize(size,size,false);
+      try {
+        editTransitions.push({resolution:size,view:view.id,hiddenControls:states[1].hidden.map(index=>reference.controls[index]),
+          reference:editTransitionTiming(reference,view,sourceFrame,closeFrame,states[1].hidden,options),
+          candidate:editTransitionTiming(candidate,view,sourceFrame,closeFrame,states[1].hidden,options)});
+      } finally {renderer.setSize(resolution,resolution,false);}
+    }
+  }
+  return {version:2,method:'balanced warm beauty batches, no pixel readback; completion synchronized once per batch; GPU elapsed query where valid',runs,editTransitions};
 }
 function compareColor(a,b,thresholds) {
   const global=colorRegion(a,b,0,0,resolution,resolution);
@@ -610,6 +810,7 @@ window.benchmarkModel = async (input,options) => {
   const controls=input.controls;
   const viewSets={training:[VISIBILITY_VIEWS,TRAINING_COLOR_VIEWS],heldout:[HELDOUT_VISIBILITY_VIEWS,HELDOUT_COLOR_VIEWS],
     confirmation:[CONFIRMATION_VISIBILITY_VIEWS,CONFIRMATION_COLOR_VIEWS],challenge:[CHALLENGE_VISIBILITY_VIEWS,CHALLENGE_COLOR_VIEWS],
+    delivery:[DELIVERY_VISIBILITY_VIEWS,DELIVERY_COLOR_VIEWS],
     all:[[...VISIBILITY_VIEWS,...HELDOUT_VISIBILITY_VIEWS,...CONFIRMATION_VISIBILITY_VIEWS],[...TRAINING_COLOR_VIEWS,...HELDOUT_COLOR_VIEWS,...CONFIRMATION_COLOR_VIEWS]]};
   const [visibilityViews,colorViews]=viewSets[options.viewSet];
   const output={id:input.id,controls,visibilityViews,colorViews,thresholds,profiles:[],contactSheets:[]};
@@ -617,7 +818,9 @@ window.benchmarkModel = async (input,options) => {
   try {
     original=await load(input.original,[]);
     const sourceFrame=frame(original.object);
+    if (options.measureTiming) firstUsableFrame(original,sourceFrame,options);
     reference=await load(input.reference,controls);
+    if (options.measureTiming) firstUsableFrame(reference,sourceFrame,options);
     output.sourceFrame=frameData(sourceFrame);
     output.original=textureEvidence(original); output.reference=textureEvidence(reference);
     const refBlockers=visibilityViews.map(view=>blockers(reference,view,sourceFrame));
@@ -654,6 +857,10 @@ window.benchmarkModel = async (input,options) => {
     // Independently reload the exact raw GLB and repeat every baseline capture.
     // Repeat fidelity has an exact threshold and cannot excuse partition drift.
     original=await load(input.original,[]);
+    if (options.measureTiming) {
+      firstUsableFrame(original,sourceFrame,options);
+      output.rawRepeatLoadTiming=original.stats.loadTiming;
+    }
     const repeated=colorSamples(original,sourceFrame,closeFrame,[states[0]],colorViews);
     const repeatThreshold={...thresholds,foregroundMAE:0,foregroundIoU:1};
     output.rawRepeat=colorComparisons(originalSamples,repeated,controls,repeatThreshold);
@@ -681,11 +888,20 @@ window.benchmarkModel = async (input,options) => {
     if (!output.partitionParityPass || !output.rawRepeatPass) output.parityHold='Source/partitioned baseline or exact independent raw repeat failed';
     for (const profile of input.profiles) {
       const profileErrors=window.benchmarkErrors.length;
-      const item={id:profile.id,...(profile.analyticCards ? {renderPath:'analytic-custom-shader',standardGLBEligible:false} : {})}; output.profiles.push(item);
+      const item={id:profile.id,...(profile.analyticCards ? {renderPath:'analytic-custom-shader',standardGLBEligible:false} : {}),
+        ...(profile.batchedControls ? {renderPath:'batched-control-indices',stockRendererEligible:false} : {})}; output.profiles.push(item);
       let candidate;
       try {
         const baselineOnly=profile.uneditedOnly===true;
         candidate=await load(profile.file,baselineOnly ? [] : controls,profile.analyticCards===true);
+        if (profile.batchedControls) {
+          if (baselineOnly || profile.analyticCards) throw new Error('Batched controls require an editable profile without analytic cards');
+          const started=performance.now();
+          batchControls(candidate);
+          candidate.stats.loadTiming.batchBuildMs=performance.now()-started;
+          if (!candidate.batchChoose) throw new Error('Batched control renderer did not initialize');
+        }
+        if (options.measureTiming) firstUsableFrame(candidate,sourceFrame,options);
         item.rendered=textureEvidence(candidate);
         if (!baselineOnly) {
           const candidates=visibilityViews.map(view=>blockers(candidate,view,sourceFrame));
@@ -701,7 +917,7 @@ window.benchmarkModel = async (input,options) => {
         const selectedReference=baselineOnly ? refBaselines : refSamples;
         const candidateSamples=colorSamples(candidate,sourceFrame,closeFrame,selectedStates,colorViews);
         item.color=colorComparisons(selectedReference,candidateSamples,controls,thresholds);
-        if (options.measureTiming && item.color.length) item.timing=matchedRenderTiming(reference,candidate,colorViews[0],sourceFrame,closeFrame);
+        if (options.measureTiming && item.color.length) item.timing=await matchedRenderTiming(reference,candidate,sourceFrame,closeFrame,selectedStates.slice(0,2),options);
         if (profile.analyticCards) {
           const proof=candidate.stats.analyticCards;
           if (!(proof?.colorShaderCompiles>0 && proof.maskShaderCompiles>0 && proof.colorDrawCalls>0 && proof.maskDrawCalls>0)) throw new Error('Analytic card profile lacks real clip-shader mask/color draws');
@@ -778,4 +994,6 @@ window.benchmarkModel = async (input,options) => {
 };
 window.benchmarkEnvironment={renderer:info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
   vendor:info ? gl.getParameter(info.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),webgl:gl.getParameter(gl.VERSION),three:THREE.REVISION,
+  gpuTimerExtensionAvailable:Boolean(gpuTimer),
   method:'Static triangle samples, alpha-tested masks from decoded materials, binary single samples without antialiasing, fixed cameras and lights'};
+window.disposeBenchmark=()=>{target?.dispose();draco.dispose();ktx2?.dispose();renderer.dispose();};
