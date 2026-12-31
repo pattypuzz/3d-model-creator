@@ -106,7 +106,7 @@ async function freezeDelivery(compilePath,reportPath,output){
   // Frozen candidate is evaluated against the actual source/reference, never just its compressed baseline.
   manifest.models.push({id:row.id,original:row.original,reference:row.referenceFile,controls:row.controls,profiles:[{id:best.id,file:best.file}]});
   // Matched speed experiment isolates encoding and runtime batching from geometry reduction.
-  perf.models.push({id:row.id,original:baseline.file,reference:baseline.file,controls:row.controls,profiles:[{id:'batched-baseline',file:baseline.file,batchedControls:true},{id:'delivery-'+best.id,file:best.file},{id:'batched-'+best.id,file:best.file,batchedControls:true}]});
+  perf.models.push({id:row.id,original:baseline.file,reference:baseline.file,controls:row.controls,profiles:[{id:'batch-control',file:baseline.file,batchedControls:true},{id:'delivery-'+best.id,file:best.file},{id:'batched-'+best.id,file:best.file,batchedControls:true}]});
   frozen.models.push({id:row.id,source:row.source,reference:row.reference,baseline:row.baselineStats,controls:row.controls,best,alternativeCandidates:candidates.map(p=>({id:p.id,fileStats:p.fileStats}))});console.log('FROZEN DELIVERY',row.id,best.id,row.baselineStats.wireBytes,best.fileStats.wireBytes);
  }
  await write(path.join(output,'frozen.json'),frozen);await write(path.join(output,'manifest.json'),manifest);await write(path.join(output,'performance-manifest.json'),perf);
