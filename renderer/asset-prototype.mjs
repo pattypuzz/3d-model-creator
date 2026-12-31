@@ -175,6 +175,7 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     select(request) {
       const profiles={web:'glb',android:'glb',windows:'glb',macos:'glb','ios-ar':'usdz',cutout:'png'};
       check(request && request.state!==undefined, 'An exact state is required.');
+      if (request.target!==undefined) check(Object.hasOwn(profiles,request.target) && (request.format===undefined || request.format===profiles[request.target]),'Conflicting or unsupported target profile.');
       const format=request.format ?? profiles[request.target];
       check(typeof format === 'string','Unsupported target or format.');
       const matches=manifest.representations.filter(rep=>canonical(rep.state)===canonical(request.state) &&

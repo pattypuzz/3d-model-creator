@@ -52,7 +52,7 @@ for directory in sorted((root / 'userData/plant-animation').glob('animation-*'))
     if not (directory / 'animation.glb').is_file() or not (directory / 'review.json').is_file():
         continue
     reps = []
-    for name, fmt in [('source.glb','glb'),('animation.glb','glb'),('animation.usdz','usdz')]:
+    for name, fmt in [('animation.glb','glb'),('animation.usdz','usdz'),('source.glb','glb')]:
         file = directory / name
         if file.is_file():
             reps.append({'id':name.replace('.','-'),'state':{'animation':'wind' if name.startswith('animation') else 'source'},
