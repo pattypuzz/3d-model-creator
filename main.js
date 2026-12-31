@@ -12,10 +12,11 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 
 const keyStore = require('./lib/keyStore.js');
-const { generate, downloadToBuffer } = require('./lib/falClient.js');
+const { recoverableProvider } = require('./lib/falClient.js');
+const { createRodinProvider, recoverableGeneration } = require('./lib/morphivGeneration.js');
 const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
 const library = require('./lib/library.js');
@@ -46,15 +47,8 @@ function getPlantWorkspace() {
 }
 const { isNewer } = require('./lib/version.js');
 
-// lib/optimize.mjs is an ES module (its @gltf-transform/* deps are ESM-only and cannot be require()'d
-// from this CommonJS main process). Load it lazily via dynamic import, cached after first use.
-let _optimizeMod;
-async function getOptimize() {
-  if (!_optimizeMod) {
-    _optimizeMod = await import(pathToFileURL(path.join(__dirname, 'lib', 'optimize.mjs')).href);
-  }
-  return _optimizeMod;
-}
+// Exact delivery compiler. Lossy changes require asset-specific visual review.
+let deliveryModule;
 
 /** Default output directory: ~/Documents/3D Model Creator/output */
 function defaultOutputDir() {
@@ -315,19 +309,15 @@ ipcMain.handle('morphiv:generate', async (event, { id, expectedRevision, prompt 
     const workspace = await getMorphivWorkspace();
     await workspace.current(id, expectedRevision);
     const description = prompt.trim();
-    const { glbUrl } = await generate({ modelKey: 'rodin', source: { kind: 'prompt', value: description }, falKey,
-      onProgress: msg => { if (!event.sender.isDestroyed()) event.sender.send('progress', { channel: 'morphiv', msg }); } });
-    const bytes = await downloadToBuffer(glbUrl);
-    // Preserve a paid generation even if its originating project changed during the network job.
-    const recovery = path.join(app.getPath('userData'), 'morphiv-generated');
-    await fsp.mkdir(recovery, { recursive: true, mode: 0o700 });
-    const file = path.join(recovery, `${randomUUID()}.glb`);
-    await fsp.writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
-    try {
-      const result = await workspace.add(id, expectedRevision, bytes, { name: description.replace(/\s+/g,' ').trim().slice(0,120), provenance: { origin: 'ai-generation', provider: 'fal-rodin', prompt: description, review: 'generated-candidate-unreviewed' } });
-      await fsp.unlink(file).catch(() => {}); // The committed immutable source now owns these bytes.
-      return result;
-    } catch (error) { throw new Error(`${error.message} Generated source preserved at ${file}`); }
+    return await recoverableGeneration({
+      root: path.join(app.getPath('userData'), 'morphiv-generation-jobs'),
+      projectId: id, revision: expectedRevision, prompt: description, provider: createRodinProvider(falKey),
+      progress: msg => { if (!event.sender.isDestroyed()) event.sender.send('progress', { channel: 'morphiv', msg }); },
+      add: (bytes, job) => workspace.add(id, expectedRevision, bytes, {
+        name: description.replace(/\s+/g, ' ').trim().slice(0,120),
+        provenance: { origin: 'ai-generation', provider: 'fal-rodin', prompt: description, review: 'generated-candidate-unreviewed', generationJobId: job.jobId, providerRequestId: job.requestId, originalSHA256: job.modelSHA256 },
+      }),
+    });
   } finally { morphivGenerationActive = false; }
 });
 ipcMain.handle('morphiv:apply', async (_event, { id, expectedRevision, operation }) => (await getMorphivWorkspace()).apply(id, expectedRevision, operation));
@@ -491,13 +481,11 @@ ipcMain.handle('clearKey', (_e, { name }) => {
 });
 
 /**
- * Generate a 3D model, AUTO-OPTIMIZE it, save the optimized GLB, and return the optimized GLB BYTES
- * to the renderer over IPC (so the renderer parses them with GLTFLoader.parse — no file-path/CSP
- * problems). Raw fal output is huge + unusable for a map; the optimized GLB is what we preview + save.
- *
- * `keepRaw` (default false) optionally also writes the raw GLB alongside (`<name>.raw.glb`).
+ * Generate a full-detail GLB and select smaller exact compression only when
+ * the delivery compiler verifies it. Optionally retain the provider original.
  */
 ipcMain.handle('generate3d', async (e, { model, imageDataUrl, prompt, keepRaw }) => {
+  if (morphivGenerationActive) throw new Error('A model is already being generated.');
   const falKey = keyStore.getKey('FAL');
   if (!falKey) throw new Error('No FAL key set. Open Settings and save your fal.ai key first.');
 
@@ -506,47 +494,51 @@ ipcMain.handle('generate3d', async (e, { model, imageDataUrl, prompt, keepRaw })
   if (!image && !text) throw new Error('Provide an image or a prompt.');
 
   const source = image ? { kind: 'image', value: image } : { kind: 'prompt', value: text };
-  const send = (msg) => e.sender.send('progress', { channel: 'generate', msg });
+  if (source.value.length > (image ? 48 * 1024 * 1024 : 4000)) throw new Error('Generation input exceeds the supported size.');
+  const send = msg => { if (!e.sender.isDestroyed()) e.sender.send('progress', { channel: 'generate', msg }); };
+  const modelKey = model || 'tripo';
+  const provider = recoverableProvider(modelKey, source, falKey, send);
+  const fingerprint = createHash('sha256').update(JSON.stringify(source)).digest('hex');
+  morphivGenerationActive = true;
+  try {
+    return await recoverableGeneration({ root: path.join(app.getPath('userData'), 'legacy-generation-jobs'),
+      projectId: `legacy-${modelKey}`, revision: randomUUID(), prompt: fingerprint, provider, progress: send,
+      add: rawBuf => saveGeneratedModel(rawBuf, text, modelKey, keepRaw, send) });
+  } finally { morphivGenerationActive = false; }
+});
 
-  const { glbUrl } = await generate({
-    modelKey: model || 'tripo',
-    source,
-    falKey,
-    onProgress: send,
-  });
-
-  const rawBuf = await downloadToBuffer(glbUrl);
-  send(`Downloaded raw mesh (${(rawBuf.length / 1024).toFixed(0)} KB). Optimizing ...`);
-
-  // Auto-optimize (simplify + texture 256 + meshopt). If optimization fails for any reason, fall back
-  // to the raw GLB so the user still gets a result (and a clear note).
+async function saveGeneratedModel(rawBuf, text, modelKey, keepRaw, send) {
+  send(`Downloaded full-detail model (${(rawBuf.length / 1024).toFixed(0)} KB). Checking exact compression…`);
   let outBuf = rawBuf;
   let optimized = false;
-  let stats = null;
+  let delivery = null;
   try {
-    const { optimizeGlb } = await getOptimize();
-    const res = await optimizeGlb(rawBuf, { onProgress: send });
-    outBuf = res.bytes;
-    optimized = true;
-    stats = { before: res.before, after: res.after };
+    deliveryModule ||= import(pathToFileURL(path.join(__dirname, 'lib', 'geometryDelivery.mjs')).href);
+    const { compileGeometryDelivery } = await deliveryModule;
+    const result = await compileGeometryDelivery(rawBuf, { profile: 'meshopt-exact' });
+    delivery = result.receipt;
+    if (delivery.accepted && delivery.lossless && delivery.accessorExact && !delivery.requiresVisualGate) {
+      outBuf = result.bytes;
+      optimized = true;
+    }
   } catch (err) {
-    send(`Optimize failed (${err instanceof Error ? err.message : err}). Saving raw GLB instead.`);
+    send('Exact compression unavailable. Saving the full-detail original.');
   }
 
   const outDir = getOutputDir();
-  const stem = slug(text ?? `${model || 'tripo'}`);
-  const fileName = `${stem}-${Date.now()}.glb`;
+  const stem = slug(text ?? modelKey);
+  const fileName = `${stem}-${Date.now()}-${randomUUID().slice(0, 8)}.glb`;
   const outPath = path.join(outDir, fileName);
 
   await fsp.mkdir(outDir, { recursive: true });
-  await fsp.writeFile(outPath, outBuf);
+  await fsp.writeFile(outPath, outBuf, { flag: 'wx' });
 
   let rawPath = null;
   if (keepRaw && optimized) {
     rawPath = outPath.replace(/\.glb$/i, '.raw.glb');
-    await fsp.writeFile(rawPath, rawBuf);
+    await fsp.writeFile(rawPath, rawBuf, { flag: 'wx' });
   }
-  send(`Saved ${(outBuf.length / 1024).toFixed(0)} KB${optimized ? ' (optimized)' : ' (raw)'}.`);
+  send(`Saved ${(outBuf.length / 1024).toFixed(0)} KB${optimized ? ' (exact compression)' : ' (full-detail original)'}.`);
 
   // Return the GLB BYTES as a Uint8Array (structured-clone over IPC) for the renderer to parse.
   return {
@@ -555,11 +547,12 @@ ipcMain.handle('generate3d', async (e, { model, imageDataUrl, prompt, keepRaw })
     fileName,
     dir: outDir,
     optimized,
-    stats,
+    stats: null,
+    delivery,
     sizeKb: Math.round(outBuf.length / 1024),
     glbBytes: new Uint8Array(outBuf), // transferred to the renderer; parsed via GLTFLoader.parse
   };
-});
+}
 
 /** Read a saved GLB's bytes back to the renderer (for re-loading a previously saved model). */
 ipcMain.handle('readGlbBytes', async (_e, { filePath }) => {

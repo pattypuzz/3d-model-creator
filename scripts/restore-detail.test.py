@@ -26,6 +26,12 @@ class RestoreDetailTests(unittest.TestCase):
         result = np.asarray(candidate)
         delta = result[..., :3].astype(np.int16) - source[..., :3]
         self.assertGreater(evidence['changedPixels'], 0)
+        metrics = evidence['detailComparison']
+        self.assertEqual(metrics['status'], 'measurable-detail-change-review-required')
+        self.assertEqual(metrics['appearanceImprovement'], 'unverified')
+        self.assertEqual(metrics['foregroundPixels'], np.count_nonzero(source[..., 3]))
+        self.assertAlmostEqual(metrics['changedForegroundFraction'], evidence['changedPixels']/metrics['foregroundPixels'])
+        self.assertGreater(metrics['foregroundRmsLevelDifference'], 0)
         self.assertLessEqual(np.abs(delta).max(), 8)
         self.assertTrue(np.array_equal(result[..., 3], source[..., 3]))
         self.assertTrue(np.array_equal(result[:7], source[:7]))
@@ -40,6 +46,8 @@ class RestoreDetailTests(unittest.TestCase):
         edit[20, 20, :3] = (255, 255, 255)
         result, evidence = module.restore_detail(Image.fromarray(source), Image.fromarray(edit))
         self.assertEqual(evidence['changedPixels'], 0)
+        self.assertEqual(evidence['detailComparison']['status'], 'pixel-identical-to-baseline')
+        self.assertEqual(evidence['detailComparison']['foregroundRmsLevelDifference'], 0)
         self.assertTrue(np.array_equal(np.asarray(result), source))
 
         source[::2, :, :3] += 12

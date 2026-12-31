@@ -1,6 +1,7 @@
 """Convert a static edited GLB and independently check native placement and alpha."""
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -11,7 +12,7 @@ from growth_ar_derivative import (alpha_inventory, alpha_shader_inventory,
                                   geometry_inventory, verify_geometry, sha)
 from growth_stages import meshes, reset_and_import, run_converter
 from native_vertex_colors import verify_native_vertex_colors
-from native_material_audit import audit_materials, read_glb, shader_value
+from native_material_audit import audit_materials, audit_pbr_binding, describe_pbr, read_glb, UnsupportedMaterial
 from native_normal_repair import repair_zero_normals
 from triangle_roundtrip import match_triangles
 from pxr import Usd, UsdGeom, UsdShade
@@ -32,14 +33,17 @@ def triangle_corners(points, triangles):
 
 def audit_scalar_material(source, output):
     """Verify a single assigned, texture-free metallic-roughness surface."""
-    doc, _ = read_glb(source)
+    doc, binary = read_glb(source)
     primitives = [primitive for mesh in doc.get('meshes', []) for primitive in mesh['primitives']]
     used = {primitive.get('material') for primitive in primitives}
-    if len(used) != 1 or None in used or any('COLOR_0' in primitive['attributes'] for primitive in primitives):
+    if (len(used) != 1 or None in used or any('COLOR_0' in primitive['attributes'] or primitive.get('extensions') for primitive in primitives) or
+            any(doc.get(key) for key in ('extensions','extensionsUsed','extensionsRequired'))):
         return None
-    material = doc['materials'][next(iter(used))]
-    pbr = material.get('pbrMetallicRoughness', {})
-    if material.get('extensions') or any(key.endswith('Texture') for key in material) or any(key.endswith('Texture') for key in pbr):
+    try:
+        description = describe_pbr(doc, binary, next(iter(used)))
+    except UnsupportedMaterial:
+        return None
+    if description[2]:
         return None
     stage = Usd.Stage.Open(str(output))
     if not stage:
@@ -50,45 +54,8 @@ def audit_scalar_material(source, output):
     bindings = [UsdShade.MaterialBindingAPI(mesh.GetPrim()).ComputeBoundMaterial()[0] for mesh in meshes]
     if not bindings or not all(bindings) or len({str(binding.GetPath()) for binding in bindings}) != 1:
         raise RuntimeError('Scalar surface lost its expected shared material binding.')
-    if any(bool(mesh.GetDoubleSidedAttr().Get()) != bool(material.get('doubleSided', False)) for mesh in meshes):
-        raise RuntimeError('Scalar surface double-sided state changed.')
-    surface, _, _ = bindings[0].ComputeSurfaceSource()
-    if not surface or surface.GetIdAttr().Get() != 'UsdPreviewSurface':
-        raise RuntimeError('Scalar material lost its USD Preview Surface.')
-    color = pbr.get('baseColorFactor', [1, 1, 1, 1])
-    alpha_mode = material.get('alphaMode', 'OPAQUE')
-    expected = {'diffuseColor': color[:3], 'metallic': pbr.get('metallicFactor', 1),
-                'roughness': pbr.get('roughnessFactor', 1), 'opacity': 1 if alpha_mode == 'OPAQUE' else color[3],
-                'opacityThreshold': material.get('alphaCutoff', .5) if alpha_mode == 'MASK' else 0,
-                'emissiveColor': material.get('emissiveFactor', [0, 0, 0])}
-    values = {}
-    for name, target in expected.items():
-        shader_input = surface.GetInput(name)
-        if shader_input and shader_input.GetConnectedSource():
-            raise RuntimeError('Unexpected texture connection on scalar ' + name)
-        # Blender omits zero emissive and zero alpha cutoff inputs. Require
-        # authored values for the four primary edited PBR inputs.
-        defaults = {'emissiveColor': [0, 0, 0], 'opacityThreshold': 0}
-        actual = shader_value(surface, name, defaults.get(name))
-        if actual is None:
-            raise RuntimeError('Native scalar material is missing ' + name)
-        if isinstance(target, list):
-            actual = list(actual)
-            matches = len(actual) == len(target) and all(abs(a - b) <= 1e-6 for a, b in zip(actual, target))
-        else:
-            actual = float(actual)
-            matches = abs(actual - target) <= 1e-6
-        if not matches:
-            raise RuntimeError('Native scalar material changed ' + name)
-        values[name] = actual
-    normal = surface.GetInput('normal')
-    if normal and normal.GetConnectedSource():
-        raise RuntimeError('Unexpected normal texture on scalar material.')
-    if abs(float(shader_value(surface, 'clearcoat', 0))) > 1e-6 or int(shader_value(surface, 'useSpecularWorkflow', 0)) != 0:
-        raise RuntimeError('Native scalar material introduced a different surface model.')
-    return {'status': 'verified-scalar-bindings', 'material': str(bindings[0].GetPath()),
-            'meshCount': len(meshes), 'values': values, 'alphaMode': alpha_mode,
-            'opticalAppearance': 'unverified', 'devicePlayback': 'unverified'}
+    with zipfile.ZipFile(output) as archive:
+        return audit_pbr_binding(archive, bindings[0], meshes, description)
 
 
 def main(source, output, receipt):
@@ -106,6 +73,8 @@ def main(source, output, receipt):
         materials = audit_scalar_material(source, output) or materials
     if materials['status'] == 'failed':
         raise RuntimeError('Native material binding failed verification: ' + materials.get('reason', 'unknown failure'))
+    if materials['status'] not in ('verified-texture-bindings', 'verified-scalar-bindings'):
+        raise RuntimeError('Mobile AR material verification is incomplete: ' + materials.get('reason', 'unsupported material evidence') + '. GLB and PNG exports remain available for review.')
     colors = verify_native_vertex_colors(source, output)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if 'FINISHED' not in bpy.ops.wm.usd_import(filepath=str(output)):

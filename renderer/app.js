@@ -275,19 +275,16 @@ $('gen').addEventListener('click', async () => {
     log('Done.');
     $('saved').innerHTML = '';
     const line = document.createElement('div');
-    const tag = data.optimized ? 'optimized' : 'raw';
+    const tag = data.optimized ? 'exact compression' : 'full-detail original';
     line.textContent = `Saved ${data.fileName} (${data.sizeKb} KB, ${tag}) to:`;
     const pathEl = document.createElement('code');
     pathEl.textContent = data.path;
     $('saved').append(line, pathEl, document.createElement('br'));
-    if (data.optimized && data.stats) {
+    if (data.optimized && data.delivery) {
       const s = document.createElement('div');
       s.style.color = 'var(--muted)';
       s.style.fontSize = '11px';
-      s.textContent =
-        `Optimized ${data.stats.before.triangles.toLocaleString()} → ` +
-        `${data.stats.after.triangles.toLocaleString()} tris, ` +
-        `${Math.round(data.stats.before.bytes / 1024)} → ${Math.round(data.stats.after.bytes / 1024)} KB.`;
+      s.textContent = `${Math.round(data.delivery.sourceBytes / 1024)} → ${Math.round(data.delivery.candidateBytes / 1024)} KB, full detail retained.`;
       $('saved').append(s);
     }
     const reveal = document.createElement('a');
@@ -301,21 +298,21 @@ $('gen').addEventListener('click', async () => {
     edit.textContent = 'Edit model';
     edit.addEventListener('click', () => morphivController.openGenerated(data, prompt));
     $('saved').append(document.createTextNode(' '), edit);
-    // Preview from the returned (optimized) bytes — parsed in-renderer, meshopt-decoded.
+    // Preview the full-detail returned GLB, decoding exact compression when used.
     showModelFromBytes(data.glbBytes);
     selectedModelPath = data.path; // so the Library highlights the just-made model
     refreshLibrary(); // the new model appears at the top of the Library list
 
     // PATH 1 — auto-export USDZ next to the just-saved GLB (fail gracefully; never crash a success).
     try {
-      log('Exporting USDZ …');
+      log('Exporting a USDZ preview…');
       const usdzBytes = await glbBytesToUsdz(data.glbBytes);
       const { usdzPath } = await api.saveUsdz(usdzBytes, data.path);
-      log('USDZ saved. In Finder, press Space to Quick Look it, or AirDrop to iPhone for AR.');
+      log('USDZ preview saved. Use Model Editor → Mobile AR for native verification.');
       const u = document.createElement('div');
       u.style.fontSize = '11px';
       u.style.marginTop = '4px';
-      u.textContent = 'Also saved ' + usdzPath.split('/').pop() + ' (USDZ).';
+      u.textContent = 'Also saved ' + usdzPath.split('/').pop() + ' (USDZ preview).';
       $('saved').append(u);
     } catch (usdzErr) {
       log('USDZ export skipped: ' + (usdzErr?.message || usdzErr));
@@ -537,7 +534,7 @@ async function refreshLibrary() {
     // PATH 2 — per-item USDZ export. Reads the GLB bytes, converts, saves next to the .glb.
     const usdzBtn = document.createElement('button');
     usdzBtn.className = 'ghost small';
-    usdzBtn.textContent = 'Export USDZ';
+    usdzBtn.textContent = 'USDZ preview';
     usdzBtn.addEventListener('click', async (ev) => {
       ev.stopPropagation();
       const label = usdzBtn.textContent;
@@ -548,9 +545,9 @@ async function refreshLibrary() {
         const usdzBytes = await glbBytesToUsdz(glbBytes);
         const { usdzPath } = await api.saveUsdz(usdzBytes, m.path);
         log(
-          'USDZ saved: ' +
+          'USDZ preview saved: ' +
             usdzPath.split('/').pop() +
-            ' — in Finder press Space to Quick Look, or AirDrop to iPhone for AR.',
+            ' — use Model Editor → Mobile AR for native verification.',
         );
         api.revealModel(usdzPath).catch(() => {}); // offer Reveal in Finder
       } catch (e) {

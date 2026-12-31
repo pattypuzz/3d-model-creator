@@ -865,12 +865,12 @@ export function createMorphivEditor(api, showTab) {
   on('sculpt-apply', () => { try { if (!sculptPoint || sculptPoint.id !== selectedId) throw new Error('Click a point on the selected mesh first.'); apply({ kind: 'sculpt', target: selectedId, center: sculptPoint.center, radius: numeric('sculpt-radius'), strength: numeric('sculpt-strength') }); } catch (error) { notice(errorMessage(error), true); } });
   on('copy-model', async () => {
     if (!state) return;
-    const { bounds, components, materials, warnings, triangles } = state.preview;
+    const { bounds, components, materials, animations, warnings, triangles } = state.preview;
     const description = JSON.stringify({
       document: state.document,
-      bounds, components, materials, warnings, triangles,
+      bounds, components, materials, animations, warnings, triangles,
       editPlanInstructions: {
-        format: 'Return JSON containing expectedRevision equal to document.revision and operations as an array. Use existing component or material IDs. An entire plan applies atomically.',
+        format: 'Return JSON containing expectedRevision equal to document.revision and operations as an array. Use existing component, material or animation IDs. An entire plan applies atomically.',
         units: 'Meters, local transform coordinates; xyzw normalized quaternions; linear RGBA colors.',
         operations: [
           { kind: 'set-transform', target: 'component ID', translation: '[x,y,z] optional', rotation: '[x,y,z,w] optional', scale: '[x,y,z] optional; positive absolute scale' },
@@ -879,7 +879,8 @@ export function createMorphivEditor(api, showTab) {
           { kind: 'sculpt', target: 'mesh component ID', center: '[x,y,z] local point', radius: 'positive meters', strength: 'signed radial displacement in meters' },
           { kind: 'uv-transform', target: 'mesh component ID', offset: '[u,v]', scale: '[u,v], nonzero' },
           { kind: 'material', target: 'material ID', color: '[r,g,b,a] optional 0..1', roughness: 'optional 0..1', metallic: 'optional 0..1' },
-          { kind: 'rename', target: 'component or material ID', name: 'new name' },
+          { kind: 'rename', target: 'component, material or animation ID', name: 'new name' },
+          { kind: 'set-animation-duration', target: 'animation ID', seconds: 'positive absolute duration in seconds; retain all keyframe values and proportional timing' },
           { kind: 'group', id: 'new unique group ID', name: 'group name', targets: ['source root IDs'] },
           { kind: 'ungroup', id: 'existing group ID' },
           { kind: 'remove-source', target: 'source root ID; remove from the current scene while retaining the immutable source for undo' },

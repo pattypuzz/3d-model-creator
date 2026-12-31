@@ -19,6 +19,21 @@ const AR_RECIPE='growth-ar-compatibility-v1';
 const LOD_RECIPE='growth-lod-maple-moderate-v1';
 const lodViews=['0','90','180','270','native'];
 
+function observationDocumentation(observation) {
+  const data=observation.documentation;
+  if (!data) return ' · No documented specimen measurements or planting history.';
+  const measured=data.dimensions;
+  const range=value=>value?`${value.minimum}–${value.maximum} ${measured.unit}`:'unknown';
+  const fields=[data.specimenId?`Specimen ${data.specimenId}`:'Specimen unknown',
+    data.observedOn?`Observed ${data.observedOn}`:'Date unknown', data.plantedOn?`Planted ${data.plantedOn}`:'Planting date unknown',
+    data.plantingStock||'Starting stock unknown',data.stockPropagation||'Propagation unknown',data.site||'Site unknown',
+    data.management||'Management unknown', data.phenology||'Season unknown',data.continuity||'Continuity unknown'];
+  if (measured) fields.push(`${measured.basis} height ${range(measured.height)}, spread ${range(measured.spread)}`,measured.method||'Measurement method unknown',measured.sourceUrl||'Measurement source unknown');
+  else fields.push('No measured dimensions');
+  if(data.plantingSourceUrl)fields.push(data.plantingSourceUrl);
+  return ` · ${fields.join(' · ')}`;
+}
+
 export function createGrowthController(api) {
   let active = false;
   let assets = [];
@@ -410,7 +425,7 @@ export function createGrowthController(api) {
     $('growth-appearance-notes').disabled=busy;
     $('growth-appearance-save').disabled=busy||!appearanceChoice||!photo||reviewedPhotoReady!==photoReviewKey(photo.sha256);
     const verdict=stage()?.appearanceReview;
-    status('growth-appearance-verdict',stage()?.appearanceReviewStale?'Real-photo review is stale. Compare again before approval.':verdict?(verdict.decision==='needs-work'?'Real-photo appearance review: Needs work.':'Real-photo appearance review: Pass · '+(verdict.binding?.stageAgeMatch?'documented stage-age context':'appearance only, age unverified')):references.length?'Real-photo appearance review pending.':'Attach a real photo for appearance review.');
+    status('growth-appearance-verdict',stage()?.appearanceReviewStale?'Real-photo review is stale. Compare again before approval.':verdict?(verdict.decision==='needs-work'?'Real-photo appearance review: Needs work.':'Real-photo appearance review: Pass · '+(verdict.binding?.stageAgeMatch?'photo age label matched; scientific age unverified':'appearance only, age unverified')):references.length?'Real-photo appearance review pending.':'Attach a real photo for appearance review.');
   }
 
   function resetAppearanceChoice() {
@@ -490,7 +505,7 @@ export function createGrowthController(api) {
     evidence.append(summary);
     for (const observation of record.observations) {
       const detail = document.createElement('p');
-      detail.textContent = `${observation.label} · ${observation.convention} · ${observation.context}`;
+      detail.textContent = `${observation.label} · ${observation.convention} · ${observation.context}` + observationDocumentation(observation);
       const source = document.createElement('p');
       source.textContent = observation.ageSourceUrl;
       evidence.append(detail, source);
@@ -591,7 +606,7 @@ export function createGrowthController(api) {
       title.textContent = record.taxon.scientificName + (record.taxon.cultivar ? ' · ' + record.taxon.cultivar : '');
       const match = document.createElement('p');
       const observations = assigned.filter(item=>item.sha256===record.sha256);
-      match.textContent = record.taxonScope==='species-context-only' || !record.exactTaxonMatch ? 'Species context · cultivar identity unverified' : observations.some(item=>item.match==='exact-landscape-age') ? 'Documented elapsed landscape age' : 'Appearance context · stage age unverified';
+      match.textContent = record.taxonScope==='species-context-only' || !record.exactTaxonMatch ? 'Species context · cultivar identity unverified' : observations.some(item=>item.match==='exact-landscape-age') ? 'Elapsed landscape age label · verify measurements and stock' : 'Appearance context · stage age unverified';
       const attribution = document.createElement('p');
       attribution.className = 'muted';
       attribution.textContent = `${record.attribution} · ${record.license}` + (record.usage==='private-visual-review-only' ? ' · private review only' : '');
@@ -601,7 +616,7 @@ export function createGrowthController(api) {
       evidence.append(summary);
       for (const observation of record.observations) {
         const line = document.createElement('p');
-        line.textContent = `${observation.label} · ${observation.convention} · ${observation.context}`;
+        line.textContent = `${observation.label} · ${observation.convention} · ${observation.context}` + observationDocumentation(observation);
         evidence.append(line);
         const source = document.createElement('p');
         source.textContent = observation.ageSourceUrl;

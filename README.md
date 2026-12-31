@@ -110,7 +110,7 @@ models** shortcut appears so you can drop generated assets straight into the HEL
 The **Library** tab browses every `.glb` in the active output folder, newest-first (each shows name,
 relative date, and size; `*.raw.glb` files are tagged **RAW**). Click an item to load it into the same
 3D preview (the bytes are read in the main process and parsed in the renderer with the meshopt decoder
-— no filesystem exposure). Each item has **Reveal in Finder**, **Export USDZ**, and **Delete** (with a
+— no filesystem exposure). Each item has **Reveal in Finder**, **USDZ preview**, and **Delete** (with a
 confirm; deletes are guarded to the active output folder). The list stays **live**: the main process watches the active
 output folder (`fs.watch`, debounced) and the Library updates automatically whenever it changes on
 disk — including models added from **outside** the app (e.g. a CLI generation) — with no manual
@@ -119,12 +119,10 @@ refresh. It also refreshes after a new generation, when you change the output fo
 
 ### USDZ export (Quick Look / iOS AR)
 
-Every generation also writes a **`.usdz`** next to the `.glb` (same dir + stem), and any Library item
-can be exported on demand with **Export USDZ**. Conversion runs in-app via three.js `USDZExporter`
-(no Python, no extra deps). In Finder, press **Space** to preview the `.usdz` in Quick Look, or AirDrop
-it to an iPhone/iPad to view it in AR. The `.usdz` lands in the watched output folder, so it shows up
-in the Library automatically. (USDZExporter supports `MeshStandardMaterial` — our Tripo/Rodin GLBs are
-standard PBR with plain PNG textures, which is exactly what it handles.)
+Generation and Library items can save a USDZ preview beside the GLB via three.js `USDZExporter`.
+Use **Model Editor → Mobile AR** for the verified native conversion path. Native publication requires
+supported geometry, opacity and material-binding proof. Optical appearance and device playback still
+require review on the target device.
 
 ---
 
@@ -139,7 +137,7 @@ standard PBR with plain PNG textures, which is exactly what it handles.)
 │  ├─ keyStore.js          # safeStorage (Keychain) encrypt/decrypt of keys.enc
 │  ├─ falClient.js         # @fal-ai/client: upload image to fal storage → subscribe → result
 │  ├─ falModels.js         # Tripo / Rodin / Hunyuan adapters + tolerant GLB-url extraction
-│  ├─ optimize.mjs         # auto-optimize the GLB (simplify + 256px textures + meshopt) — ES module
+│  ├─ optimize.mjs         # explicitly selected research/detail-preserving optimization profiles
 │  ├─ library.js           # list/guard saved models in the output dir (pure; unit-tested)
 │  ├─ version.js           # tiny semver-gt compare for the update-check banner (pure; unit-tested)
 │  ├─ concept.js           # prompt → reference image (picks an available provider)
@@ -168,17 +166,18 @@ standard PBR with plain PNG textures, which is exactly what it handles.)
 - The preview never loads a GLB by file path. The main process reads the GLB bytes and sends them to
   the renderer over IPC, which parses them with `GLTFLoader.parse(...)` — no filesystem exposure.
 
-## Auto-optimize (every generation)
+## Full-detail generation and recovery
 
-Raw fal/Tripo output is huge (e.g. ~286k triangles / ~8.5 MB) and unusable for a real-time map. After
-each successful generation the app automatically runs an in-process optimize pass with
-`@gltf-transform` — **simplify** (meshopt, error ≈ 0.0015), **textures resized to 256px**, then
-**`EXT_meshopt_compression`** — typically landing around ~2k triangles / ~44 KB with no visible
-quality loss. The **optimized** GLB is the one previewed and saved. A "Also keep the raw GLB" checkbox
-additionally writes the unoptimized file as `<name>.raw.glb` (off by default).
+The Generate tab selects a smaller exact-compression GLB only when the delivery compiler verifies the
+decoded streams and keeps the embedded textures. Otherwise the original GLB is saved. The default
+checked raw-source option also saves the provider original beside a compressed output. The Model Editor
+imports that original when available. Reduced geometry and textures require separate visual evidence.
+Exact-compressed files require a compatible Meshopt decoder.
 
-Because the optimized GLB uses `EXT_meshopt_compression` (+ vertex quantization), the renderer wires
-`GLTFLoader.setMeshoptDecoder(MeshoptDecoder)` — without that, the optimized model won't preview.
+Both Generate and Model Editor keep local request receipts. An interrupted known request resumes for
+the same input, including after a scene revision change. A submission without a confirmed provider
+request ID is held for review of the provider history. Successfully downloaded bytes are kept in the
+local recovery folder if publication fails. No automatic second paid POST is issued.
 
 ## Verify without launching
 
@@ -258,6 +257,8 @@ node --test scripts/validate-age-photos.test.cjs scripts/growth-photos.test.cjs 
 For ShareAlike photos, record the exact license as `CC-BY-SA-3.0` or `CC-BY-SA-4.0`. Growth Studio retains the license, attribution and evidence URL and marks these images `private-visual-review-only`. Importing a photo does not authorize redistribution.
 
 Schema 1 uses `references[]` with a local image filename, exact `taxon` (`grain`, `scientificName`, and `cultivar` when applicable), `sourceUrl`, `attribution`, `license`, `licenseEvidenceUrl`, `sha256`, and `observations[]`. Each observation records its age `convention`, `label`, `ageYears` (null for appearance-only), `appearance`, `ageSourceUrl`, and `context`. Biological age, age after landscape planting, and nursery stock age are distinct conventions. The validator checks local image hashes and metadata, rejects duplicate bytes and paths escaping the reference directory, and retains unconfirmed licenses for private visual review. Passing validation requires human review of photographic age, taxon and permissions. Species references cannot establish exact cultivar identity. Reference images are held locally for visual review under the stated source terms; the tool does not authorize further image use.
+
+To support a timed stage, include `observation.documentation` with a stable specimen ID, observation and planting dates, planting-source URL, starting stock, propagation, site, management, phenology, continuity and documented measured dimensions. Dimensions record `unit`, height and spread ranges (`minimum`, `maximum`), source URL, measurement basis and method. Older photo records remain available as context. A repeated stage requires distinct dated observations of the same plant or renewing colony in compatible seasonal conditions. A visual approval never certifies the scientific age trajectory.
 
 #### Local packaged app QA
 

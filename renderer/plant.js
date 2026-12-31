@@ -178,20 +178,27 @@ export function createPlantController(api, navigate){
     const parent=candidate.parentVersionId?asset.versions.find(v=>v.versionId===candidate.parentVersionId):candidate;
     if(!parent){status('plant-evidence','The exact parent version is unavailable.');return;}
     const isCandidate=candidate.versionId!==parent.versionId;
+    const baseline=candidate.recipe==='detail'&&asset.versions.find(v=>v.versionId===candidate.evidence?.comparisonBaselineVersionId&&
+      v.recipe==='upscale'&&v.parentVersionId===parent.versionId&&v.parentSha256===parent.sha256&&v.sha256===candidate.evidence?.baselineSha256);
+    if (candidate.recipe==='detail'&&candidate.evidence?.baselineSha256&&!baseline) {
+      status('plant-evidence','The same-resolution reference could not be verified. Recreate the detail candidate before reviewing it.');
+      return;
+    }
+    const beforeVersion=baseline||parent;
     const savedDecision=asset.decisions.findLast(d=>d.versionId===candidate.versionId&&d.action!=='rollback');
     const needsBase=isCandidate&&baseReviewRequired(asset,candidate);
     const needsNewAcceptance=savedDecision?.action==='accept'&&(candidate.versionId!==asset.acceptedVersionId||(needsBase&&!baseConfirmed(asset,candidate)));
     const decision=needsNewAcceptance?null:savedDecision;
     status('plant-identity',`${asset.plantName||asset.name}${asset.generatedCutout&&asset.botanicalName?' · '+asset.botanicalName:''}${asset.catalogAssetId?' · '+asset.catalogAssetId:asset.generatedCutout&&asset.catalogRecordId?' · '+asset.catalogRecordId:''}`);
-    status('plant-before-label',`Before · ${labelVersion(parent)}`);
+    status('plant-before-label',baseline?'Before · Standard upscale':`Before · ${labelVersion(parent)}`);
     status('plant-after-label',isCandidate?`After · ${labelVersion(candidate)}`:'After · no new candidate');
     applyBackground();
     status('plant-evidence','Loading verified versions…');
     try{
-      const [before,after]=await Promise.all([api.plantReadVersion(asset.assetId,parent.versionId),isCandidate?api.plantReadVersion(asset.assetId,candidate.versionId):null]);
+      const [before,after]=await Promise.all([api.plantReadVersion(asset.assetId,beforeVersion.versionId),isCandidate?api.plantReadVersion(asset.assetId,candidate.versionId):null]);
       if(current!==epoch)return;
       if(asset.kind==='cutout'){
-        const pending=[image($('plant-before'),before,'Parent plant cutout')];
+        const pending=[image($('plant-before'),before,baseline?'Same-resolution standard upscale':'Parent plant cutout')];
         if(isCandidate)pending.push(image($('plant-after'),after,'Candidate plant cutout'));
         else $('plant-after').appendChild(element('p','Create a candidate to compare.'));
         await Promise.all(pending);
@@ -252,8 +259,14 @@ export function createPlantController(api, navigate){
       if(current!==epoch)return;
       const state=decision ? `Saved decision: ${decision.action==='accept'?'Use candidate':'Keep current'}.` : 'Inspect both views before choosing a decision.';
       savedChoice=decision?.action||null;
-      const resolution = ['upscale','detail'].includes(candidate.recipe) && candidate.evidence?.dimensions && candidate.evidence?.sourceDimensions ? `Resolution ${candidate.evidence.sourceDimensions.join(' × ')} → ${candidate.evidence.dimensions.join(' × ')}. ${candidate.recipe==='detail'?'Learned detail is estimated. Keep current if the appearance does not improve. ':'Local resampling preserves source opacity at the new scale. '}` : '';
-      status('plant-evidence',isCandidate?`Compared ${labelVersion(parent)} → ${labelVersion(candidate)}. ${resolution}${candidate.evidence?.preservedNonJsonChunksSha256?'Binary geometry and non-material data preserved. ':''}${state}`:'Original version verified.');
+      const comparison = candidate.evidence?.sourceSupportedDetail?.detailComparison;
+      let detailMessage = 'Learned detail is estimated. Keep current if the appearance does not improve. ';
+      if (comparison?.status === 'pixel-identical-to-baseline') detailMessage = 'Learned detail is identical to the standard upscale. Use the original when extra resolution is unnecessary. ';
+      else if (comparison?.status === 'measurable-detail-change-review-required') {
+        detailMessage = `Compared with standard upscale, ${(comparison.changedForegroundFraction*100).toFixed(1)}% of plant pixels changed. Compare the leaf detail at full zoom before approval. `;
+      }
+      const resolution = ['upscale','detail'].includes(candidate.recipe) && candidate.evidence?.dimensions && candidate.evidence?.sourceDimensions ? `Resolution ${candidate.evidence.sourceDimensions.join(' × ')} → ${candidate.evidence.dimensions.join(' × ')}. ${candidate.recipe==='detail'?detailMessage:'Local resampling preserves source opacity at the new scale. '}` : '';
+      status('plant-evidence',isCandidate?`Compared ${baseline?'standard upscale at the same resolution':labelVersion(parent)} → ${labelVersion(candidate)}. ${resolution}${candidate.evidence?.preservedNonJsonChunksSha256?'Binary geometry and non-material data preserved. ':''}${state}`:'Original version verified.');
       $('plant-keep').disabled=!isCandidate||Boolean(decision)||candidate.versionId===asset.acceptedVersionId;
       baseCandidateEligible=isCandidate&&!decision;
       $('plant-accept').disabled=!baseCandidateEligible||(baseNeedsConfirmation&&!baseApprovalReady());

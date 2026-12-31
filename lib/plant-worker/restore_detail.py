@@ -43,9 +43,25 @@ def restore_detail(original, edited):
     if not np.all(delta[..., 0] == delta[..., 1]) or not np.all(delta[..., 1] == delta[..., 2]):
         raise ValueError('Learned detail changed source RGB channel differences.')
     changed = int(np.count_nonzero(np.any(result[..., :3] != source[..., :3], axis=2)))
+    foreground = alpha > 0
+    # Compare at identical resolution against the source/resampling baseline.
+    # These are descriptive diagnostics, not a perceptual or botanical pass.
+    magnitude = np.abs(delta[..., 0][foreground]).astype(np.float32)
+    foreground_count = int(magnitude.size)
+    changed_fraction = changed / foreground_count if foreground_count else 0.0
+    levels = float(np.sqrt(np.mean(magnitude ** 2))) if foreground_count else 0.0
+    visible_delta_fraction = float(np.count_nonzero(magnitude >= 4) / foreground_count) if foreground_count else 0.0
     return Image.fromarray(result, 'RGBA'), {
         'alphaExact': True, 'edgeExact': True, 'dimensions': list(original.size),
         'method': 'Source-supported same-polarity AI luminance detail, maximum 8 levels, 3px opaque interior only',
         'detailIsEstimated': True, 'minimumSourceDetail': 1.5, 'maximumLearnedRgbBlend': .65,
         'changedPixels': changed,
+        'detailComparison': {
+            'status': 'measurable-detail-change-review-required' if changed else 'pixel-identical-to-baseline',
+            'foregroundPixels': foreground_count,
+            'changedForegroundFraction': changed_fraction,
+            'foregroundRmsLevelDifference': levels,
+            'foregroundFractionAtLeastFourLevels': visible_delta_fraction,
+            'appearanceImprovement': 'unverified',
+        },
     }

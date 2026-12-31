@@ -48,6 +48,8 @@ Example of a source and its addressable components and materials, as accepted by
 
 The example hash is a placeholder. Importers calculate the actual SHA-256 from the original GLB bytes and inventory the corresponding source nodes and materials. Every source contains a synthetic `sourceId:root` component with a null parent and node index. Real components have IDs `sourceId:n<nodeIndex>` keyed by original glTF node index and parent IDs within the same source. The component's `mesh` flag records whether that node directly references a mesh. Materials use `sourceId:m<index>`. Original indices establish stable identity even when two node labels are identical, and node renames never change IDs. The parent hierarchy must reach the synthetic root and cannot contain cycles.
 
+Animated sources also include an optional `animations` array. Each clip has `id` (`sourceId:a<index>`), original `index`, `name`, `durationSeconds`, and `channels`. A channel identifies its `target` component ID, glTF `path` (`translation`, `rotation`, `scale`, or `weights`), `interpolation`, `keyframes`, `startSeconds`, and `endSeconds`. The clip duration is the latest channel timestamp, measured from playback time zero. The materialized animation inventory exposes the current clip names and timing; the source inventory remains the exact original binding. Earlier v1 archives can omit this array and retain their original revisions. An animation edit through the workspace or CLI attaches the verified original inventory in the same atomic revision as the edit.
+
 Provenance is a bounded map of primitive JSON values. Record source attribution, origin, identity or age review states, and explicit holds from an existing trusted source record. Owner descriptions and AI-edited names are labels. A semantic revision validates structure and content integrity. Establishing authorship, botanical identity, scientific age, suitability, or approval requires separate evidence and review.
 
 ## Typed operation vocabulary
@@ -60,7 +62,8 @@ Provenance is a bounded map of primitive JSON values. Record source attribution,
 | `sculpt` | Mesh-bearing component | `center` (3 local coordinates), `radius` (positive meters), `strength` (signed local displacement in meters). |
 | `uv-transform` | Mesh-bearing component | `offset` (2 UV coordinates), `scale` (2 nonzero signed factors). |
 | `material` | Source material | One or more of `color` (4 linear RGBA values), `roughness`, `metallic` (each 0 through 1). |
-| `rename` | Component, source root, or material | `name` (new display label). |
+| `rename` | Component, source root, material, or animation | `name` (new display label). |
+| `set-animation-duration` | Animation clip | `seconds` (positive absolute playback duration, from 0 to the latest keyframe). |
 | `remove-source` | Source root | Removes the object from the active scene; original source and prior edits remain recoverable. |
 | `group` | Source root IDs | Unique `id`, `name`, `targets` (array of source root IDs). |
 | `ungroup` | Active group ID | `id`. |
@@ -79,6 +82,8 @@ Example recipe proposals:
 ```
 
 A transform replaces the specified local translation, rotation, or scale. Height is measured from the source root’s world-space vertex bounds. The height operation scales uniformly and places the bottom at world Y=0. A bend moves vertices along the selected local X or Z axis, with quadratic displacement from zero at the mesh bottom to `amount` at its top. Sculpt expands or contracts geometry radially from the local brush center, with smooth falloff to zero at the radius. UV transforms apply to all present texture-coordinate sets. A mesh operation is only addressable on a node that directly owns a mesh. Consumers must evaluate actual rendering compatibility when they materialize the document. The materializer isolates shared mesh data for geometry edits. Geometry deformation rejects animated, skinned, morphed, or non-triangle meshes and sculpt operations that fold or collapse the local geometry. Height editing requires static vertex geometry, and transforms cannot overwrite an animated node’s controlled transform. Unsupported source extensions and alternate scenes are rejected at import. Schema validation establishes the validity of the typed recipe, while the materializer verifies the source hash and inventory against the actual file and determines whether all requested edits can safely be rendered. Exact source bytes remain independently restorable even when a delivery export is modified.
+
+Clip duration editing scales every channel's timestamps proportionally, preserving relative timing, leading delay, target nodes, paths, keyframe values, and interpolation within the Float32 glTF representation. Cubic spline derivatives are adjusted by the ratio of original to retimed segment duration to preserve the curve as defined in the [glTF 2.0 specification, Appendix C.5](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#interpolation-cubic). This accounts for timestamp rounding. The materializer isolates accessors shared with other clips and rejects zero-duration clips, unsupported sampler layouts, or timing and tangent changes outside Float32 precision. When a plan contains animation edits, the complete plan is materialized before publishing; the prior semantic document and source are recoverable by undo or archive restore.
 
 ## Programmatic workflow
 
@@ -110,13 +115,13 @@ Canonical JSON uses lexicographically sorted object keys, preserves array order,
 
 IDs consist of ASCII letters, digits, underscore, period, or hyphen, begin with a letter or digit, and are limited to 128 characters. Reserved object property names are prohibited. Names are nonblank and limited to 512 characters, and descriptions to 16,384 characters. A document allows up to 510 sources, 100,000 components and 100,000 materials across those sources, 10,000 operations, and 32 MiB of canonical JSON. Each provenance map permits up to 32 safe keys, with string values up to 4,096 characters, finite numbers, booleans, and null. Nested provenance objects and unrecognized fields are rejected.
 
-Numeric operations require finite values. Translation and sculpt center components are bounded by ±100,000 meters. Positive transform scales and heights are restricted to 0.000001–10,000. UV scale magnitudes and offsets are bounded by 10,000, with a minimum scale magnitude of 0.000001. The bend displacement is bounded by ±1,000 meters. Sculpt radius is 0.000001–1,000 meters and strength is ±1,000 meters. Quaternion magnitude must be within 0.000001 of one. These are storage validation limits. Rendering may impose narrower limits for a specific source.
+Numeric operations require finite values. Translation and sculpt center components are bounded by ±100,000 meters. Positive transform scales and heights are restricted to 0.000001–10,000. UV scale magnitudes and offsets are bounded by 10,000, with a minimum scale magnitude of 0.000001. The bend displacement is bounded by ±1,000 meters. Sculpt radius is 0.000001–1,000 meters and strength is ±1,000 meters. Quaternion magnitude must be within 0.000001 of one. Animation duration edits accept 0.000001–100,000 seconds. These are storage validation limits. Rendering may impose narrower limits for a specific source.
 
 ## Creator and command-line authoring
 
 The **Model Editor** exposes scene objects, physical dimensions, transform controls, local mesh bend/sculpt, UV placement, materials, source groups, undoable object removal, undo/redo and revision-aware AI instructions. Source groups organize related objects. Each member remains independently editable. The editor uses local source GLBs, managed catalog GLBs, and raw prompt-generated candidates when the configured provider is available. Catalog and original source files are read-only.
 
-Open Object details & advanced → AI edit instructions to copy the current document, physical bounds, component/material inventory and operation vocabulary. Paste a JSON object with `expectedRevision` and `operations`. The editor validates the complete plan and materializes the result before publishing any change. Stale or invalid plans leave the previous model and history available.
+Open Object details & advanced → AI edit instructions to copy the current document, physical bounds, component/material/animation inventory and operation vocabulary. Paste a JSON object with `expectedRevision` and `operations`. The editor validates the complete plan and materializes the result before publishing any change. Stale or invalid plans leave the previous model and history available. Animation clip rename and duration edits are available through these typed plans and the CLI; the Model Editor viewport continues to show the base pose.
 
 An agent may work with the same protocol outside Electron:
 
@@ -139,7 +144,7 @@ The editor caps total input bytes and its materialized master at 256 MiB. It rej
 Run the semantic, materializer, workspace and CLI tests together:
 
 ```sh
-node --test scripts/morphiv-semantic.test.cjs scripts/morphiv-model.test.mjs scripts/morphiv-workspace.test.mjs
+node --test scripts/morphiv-semantic.test.cjs scripts/morphiv-model.test.mjs scripts/morphiv-workspace.test.mjs scripts/morphiv-animation-authoring.test.mjs
 npm run check
 ```
 

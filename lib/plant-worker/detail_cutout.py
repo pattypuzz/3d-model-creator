@@ -93,6 +93,7 @@ def detail(source, output, weights):
             'generativeDetail': True, 'detailIsEstimated': True, 'maximumLearnedRgbBlend': .65,
             'learnedRgbMinimumOpacity': 1, 'inferenceSeconds': round(elapsed, 3),
             'sourceSupportedDetail': detail_evidence,
+            'baselineSha256': hashlib.sha256(baseline_path.read_bytes()).hexdigest(),
             'baselineAlphaPreservedExactly': True, 'sourceSha256': hashlib.sha256(source.read_bytes()).hexdigest()}
 
 
