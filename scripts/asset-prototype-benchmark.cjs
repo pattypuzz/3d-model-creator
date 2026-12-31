@@ -172,6 +172,25 @@ async function main() {
       writeReport(report);
     }
   }
+  if (flags.includes('--detail')) {
+    const {optimizeGlb}=await import('../lib/optimize.mjs');
+    report.methods.detail='Opt-in conservative optimizer: preserve full texture source, no flatten/join, locked borders and protected animated meshes. Rendered pixel errors measured against original; exact equality is not required for this derivative.';
+    for (const [index,family] of report.families.entries()) {
+      const glbs=family.representations.filter(rep=>rep.format==='glb');
+      const sample=glbs.find(rep=>/mature/i.test(rep.id+' '+JSON.stringify(rep.state)))||glbs[0];
+      if (!sample) continue;
+      const raw=fs.readFileSync(sample.sourcePath);
+      if (hash(raw)!==sample.sourceSha256) throw new Error('Detail source changed since baseline.');
+      const started=performance.now();
+      const optimized=await optimizeGlb(raw,{detailPreserving:true});
+      const file=path.join(output,'family-'+index,sample.outputKey+'-detail.glb');
+      fs.writeFileSync(file,optimized.bytes);
+      sample.detailPreserving={...optimized.after,before:optimized.before,wireBytes:wireBytes(optimized.bytes),
+        optimizationMs:performance.now()-started,detail:optimized.detail};
+      sample.renderFiles.detail=file;
+      writeReport(report);
+    }
+  }
   if (flags.includes('--render') || flags.includes('--render-only')) {
     const run = spawnSync(require('electron'), [path.join(__dirname,'asset-prototype-bench','electron.cjs'),output,...(flags.includes('--render-all') ? ['--render-all'] : [])], {stdio:'inherit'});
     if (run.error || run.status !== 0) throw run.error || new Error(`Rendering exited ${run.status}`);
