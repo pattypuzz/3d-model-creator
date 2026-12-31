@@ -133,3 +133,28 @@ A `.morphiv` archive is a directory containing its content-addressed manifest an
 Exports are explicit derivatives. Desktop/web GLB removes editor-only identity tags while preserving every binary chunk. USDZ requires a supported static triangle scene; the export checks geometry and alpha via a Blender USD round trip, applies source-bound native audits and runs `usdchecker --arkit`. These checks do not establish iPhone rendering or optical quality. The PNG output is an editor viewport capture verified for format and transparency; the source revision and capture SHA-256 are recorded. The archive and master retain full detail; optimization work from the separate research pipeline requires its own visual gates.
 
 The editor caps total input bytes and its materialized master at 256 MiB. It rejects unsupported extensions, alternate scenes, unsafe resources, invalid graph topology and oversized data. Geometry editing is local and non-destructive. Existing animations are preserved by compatible GLB imports; editing animated/deformed geometry and static USDZ export of animations are intentionally gated. Physical-device realism and scientific identities/ages require separate evidence.
+
+## Reproducible acceptance checks
+
+Run the semantic, materializer, workspace and CLI tests together:
+
+```sh
+node --test scripts/morphiv-semantic.test.cjs scripts/morphiv-model.test.mjs scripts/morphiv-workspace.test.mjs
+npm run check
+```
+
+After packaging and signing the exact candidate, run the actual Electron workflow with an isolated profile and the original, real embedded plant GLB:
+
+```sh
+node scripts/morphiv-packaged-qa.cjs '/path/to/3D Model Creator.app/Contents/MacOS/3D Model Creator' /path/to/isolated-output /path/to/real-plant.glb /path/to/screenshots
+```
+
+The walkthrough must exercise real import, revision and source hashes, actual vertex changes, atomic AI plan acceptance/rejection, archive reopening, layout of all ten navigation buttons at both viewport sizes, unclipped viewport pixels after dimension and transform edits, normal object selection and group movement, source removal and keyboard undo/redo, standard GLB reimport, transparent PNG output, live read-only catalog import, and native AR conversion when its runtime is available. The launched ASAR digest binds the walkthrough to the actual signed candidate. A native verification refusal is recorded separately from a successful conversion. Run the existing full-app regression workflow against the same package. Inspect the actual screenshots, including the original symptom and corrected owner-visible result, before approving either UX or geometry.
+
+For an actual scalar PBR GLB and its exported USDZ, the native test additionally rejects a deliberately changed roughness using the same converted USDZ:
+
+```sh
+/path/to/Blender -b --python-exit-code 7 --python scripts/morphiv-native-scalar.test.py -- /path/to/master.glb /path/to/model.usdz
+```
+
+This checks actual scalar material bindings; texture and optical fidelity require their respective independent audits and physical-device review. No visual or scientific acceptance follows from a green code-only test.
