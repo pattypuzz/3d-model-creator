@@ -222,13 +222,14 @@ def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
     direct_ground = set()
     dependent_offsets = {}
     source_gaps = {}
+    witnesses = {}
     for part in parts:
         if part['label'] != 'foliage':
             continue
         index = part['index']
         low = part['lo']
-        parent, _ = nearest(tree, lookup, [low])
-        if low.z - anchor.z <= ground_cap:
+        parent, basal_distance = nearest(tree, lookup, [low])
+        if low.z - anchor.z <= ground_cap and basal_distance <= ATTACHMENT_LIMIT['douglas-iris'] * height:
             # The leaf itself reaches the source's basal band. Ground its
             # lower end without displacing the blade relative to the clump in XY.
             offset = Vector((0., 0., anchor.z-low.z))
@@ -250,6 +251,7 @@ def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
             offset = hit-low
             source_gaps[index] = gap
         part['attachment'] = parent
+        witnesses[index] = min(part['verts'], key=lambda vertex: (obj.matrix_world @ vertex.co).z)
         dependent_offsets[index] = offset
         assigned[parent].append(part)
     # Restrict the scenario to productive, near-ground groups. Use source
@@ -280,7 +282,10 @@ def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
         if index in chosen or index in direct_ground:
             ground_gaps.append(abs(low.z-anchor.z))
         else:
-            _, _, _, gap = actual_surfaces[part['attachment']].find_nearest(low)
+            witness = obj.matrix_world @ witnesses[index].co
+            _, _, _, gap = actual_surfaces[part['attachment']].find_nearest(witness)
+            if witness.z-low.z > CONTACT_EPSILON_M:
+                raise RuntimeError('Douglas iris retained contact is not at the foliage lower end.')
             attachment_gaps.append(gap if gap is not None else math.inf)
     if max(ground_gaps + attachment_gaps, default=0.) > CONTACT_EPSILON_M:
         raise RuntimeError('Douglas iris retained basal contact failed on actual geometry.')
