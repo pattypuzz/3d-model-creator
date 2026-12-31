@@ -2,10 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { compileGeometryDelivery } from '../lib/geometryDelivery.mjs';
+import { exportMorphiv } from '../lib/morphivExport.mjs';
 
 const require = createRequire(import.meta.url);
 const sharp = require('sharp');
@@ -95,6 +99,66 @@ test('exact delivery decodes identical indexed attributes, animation, control an
   assert.equal(after.getRoot().listAnimations()[0].listChannels()[0].getTargetPath(), 'translation');
   assert.equal(after.getRoot().listMaterials()[0].getAlphaCutoff(), 0.31);
   assert.deepEqual(Buffer.from(after.getRoot().listTextures()[0].getImage()), source.image);
+});
+
+test('desktop export publishes a verified compact companion and preserves the primary GLB', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'morphiv-compact-export-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const source = await fixture({ animated: true, blend: true });
+  const snapshot = bytes => ({ document: { revision: 'fixture-revision' }, preview: { bytes } });
+  const output = await exportMorphiv(snapshot(source.bytes), directory, 'glb');
+  const ordinary = await fs.readFile(output.path);
+  assert.equal(path.basename(output.path), 'model.glb');
+  const receipt = JSON.parse(await fs.readFile(output.receiptPath, 'utf8'));
+  assert.equal(receipt.output.sha256, hash(ordinary));
+  const compact = receipt.output.evidence.compact;
+  assert.equal(compact.status, 'saved');
+  assert.equal(compact.file, 'model-compact.glb');
+  const reduced = await fs.readFile(path.join(path.dirname(output.path), compact.file));
+  assert.ok(reduced.length < ordinary.length);
+  assert.equal(compact.sourceSha256, hash(ordinary));
+  assert.equal(compact.sha256, hash(reduced));
+  assert.equal(compact.byteSavings, ordinary.length - reduced.length);
+  assert.ok(compact.requiredExtensions.includes('EXT_meshopt_compression'));
+  const [before, after] = await Promise.all([io.readBinary(ordinary), io.readBinary(reduced)]);
+  const decoded = byName(after);
+  for (const [name, accessor] of byName(before)) {
+    assert.deepEqual(raw(decoded.get(name)), raw(accessor), name);
+  }
+  assert.deepEqual(Buffer.from(after.getRoot().listTextures()[0].getImage()), source.image);
+  assert.equal(after.getRoot().listMaterials()[0].getAlphaMode(), 'BLEND');
+  assert.equal(after.getRoot().listAnimations()[0].listChannels()[0].getTargetPath(), 'translation');
+  const tiny = new Document();
+  const buffer = tiny.createBuffer();
+  const positions = tiny.createAccessor().setType('VEC3').setArray(new Float32Array([0,0,0, 1,0,0, 0,1,0])).setBuffer(buffer);
+  const mesh = tiny.createMesh().addPrimitive(tiny.createPrimitive().setAttribute('POSITION', positions));
+  tiny.createScene().addChild(tiny.createNode().setMesh(mesh));
+  const small = await exportMorphiv(snapshot(await io.writeBinary(tiny)), directory, 'glb');
+  assert.equal(small.evidence.compact.status, 'unchanged');
+  await assert.rejects(fs.access(path.join(path.dirname(small.path), 'model-compact.glb')), { code: 'ENOENT' });
+  assert.ok((await fs.stat(small.path)).isFile());
+});
+
+test('failed optional compact write retains the valid ordinary desktop export', async t => {
+  const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'morphiv-compact-write-failure-')));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const source = await fixture();
+  const write = fs.writeFile.bind(fs);
+  t.mock.method(fs, 'writeFile', async (file, data, options) => {
+    if (typeof file === 'string' && file.startsWith(directory + path.sep) && path.basename(file) === 'model-compact.glb.pending') {
+      await write(file, Buffer.from('partial'), options);
+      throw new Error('Planted compact write failure');
+    }
+    return write(file, data, options);
+  });
+  const output = await exportMorphiv({ document: { revision: 'fixture-revision' }, preview: { bytes: source.bytes } }, directory, 'glb');
+  const standard = await fs.readFile(output.path);
+  assert.equal(standard.length, output.bytes);
+  assert.equal(output.evidence.compact.status, 'unavailable');
+  assert.match(output.evidence.compact.reason, /Planted compact write failure/);
+  assert.equal((await io.readBinary(standard)).getRoot().listMeshes().length, 1);
+  const files = await fs.readdir(path.dirname(output.path));
+  assert.deepEqual(files.sort(), ['master.glb', 'model.glb', 'receipt.json']);
 });
 
 test('lossless WebP retains hidden RGB and alpha and preserves shared normal texture use', async () => {

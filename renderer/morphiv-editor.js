@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { parse, disposeObject } from './plant.js';
+import { createMorphivPreviewInstancing } from './morphiv-preview-instancing.mjs';
 
 const element = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -66,7 +67,7 @@ export function createMorphivEditor(api, showTab) {
         <div class="me-output-heading"><h3>Output</h3><p class="me-caption">Choose the representation for how you’ll use this object.</p></div>
         <div class="me-outputs" role="group" aria-label="Output representation">
           <button data-me-output="master" data-morph-help="Master / cinematic|Save the editable Morphiv model, including sources, parts, materials and edits."><strong>Master / cinematic</strong><small>Full detail + editable</small></button>
-          <button data-me-output="glb" data-morph-help="Desktop / web|Save the current edited model as a GLB file."><strong>Desktop / web</strong><small>GLB model</small></button>
+          <button data-me-output="glb" data-morph-help="Desktop / web|Save the standard GLB and a compact copy when exact compression saves space. Use the standard file for broad compatibility."><strong>Desktop / web</strong><small id="me-compact-status" aria-live="polite">GLB + compact</small></button>
           <button data-me-output="usdz" data-morph-help="Mobile AR|Export a USDZ representation for compatible AR viewers."><strong>Mobile AR</strong><small>USDZ model</small></button>
           <button data-me-output="png" data-morph-help="2D image|Render the current model at the viewing angle with a transparent background."><strong>2D image</strong><small>Transparent PNG</small></button>
         </div>
@@ -162,6 +163,7 @@ export function createMorphivEditor(api, showTab) {
   let state = null, selectedId = null, selectedMaterial = null, multi = new Set();
   let active = false, busy = false, mode = 'select', output = 'master', proportions = true;
   let model = null, renderer = null, camera = null, orbit = null, scene = null, gizmo = null, resizeObserver = null;
+  let previewInstancing = null;
   let sculptPoint = null, catalog = [], catalogRun = 0, previewEpoch = 0;
   const thumbnails = new Map();
   let pairedCutout = null;
@@ -197,7 +199,11 @@ export function createMorphivEditor(api, showTab) {
   const selectedMesh = () => Boolean(component(selectedId)?.mesh);
   const sourceRoots = () => (state?.document.sources ?? []).map(source => `${source.id}:root`).filter(id => component(id));
   const movingGroup = () => mode === 'translate' && multi.size > 1;
-  const render = () => { if (active && renderer && camera) renderer.render(scene, camera); };
+  const render = () => {
+    if (!active || !renderer || !camera) return;
+    if (previewInstancing) previewInstancing.render(renderer, camera);
+    else renderer.render(scene, camera);
+  };
 
   function initViewport() {
     if (renderer) return;
@@ -307,6 +313,7 @@ export function createMorphivEditor(api, showTab) {
 
   function clearModel() {
     gizmo?.detach();
+    previewInstancing?.dispose(); previewInstancing = null;
     if (model) { scene?.remove(model); disposeObject(model); model = null; }
   }
 
@@ -317,6 +324,8 @@ export function createMorphivEditor(api, showTab) {
     const oldBounds = previewBox(state?.preview);
     const oldSources = new Set(sourceRoots());
     state = next;
+    $('compact-status').textContent = 'GLB + compact';
+    $('compact-status').removeAttribute('title');
     multi = new Set([...multi].filter(id => component(id)));
     if (oldRevision !== state.document.revision) thumbnails.clear();
     const epoch = ++previewEpoch;
@@ -334,6 +343,8 @@ export function createMorphivEditor(api, showTab) {
       model = result.scene;
       scene.add(model);
       model.updateMatrixWorld(true);
+      try { previewInstancing = createMorphivPreviewInstancing(scene, model, next.document, result.animations); }
+      catch (error) { console.warn('Morphiv viewport instancing unavailable; using ordinary preview draws.', error); }
       const addedSource = next.document.sources.find(source => component(`${source.id}:root`) && !oldSources.has(`${source.id}:root`));
       if (addedSource) { selectedId = `${addedSource.id}:root`; selectedMaterial = null; multi.clear(); }
       if (!selectedId || !component(selectedId)) selectedId = sourceRoots()[0] || next.preview.components[0]?.id;
@@ -748,7 +759,14 @@ export function createMorphivEditor(api, showTab) {
   on('undo', () => run(async () => { await load(await api.morphivUndo(request())); notice('Edit undone.'); }));
   on('redo', () => run(async () => { await load(await api.morphivRedo(request())); notice('Edit restored.'); }));
   on('save', () => run(async () => {
+    $('compact-status').textContent = 'GLB + compact';
+    $('compact-status').removeAttribute('title');
     const result = output === 'master' ? await api.morphivSave(request()) : await api.morphivExport({ ...request(), format: output, ...(output === 'png' ? { pngBytes: await pngBytes() } : {}) });
+    if (output === 'glb' && result?.evidence?.compact) {
+      const compact = result.evidence.compact;
+      $('compact-status').textContent = compact.status === 'saved' ? `Compact saved · ${Math.round(100 * compact.byteSavings / result.bytes)}% smaller` : 'Standard GLB saved';
+      $('compact-status').title = compact.status === 'saved' ? `Also saved ${compact.file} (${compact.bytes.toLocaleString()} bytes)` : compact.reason;
+    }
     notice(result ? `Saved ${result.path}` : 'Save canceled.', false, Boolean(result));
   }, `Saving ${outputNames[output].toLowerCase()}…`));
   on('fit', fit);
