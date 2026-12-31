@@ -800,7 +800,7 @@ function makeSheet(columns) {
     },
     png(){return canvas.toDataURL('image/png').split(',')[1];}};
 }
-function colorSamples(model,sourceFrame,closeFrame,states,views) {
+function colorSamples(model,sourceFrame,closeFrame,states,views,{allowEmptyBaseline=false}={}) {
   const samples=[];
   activate(model);
   try {
@@ -808,7 +808,7 @@ function colorSamples(model,sourceFrame,closeFrame,states,views) {
       aim(view,sourceFrame,closeFrame);
       for (const state of states) {
         const pixels=renderColor(model,state.hidden);
-        if (!state.hidden.length && !pixels.foreground) throw new Error(`No baseline foreground for ${view.id}`);
+        if (!allowEmptyBaseline && !state.hidden.length && !pixels.foreground) throw new Error(`No baseline foreground for ${view.id}`);
         samples.push({view:view.id,state:state.id,hidden:state.hidden,...pixels});
       }
     }
@@ -999,7 +999,9 @@ window.benchmarkModel = async (input,options) => {
     try {
       const visibility=visibilityViews.map((view,index)=>({view:view.id,
         ...compareBlockers(refBlockers[index],blockers(reference,view,sourceFrame),controls,thresholds)}));
-      const color=colorComparisons(refSamples,colorSamples(reference,sourceFrame,closeFrame,states,colorViews),controls,thresholds);
+      // A planted mutation can move the whole visible surface out of a macro
+      // crop. Compare that empty result to the nonempty original and reject it.
+      const color=colorComparisons(refSamples,colorSamples(reference,sourceFrame,closeFrame,states,colorViews,{allowEmptyBaseline:true}),controls,thresholds);
       output.plantedMutation={control:controls[first],scale,worldShiftX:sourceFrame.radius*0.32,visibility,color,
         detected:visibility.some(item=>!item.pass) && color.some(item=>!item.pass)};
     } finally {
