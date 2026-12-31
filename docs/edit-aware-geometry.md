@@ -18,3 +18,14 @@ node scripts/edit-geometry-pilot.mjs archive /path/to/new-repair/render-manifest
 Repair decisions identify a tested profile and the source-local control IDs that should retain original geometry. Each decision requires new held-out evidence. Existing aggressive and conservative optimizers provide measured comparison paths. Aggressive flattening may lose edit target identity and is compared only for unedited rendering. Animation or unsupported geometry is conservatively protected; a lack of edit controls is a held case, not a successful edit test. This is a research tool; use independently validated derivatives only where appropriate.
 
 The paired subset transform uses paired per-pixel blocker sets to evaluate every combination of restoring source controls and hiding controls. It chooses the lowest measured triangle-count repair satisfying the predeclared global and tile visibility thresholds. The same source, candidate and sidecar hashes bind the selected result to the training and held-out renders. A source-only repair is an allowed result, and no general optical or performance claim follows.
+
+## Experimental renderer-specific cards
+
+An independent experimental card compiler tests whether two isolated triangles forming a planar affine texture card can be rendered as one oversized triangle. It uses the private `_MORPHIV_CARD_CLIP` interpolated coordinates to discard fragments outside the original card in both the actual color and binary-alpha shaders. Attributes that do not satisfy the strict geometric/affine/normal checks retain their full source triangles. The original standard GLB and all textures remain available.
+
+```sh
+node scripts/edit-card-pilot.mjs /path/to/new-compile/render-manifest.json /path/to/cards
+node scripts/edit-geometry-bench/run.cjs /path/to/cards/render-manifest.json /path/to/card-renders
+```
+
+This is a custom-renderer-only experiment. Standard GLB renderers would show oversized triangles. Do not deliver it to standard viewers or AR conversion. It can reduce submitted triangles while increasing unclipped surface area, fragment work and vertex storage. Actual draw counts and sampled color/visibility must be measured, and no performance gain or supported native device path is implied.

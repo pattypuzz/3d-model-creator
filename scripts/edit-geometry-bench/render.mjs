@@ -92,7 +92,65 @@ function assertPageErrors(start) {
   const errors = window.benchmarkErrors.slice(start);
   if (errors.length) throw new Error(errors.join(' | '));
 }
-function maskMaterial(material) {
+const CARD_ATTRIBUTE='_morphiv_card_clip'; // GLTFLoader lowercases unknown glTF semantics.
+const CARD_SEMANTIC='_MORPHIV_CARD_CLIP';
+function insertShaderChunk(source,marker,addition,before=false) {
+  if (!source.includes(marker)) throw new Error(`Analytic card shader missing ${marker}`);
+  return source.replace(marker,before ? `${addition}\n${marker}` : `${marker}\n${addition}`);
+}
+function injectCardClip(shader) {
+  shader.vertexShader=insertShaderChunk(shader.vertexShader,'#include <common>',
+    `attribute vec2 ${CARD_ATTRIBUTE};\nvarying vec2 morphivCardClip;`);
+  shader.vertexShader=insertShaderChunk(shader.vertexShader,'#include <begin_vertex>',`morphivCardClip = ${CARD_ATTRIBUTE};`);
+  shader.fragmentShader=insertShaderChunk(shader.fragmentShader,'#include <common>','varying vec2 morphivCardClip;');
+  // The vertex varying is perspective-correct. Sample existing material maps
+  // first, preserving implicit texture derivatives, and clip immediately before
+  // the source alpha-test. This changes coverage without replacing PBR shading.
+  shader.fragmentShader=insertShaderChunk(shader.fragmentShader,'#include <alphatest_fragment>',
+    'if (any(lessThan(morphivCardClip, vec2(0.0))) || any(greaterThan(morphivCardClip, vec2(1.0)))) discard;',true);
+}
+function cardGeometryInfo(geometry,enabled) {
+  const attribute=geometry.getAttribute(CARD_ATTRIBUTE);
+  if (!attribute) return null;
+  if (!enabled) throw new Error(`Custom ${CARD_SEMANTIC} requires the explicit analyticCards research renderer`);
+  const position=geometry.getAttribute('position');
+  const array=attribute.array || attribute.data?.array;
+  if (!position || attribute.itemSize!==2 || attribute.count!==position.count || attribute.normalized || !(array instanceof Float32Array)) throw new Error('Malformed analytic card clip attribute');
+  const indices=geometry.index;
+  const elementCount=indices?.count || position.count;
+  if (elementCount%3 || geometry.drawRange.start!==0 || geometry.drawRange.count<elementCount) throw new Error('Analytic cards require complete triangle draw ranges');
+  let cards=0,ordinaryTriangles=0;
+  for (let i=0;i<elementCount;i+=3) {
+    let sentinel=0,code=0;
+    for (let j=i;j<i+3;j++) {
+      const index=indices ? indices.getX(j) : j;
+      if (!Number.isInteger(index) || index<0 || index>=attribute.count) throw new Error('Invalid analytic card index');
+      const x=attribute.getX(index),y=attribute.getY(index);
+      if (x===0.5 && y===0.5) sentinel++;
+      else if (x===0 && y===0) code|=1;
+      else if (x===2 && y===0) code|=2;
+      else if (x===0 && y===2) code|=4;
+      else throw new Error(`Unexpected analytic card coordinate (${x},${y})`);
+    }
+    if (sentinel===3) ordinaryTriangles++;
+    else if (sentinel===0 && code===7) cards++;
+    else throw new Error('Mixed or incomplete analytic card triangle');
+  }
+  return {cards,ordinaryTriangles};
+}
+function analyticColorMaterial(material,stats) {
+  if ((!material.isMeshStandardMaterial && !material.isMeshBasicMaterial) || material.wireframe || material.transparent || material.alphaHash || material.transmission>0) {
+    throw new Error(`Unsupported analytic card material ${material.type}`);
+  }
+  if (material.onBeforeCompile!==THREE.Material.prototype.onBeforeCompile || material.customProgramCacheKey!==THREE.Material.prototype.customProgramCacheKey) {
+    throw new Error('Analytic card profile cannot safely compose a preexisting custom shader');
+  }
+  const clipped=material.clone();
+  clipped.onBeforeCompile=shader=>{injectCardClip(shader);stats.colorShaderCompiles++;};
+  clipped.customProgramCacheKey=()=> 'morphiv-card-clip-color-v1';
+  return clipped;
+}
+function maskMaterial(material, analyticStats=null) {
   if (material.transparent || material.alphaHash) throw new Error('BLEND/alphaHash is unsupported for binary blocker masks');
   const mask = new THREE.MeshBasicMaterial({map:material.map || null, alphaMap:material.alphaMap || null,
     opacity:material.opacity, alphaTest:material.alphaTest, vertexColors:material.vertexColors,
@@ -101,27 +159,43 @@ function maskMaterial(material) {
   // alpha and alpha test. After discard, output a single opaque white value.
   // No material RGB, lighting, occlusion or depth ordering may erase coverage.
   mask.onBeforeCompile = shader => {
+    if (analyticStats) {injectCardClip(shader);analyticStats.maskShaderCompiles++;}
     shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>',
       '#include <alphatest_fragment>\n diffuseColor = vec4(1.0);');
   };
-  mask.customProgramCacheKey = () => 'edit-blocker-binary-alpha-v1';
+  mask.customProgramCacheKey = () => analyticStats ? 'edit-blocker-binary-alpha-card-clip-v1' : 'edit-blocker-binary-alpha-v1';
   return mask;
 }
-async function load(url, controls) {
+async function load(url, controls, analyticCards=false) {
   const errorsBefore = window.benchmarkErrors.length;
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
   const response = await fetch(url, {cache:'no-store'});
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
   const parsed = await loader.parseAsync(await response.arrayBuffer(), new URL('.',url).href);
   const object = parsed.scene;
-  const entries = [], maskMaterials = new Map(), textures = new Set(), geometries = new Set(), originals = new Set();
+  const entries = [], maskMaterials = new Map(), analyticMasks=new Map(),analyticColors=new Map(),textures = new Set(), geometries = new Set(), originals = new Set();
   const nodes = new Map();
   const controlIndex = new Map(controls.map((id,index) => [id,index]));
   const expectedTextures = new Set();
+  const declaredClipPrimitives=(parsed.parser.json.meshes || []).flatMap(mesh=>mesh.primitives || [])
+    .filter(primitive=>Number.isInteger(primitive.attributes?.[CARD_SEMANTIC]));
+  let analyticStats=null;
+  if (analyticCards) analyticStats={enabled:true,researchOnly:true,requiresCustomShader:true,standardGLBEquivalenceClaim:false,
+    attribute:CARD_SEMANTIC,shaderAttribute:CARD_ATTRIBUTE,declaredPrimitives:declaredClipPrimitives.length,
+    declaredAccessors:new Set(declaredClipPrimitives.map(primitive=>primitive.attributes[CARD_SEMANTIC])).size,attributeDrawables:0,activeDrawables:0,
+    decodedActiveCardTriangles:0,decodedOrdinaryTriangles:0,maskShaderCompiles:0,colorShaderCompiles:0,
+    maskDrawCalls:0,colorDrawCalls:0,submittedMaskCardTriangles:0,submittedColorCardTriangles:0,
+    controls:controls.concat(['<permanent>']).map(id=>({id,decodedActiveCardTriangles:0,activeDrawables:0,maskDrawCalls:0,colorDrawCalls:0}))};
   let alphaMaskDrawables = 0, alphaMaskTexturedDrawables = 0, triangles = 0;
   // Everything here is a static scene sample: validate the actual Three
   // drawables and decoded texture dependencies before measuring anything.
   try {
+    if (declaredClipPrimitives.length && !analyticCards) throw new Error(`Custom ${CARD_SEMANTIC} requires analyticCards:true`);
+    if (analyticCards && !declaredClipPrimitives.length) throw new Error('Analytic card profile declares no analytic card attributes');
+    for (const primitive of declaredClipPrimitives) {
+      const accessor=parsed.parser.json.accessors?.[primitive.attributes[CARD_SEMANTIC]];
+      if (accessor?.type!=='VEC2' || accessor.componentType!==5126 || accessor.normalized) throw new Error('Analytic clip accessor must be unnormalized FLOAT VEC2');
+    }
     object.traverse(node => {
       if (!controlIndex.has(node.name)) return;
       if (nodes.has(node.name)) throw new Error(`Duplicate control node ${node.name}`);
@@ -136,7 +210,22 @@ async function load(url, controls) {
       for (let node=mesh; node; node=node.parent) if (controlIndex.has(node.name)) IDs.push(controlIndex.get(node.name));
       if (IDs.length > 1) throw new Error('Nested control nodes cannot be partitioned independently');
       const control = IDs.length ? IDs[0] : controls.length;
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const originalMaterial=mesh.material;
+      if (!mesh.geometry?.attributes.position?.count) throw new Error('Empty mesh position attribute');
+      const cardInfo=cardGeometryInfo(mesh.geometry,analyticCards);
+      const active=Boolean(cardInfo?.cards);
+      if (cardInfo) {
+        analyticStats.attributeDrawables++;
+        analyticStats.decodedActiveCardTriangles+=cardInfo.cards;
+        analyticStats.decodedOrdinaryTriangles+=cardInfo.ordinaryTriangles;
+      }
+      if (active) {
+        if (Array.isArray(originalMaterial) || mesh.geometry.groups.length || Object.keys(mesh.geometry.morphAttributes).length) throw new Error('Analytic card draw requires a single static primitive');
+        analyticStats.activeDrawables++;
+        analyticStats.controls[control].activeDrawables++;
+        analyticStats.controls[control].decodedActiveCardTriangles+=cardInfo.cards;
+      }
+      const materials = Array.isArray(originalMaterial) ? originalMaterial : [originalMaterial];
       const masks = materials.map(material => {
         if (!material) throw new Error('Missing draw material');
         originals.add(material);
@@ -144,6 +233,7 @@ async function load(url, controls) {
         const definition = parsed.parser.json.materials?.[materialIndex];
         if (definition?.alphaMode === 'BLEND' || material.transparent) throw new Error('GLTF BLEND is unsupported for exact binary blocker masks');
         if (material.transmission > 0) throw new Error('Optical transmission is unsupported for exact binary blocker masks');
+        if (active && definition?.alphaMode!=='MASK' && !(material.alphaTest>0)) throw new Error('Analytic cards require an alpha MASK material');
         if (definition?.alphaMode === 'MASK' || material.alphaTest > 0) {
           alphaMaskDrawables++;
           if (material.map || material.alphaMap) alphaMaskTexturedDrawables++;
@@ -157,15 +247,40 @@ async function load(url, controls) {
         }
         inspect(definition);
         for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
-        if (!maskMaterials.has(material)) maskMaterials.set(material,maskMaterial(material));
-        return maskMaterials.get(material);
+        const cache=active ? analyticMasks : maskMaterials;
+        if (!cache.has(material)) cache.set(material,maskMaterial(material,active ? analyticStats : null));
+        return cache.get(material);
       });
-      if (!mesh.geometry?.attributes.position?.count) throw new Error('Empty mesh position attribute');
+      let color=originalMaterial;
+      let originalBefore,originalAfter;
+      if (active) {
+        if (!analyticColors.has(originalMaterial)) analyticColors.set(originalMaterial,analyticColorMaterial(originalMaterial,analyticStats));
+        color=analyticColors.get(originalMaterial);
+        // Three's onAfterRender follows renderBufferDirect. Count the renderer's
+        // actual call-counter increment, rather than just planned mesh visits.
+        originalBefore=mesh.onBeforeRender;originalAfter=mesh.onAfterRender;
+        let callsBefore=0;
+        mesh.onBeforeRender=function(...args) {
+          originalBefore.apply(this,args);callsBefore=args[0].info.render.calls;
+        };
+        mesh.onAfterRender=function(...args) {
+          originalAfter.apply(this,args);
+          const calls=args[0].info.render.calls-callsBefore;
+          if (calls<=0) return;
+          if (args[4]===masks[0]) {
+            analyticStats.maskDrawCalls+=calls;analyticStats.submittedMaskCardTriangles+=cardInfo.cards*calls;analyticStats.controls[control].maskDrawCalls+=calls;
+          } else if (args[4]===color) {
+            analyticStats.colorDrawCalls+=calls;analyticStats.submittedColorCardTriangles+=cardInfo.cards*calls;analyticStats.controls[control].colorDrawCalls+=calls;
+          } else throw new Error('An analytic card primitive drew without its clip shader');
+        };
+      }
       geometries.add(mesh.geometry);
       triangles += (mesh.geometry.index?.count || mesh.geometry.attributes.position.count)/3;
-      entries.push({mesh, control, layers:mesh.layers.mask, materials:mesh.material, mask:Array.isArray(mesh.material) ? masks : masks[0]});
+      entries.push({mesh, control, layers:mesh.layers.mask, materials:color,originalMaterial,originalBefore,originalAfter,
+        mask:Array.isArray(originalMaterial) ? masks : masks[0]});
     });
     if (!entries.length || !triangles) throw new Error('No triangle drawables');
+    if (analyticCards && (!analyticStats.activeDrawables || !analyticStats.decodedActiveCardTriangles)) throw new Error('Analytic card profile has no decoded active card triangles');
     for (const [index,id] of controls.entries()) if (!entries.some(entry=>entry.control===index)) throw new Error(`Control ${id} has no triangle drawables`);
     for (const [index,texture] of Array.from(textures).entries()) {
       const image = texture.source?.data;
@@ -180,15 +295,20 @@ async function load(url, controls) {
     return {object, entries, nodes, controls, stats:{meshDrawables:entries.length, triangles, decodedTextures:textures.size,
       expectedTextures:expectedTextures.size, alphaMaskDrawables, alphaMaskTexturedDrawables,
       decodedImageDimensions:[...new Set([...textures].map(texture=>`${texture.source.data.width}x${texture.source.data.height}`))],
-      animationClips:parsed.animations.length}, dispose};
+      animationClips:parsed.animations.length,...(analyticStats ? {analyticCards:analyticStats} : {})}, dispose};
   } catch (error) { dispose(); throw error; }
   function dispose() {
     scene.remove(object);
-    for (const entry of entries) { entry.mesh.material = entry.materials; entry.mesh.layers.mask=entry.layers; }
+    for (const entry of entries) {
+      entry.mesh.material=entry.originalMaterial;entry.mesh.layers.mask=entry.layers;
+      if (entry.originalBefore) {entry.mesh.onBeforeRender=entry.originalBefore;entry.mesh.onAfterRender=entry.originalAfter;}
+    }
     for (const geometry of geometries) geometry.dispose();
     for (const texture of textures) texture.dispose();
     for (const material of originals) material.dispose();
     for (const material of maskMaterials.values()) material.dispose();
+    for (const material of analyticMasks.values()) material.dispose();
+    for (const material of analyticColors.values()) material.dispose();
     renderer.renderLists.dispose();
   }
 }
@@ -512,11 +632,11 @@ window.benchmarkModel = async (input,options) => {
     if (!output.partitionParityPass || !output.rawRepeatPass) output.parityHold='Source/partitioned baseline or exact independent raw repeat failed';
     for (const profile of input.profiles) {
       const profileErrors=window.benchmarkErrors.length;
-      const item={id:profile.id}; output.profiles.push(item);
+      const item={id:profile.id,...(profile.analyticCards ? {renderPath:'analytic-custom-shader',standardGLBEligible:false} : {})}; output.profiles.push(item);
       let candidate;
       try {
         const baselineOnly=profile.uneditedOnly===true;
-        candidate=await load(profile.file,baselineOnly ? [] : controls);
+        candidate=await load(profile.file,baselineOnly ? [] : controls,profile.analyticCards===true);
         item.rendered=textureEvidence(candidate);
         if (!baselineOnly) {
           const candidates=visibilityViews.map(view=>blockers(candidate,view,sourceFrame));
@@ -532,6 +652,11 @@ window.benchmarkModel = async (input,options) => {
         const selectedReference=baselineOnly ? refBaselines : refSamples;
         const candidateSamples=colorSamples(candidate,sourceFrame,closeFrame,selectedStates,colorViews);
         item.color=colorComparisons(selectedReference,candidateSamples,controls,thresholds);
+        if (profile.analyticCards) {
+          const proof=candidate.stats.analyticCards;
+          if (!(proof?.colorShaderCompiles>0 && proof.maskShaderCompiles>0 && proof.colorDrawCalls>0 && proof.maskDrawCalls>0)) throw new Error('Analytic card profile lacks real clip-shader mask/color draws');
+          item.analyticCards={...proof,qualifiedFor:'custom research renderer only'};
+        }
         item.colorPass=item.color.every(value=>value.pass);
         item.relativePass=item.visibilityPass && item.colorPass;
         item.pass=item.relativePass && output.partitionParityPass && output.rawRepeatPass;

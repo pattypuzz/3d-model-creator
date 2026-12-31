@@ -1,7 +1,7 @@
 /**
  * node scripts/edit-geometry-bench/run.cjs MANIFEST_JSON NEW_OUTPUT_DIR
  * Manifest fields: {models:[{id,original,reference,controls:[nodeNames],
- * profiles:[{id,file,uneditedOnly?}]}], resolution?:256,
+ * profiles:[{id,file,uneditedOnly?,analyticCards?}]}], resolution?:256,
  * viewSet?:'training'|'heldout'|'confirmation'|'all', thresholds?:{foregroundMAE,
  * foregroundIoU,globalDisagreement,localDisagreement,minTilePixels}}
  * Input GLB paths are resolved relative to the manifest. Binary mask files in
@@ -62,7 +62,7 @@ function readManifest() {
     if (!Array.isArray(controls) || controls.length<1 || controls.length>8 || new Set(controls).size!==controls.length) throw new Error(`${id}: provide one to eight distinct control node names`);
     for (const control of controls) requireId(control,'control');
     if (!Array.isArray(model.profiles) || !model.profiles.length) throw new Error(`${id}: provide at least one profile`);
-    const profiles=model.profiles.map(profile=>({id:requireId(profile.id,'profile'),file:resolveGlb(directory,profile.file,`${id}/${profile.id}`),uneditedOnly:profile.uneditedOnly===true}));
+    const profiles=model.profiles.map(profile=>({id:requireId(profile.id,'profile'),file:resolveGlb(directory,profile.file,`${id}/${profile.id}`),uneditedOnly:profile.uneditedOnly===true,analyticCards:profile.analyticCards===true}));
     if (new Set(profiles.map(profile=>profile.id)).size!==profiles.length) throw new Error(`${id}: duplicate profile identifier`);
     return {id,controls,original:resolveGlb(directory,model.original,`${id}/original`),reference:resolveGlb(directory,model.reference,`${id}/reference`),profiles};
   });
@@ -118,6 +118,7 @@ async function main() {
     local:'8x8 grid with min occupied samples and exact subset test, including sparse occupied tiles: reject >=4 coverage-XOR samples by default; direct per-control IoU and revealed-only IoU gate on sufficiently sampled reveals',
     color:'actual lit color renders at independently predeclared positions, including a control-focused closeup; RGB MAE over union of independently rasterized foreground, foreground IoU over same masks; global and tilewise MAE/IoU plus sparse coverage-XOR gate; all singles and selected pair hide/reveal sequences; exact independent raw repeat and original-to-partitioned baseline parity required',
     sampling:'static GLB geometry at authored pose; training, heldout, and confirmation sets are disjoint and predetermined, source frame fixed, edit sequence chosen using only training reference control coverage',
+    analyticCards:'Opt-in custom research renderer only. FLOAT VEC2 _MORPHIV_CARD_CLIP perspective-correct varying clips extended triangles before the original texture alpha test; actual color/mask shader draws counted. No stock GLB rendering or compatibility claim.',
     negatives:'An actual enlarged/translated control must fail both visibility and rendered color; actual omission of the smallest reference-visible control must independently fail direct control IoU',
     limits:'Geometric screen visibility only, no inferred physics or receiver ordering; binary masks reject BLEND; results apply to sampled camera positions, not continuous directions',
   },models:[]};
@@ -146,7 +147,7 @@ async function main() {
       const prefix=`model-${modelIndex}`;
       const register=(file,role)=>{const route=`/inputs/${prefix}/${role}.glb`;routes.set(route,file.path);return origin+route;};
       const browserInput={id:model.id,controls:model.controls,original:register(model.original,'original'),reference:register(model.reference,'reference'),
-        profiles:model.profiles.map((profile,index)=>({id:profile.id,file:register(profile.file,`profile-${index}`),uneditedOnly:profile.uneditedOnly}))};
+        profiles:model.profiles.map((profile,index)=>({id:profile.id,file:register(profile.file,`profile-${index}`),uneditedOnly:profile.uneditedOnly,analyticCards:profile.analyticCards}))};
       console.log(`Rendering ${model.id} (${options.viewSet}, ${model.profiles.length} profiles, ${model.controls.length} controls)`);
       let result;
       try {
