@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('gen3d', {
   growthFitPreview: jobId => ipcRenderer.invoke('growth-fit:preview',{jobId}),
   growthReview: (jobId,key,decision) => ipcRenderer.invoke('growth:review', {jobId,key,decision}),
   growthExport: (jobId,key) => ipcRenderer.invoke('growth:export', {jobId,key}),
+  growthPrototype: jobId => ipcRenderer.invoke('growth:prototype',{jobId}),
   growthArList: (jobId,key) => ipcRenderer.invoke('growth:ar-list',{jobId,key}),
   growthArOptions: (jobId,key) => ipcRenderer.invoke('growth:ar-options',{jobId,key}),
   growthArCreate: (jobId,key,recipe) => ipcRenderer.invoke('growth:ar-create',{jobId,key,recipe}),

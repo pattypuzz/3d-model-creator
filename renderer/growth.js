@@ -149,6 +149,7 @@ export function createGrowthController(api) {
     $('growth-approve').disabled = busy || !stageVisible || !appearanceReady() || approved(stage()) || Boolean(visualHold) || showingFloweringReference();
     $('growth-reject').disabled = busy || !stageVisible || rejected(stage());
     $('growth-export').disabled = busy || !stageVisible || !masterApproved();
+    $('growth-prototype').disabled = busy || !job?.stages?.length;
     renderArControls();
     renderVisualControls();
     renderPhotoReviewControls();
@@ -1110,6 +1111,24 @@ export function createGrowthController(api) {
 
   $('growth-approve').onclick = () => review('approve');
   $('growth-reject').onclick = () => review('reject');
+  $('growth-prototype').onclick = async () => {
+    if (busy || !job?.stages?.length) return;
+    busy = true;
+    setControls();
+    status('growth-prototype-status','Building and verifying the research package…');
+    try {
+      const result = await api.growthPrototype(job.jobId);
+      if (!active) return;
+      const mib = n => (n / 1048576).toFixed(2) + ' MiB';
+      status('growth-prototype-status', result.representationCount + ' exact representations verified. ' +
+        mib(result.stats.rawBytes) + ' originals · ' + mib(result.stats.totalBytes) + ' package. Research only. ' + result.directory);
+    } catch (error) {
+      if (active) status('growth-prototype-status',error.message);
+    } finally {
+      busy = false;
+      if (active) setControls();
+    }
+  };
   $('growth-export').onclick = async () => {
     if (busy || !stageVisible || !masterApproved()) return;
     busy = true;

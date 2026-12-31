@@ -329,6 +329,10 @@ ipcMain.handle('growth-fit:cancel',()=>getGrowthPhotoFit().cancel());
 ipcMain.handle('growth-fit:reveal',async(_event,{jobId})=>shell.showItemInFolder(await getGrowthPhotoFit().reveal(jobId)));
 ipcMain.handle('growth-fit:preview',(_event,{jobId})=>getGrowthPhotoFit().preview(jobId));
 ipcMain.handle('growth:review', (_event, {jobId,key,decision}) => getGrowthWorkspace().review(jobId,key,decision,getPlantWorkspace()));
+ipcMain.handle('growth:prototype', (_event,{jobId}) =>
+  runExclusive(()=>require('./lib/growthAssetPrototype').createGrowthAssetPrototype(
+    getGrowthWorkspace(),getPlantWorkspace(),path.join(app.getPath('userData'),'asset-prototypes'),jobId)));
+
 ipcMain.handle('growth:export', async (_event, {jobId,key}) => {
   const selection=await dialog.showOpenDialog(mainWindow,{title:'Choose growth stage export folder',properties:['openDirectory','createDirectory']});
   if(selection.canceled)return {canceled:true};
