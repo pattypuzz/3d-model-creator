@@ -29,7 +29,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.locator('[data-tab="growth"]').click();
       await page.locator('#growth-refresh').click();
       await page.locator('#growth-asset').selectOption(asset.assetId);
-      await page.locator('#growth-component').check();
+      assert.ok(await page.locator('#growth-component').isChecked(),'Calibrated source should select structural growth by default');
       if(slug===maple[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops inferred rooted branch groups/);
       if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops a foliage-season clump/);
       if(cohort==='siberian-photo'){
@@ -64,6 +64,12 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.ok(stage.evidence.actual.triangles<=stage.evidence.source.triangles);
         assert.equal(stage.evidence.scientificAgeStatus,'unverified');
         assert.equal(typeof stage.evidence.matureEnvelopeRepeated,'boolean');
+        assert.equal(stage.evidence.architectureComparison.scope,'all-earlier-stages-v1');
+        assert.ok(['verified-repeat','not-proven-repeat'].includes(stage.evidence.architectureComparison.status));
+        if (stage.ownerRepeatedGeometry?.length) {
+          assert.ok(stage.ownerVisualHold);
+          await assert.rejects(page.evaluate(({id,key})=>window.gen3d.growthReview(id,key,'approve'),{id:job.jobId,key:stage.key}),/held for visual review/);
+        }
       }
       const early=job.stages[0].evidence;
       if (slug===maple[0]) {
@@ -102,11 +108,17 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         assert.ok(early.actual.triangles<early.source.triangles,'Profile did not remove components');
       }
       if(['douglas-iris','pineapple-guava'].includes(slug))assert.equal(early.componentMorphology.retainedInferredFlowerGroups,0);
-      if(['wild-hydrangea','flowerkisser-after-midnight-english-lavender','pineapple-guava','siberian-iris'].includes(slug)){
+      if(['wild-hydrangea','flowerkisser-after-midnight-english-lavender','pineapple-guava','siberian-iris','douglas-iris','silver-bush-lupine'].includes(slug)){
         for(const {evidence} of job.stages){
           assert.equal(evidence.componentMorphology.seasonProfile,'vegetative');
           assert.equal(evidence.componentMorphology.retainedInferredFlowerGroups,0);
         }
+        await page.locator('#growth-flowering-reference:enabled').click();
+        await page.locator('#growth-reference-label').filter({hasText:'Original flowering source · age unverified'}).waitFor();
+        await page.locator('#growth-mature-view canvas').waitFor();
+        await page.screenshot({path:path.join(shots,slug+'-original-flowering-reference.png')});
+        await page.locator('#growth-flowering-reference:enabled').click();
+        await page.locator('#growth-reference-label').filter({hasText:'Mature reference'}).waitFor();
       }
       if(slug==='wild-hydrangea'){
         for(const {evidence} of job.stages.slice(-2))assert.equal(evidence.architectureComparison.status,'verified-repeat');
@@ -119,7 +131,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.screenshot({path:path.join(shots,slug+'-component-planting.png')});
       if(cohort==='other-species'||slug===maple[0]){
         const heldStages=job.stages.filter(item=>item.ownerVisualHold||item.evidence.componentMorphology.visualHold);
-        if(['wild-hydrangea','flowerkisser-after-midnight-english-lavender','pineapple-guava','siberian-iris',maple[0]].includes(slug))assert.equal(heldStages.length,7,'Held growth profiles must remain blocked at every stage');
+        if(['wild-hydrangea','flowerkisser-after-midnight-english-lavender','pineapple-guava','siberian-iris','douglas-iris','silver-bush-lupine',maple[0]].includes(slug))assert.equal(heldStages.length,7,'Held growth profiles must remain blocked at every stage');
         for(const item of heldStages){
           const name=item.key==='atPlanting'?'Planting':item.key==='mature'?'Mature':item.key.replace('year','Year ');
           await page.locator('#growth-timeline').getByRole('button',{name:new RegExp('^'+name+'(?:\\s|$)')}).click();
