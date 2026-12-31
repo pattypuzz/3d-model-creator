@@ -87,6 +87,24 @@ export function createGrowthController(api) {
   const assetName = item => item?.plantName || item?.name || 'Plant';
   const variantName = item => item ? [assetName(item),item.name,item.catalogAssetId].filter(Boolean).join(' · ') : 'Plant';
   const stageCaption = () => caption(stageKey);
+  const actualHeight = item => Number(item?.evidence?.actual?.heightM);
+  function heightLabel(item) {
+    const meters = actualHeight(item);
+    if (!Number.isFinite(meters) || meters <= 0) return '';
+    const feet = meters / 0.3048;
+    return feet < 1 ? `${Math.round(feet * 12)} in` : `${feet.toFixed(2)} ft`;
+  }
+  function sharedScaleNote() {
+    const current = stage();
+    const mature = job?.stages?.find(item => item.key === 'mature');
+    const currentHeight = actualHeight(current);
+    const matureHeight = actualHeight(mature);
+    if (currentHeight > 0 && matureHeight > 0 && current !== mature) {
+      return `Shared physical scale. ${stageCaption()} model: ${heightLabel(current)} (${Math.round(currentHeight / matureHeight * 100)}% of the ${heightLabel(mature)} mature model). Choose Fit each to inspect small stages.`;
+    }
+    return 'Same physical camera scale for both models. Choose Fit each to inspect individual stages.';
+  }
+
 
   function clearViews() {
     epoch++;
@@ -655,6 +673,14 @@ export function createGrowthController(api) {
     append('Architecture comparison', stage()?.ownerRepeatedGeometry?.length ?
       'The same geometry is used at '+stage().ownerRepeatedGeometry.map(caption).join(', ')+'. Mature stability and renewal require separate evidence.' :
       evidence.architectureComparison?.status==='verified-repeat' ? 'Same normalized geometry as '+caption(evidence.architectureComparison.previousStage)+'. No separate age-specific shape established.' : null);
+    const silhouette = evidence.visualGeometryMetrics;
+    if (silhouette?.version === 'silhouette-silhouette-v1') {
+      const percent = value => Number.isFinite(value) ? `${(100 * value).toFixed(1)}%` : 'Unavailable';
+      append('Normalized geometry overlap', silhouette.comparison ? `${percent(silhouette.comparison.meanIoU)} versus ${caption(silhouette.comparison.previousStage)} across front, side and top views.` : 'First stage in sequence.');
+      append('Untextured projected coverage', percent(silhouette.normalized?.meanCoverage), true);
+      append('Untextured projected porosity', percent(silhouette.normalized?.meanPorosity), true);
+      append('Geometry measurement limits', 'Triangle projections exclude alpha, materials and lighting; age and appearance require independent evidence.');
+    }
     append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · illustrative foliage-season development' : null);
     append('Seedling planting target', evidence.scenarioPlantingSize ? (evidence.scenarioPlantingSize.illustratedHeightFt * 12) + ' in height · USDA seedling scenario; spread estimated' : null);
     append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
@@ -741,9 +767,9 @@ export function createGrowthController(api) {
     const currentStage = stage();
     const comparison=arComparing&&arVersion?.decision!=='reject'&&arVersion;
     const flowering=showingFloweringReference();
-    status('growth-reference-label',comparison?'AR version · rendered USDZ':flowering?'Original flowering source · age unverified':'Mature reference');
-    status('growth-stage-label',comparison?'High-detail master · rendered GLB':stageCaption());
-    status('growth-camera-note',comparison?'Matched camera and stage size. Return to the mature reference to orbit the models.':flowering?'Independent source season example; both models are fitted separately. Flowering does not indicate a particular landscape age.':sameScale?'True relative size at the same camera scale. Drag to orbit both.':'Both stages are fitted for detail. Drag to rotate, scroll to zoom.');
+    status('growth-reference-label',comparison?'AR version · rendered USDZ':flowering?'Original flowering source · age unverified':['Mature reference',heightLabel(currentJob?.stages?.find(item=>item.key==='mature'))].filter(Boolean).join(' · '));
+    status('growth-stage-label',comparison?'High-detail master · rendered GLB':[stageCaption(),heightLabel(currentStage)].filter(Boolean).join(' · '));
+    status('growth-camera-note',comparison?'Matched camera and stage size. Return to the mature reference to orbit the models.':flowering?'Independent source season example; both models are fitted separately. Flowering does not indicate a particular landscape age.':sameScale?sharedScaleNote():'Both stages are fitted for detail. Drag to rotate, scroll to zoom.');
     if (!currentJob || !currentStage) {
       emptyPreview('Generate growth stages to view the models.');
       status('growth-review-status','Select a generated stage to review.');
@@ -1115,7 +1141,7 @@ export function createGrowthController(api) {
     sameScale=!sameScale;
     $('growth-scale').setAttribute('aria-pressed',String(sameScale));
     $('growth-scale').textContent=sameScale?'Fit each':'Same scale';
-    status('growth-camera-note',sameScale?'True relative size at the same camera scale. Drag to orbit both.':'Both stages are fitted for detail. Drag to rotate, scroll to zoom.');
+    status('growth-camera-note',sameScale?sharedScaleNote():'Both stages are fitted for detail. Drag to rotate, scroll to zoom.');
     showModels();
   };
   $('growth-reset-view').onclick = () => {
