@@ -37,7 +37,7 @@ export function createMorphivEditor(api, showTab) {
     <div class="me-columns">
       <aside class="me-card me-left">
         <h3>Create</h3><p class="me-caption">Describe the object you want.</p>
-        <textarea id="me-prompt" rows="4" maxlength="4000" aria-label="Describe the object" placeholder="Describe a plant, stone, planter, or other object…" data-morph-help="Describe an object|Include its shape, visible features and surface. Generate uses the configured paid 3D provider."></textarea>
+        <textarea id="me-prompt" rows="4" maxlength="4000" aria-label="Describe the object" placeholder="Describe a plant, stone, planter, or other object…" data-morph-help="Describe an object|Include its shape, visible features and surface. To fit the generated dimensions, enter width: 65 cm, height: 9 cm, depth: 42 cm. Generate uses the configured paid 3D provider."></textarea>
         <div class="me-row"><button id="me-generate" data-morph-help="Generate|Create a new editable 3D object from your description using the configured provider.">Generate</button><button id="me-import" data-morph-help="Import a model|Choose a self-contained GLB file to add to this scene.">Import</button></div>
         <hr><div class="me-section-title"><h3>Scene</h3><button id="me-group" data-morph-help="Group objects|Command-click or Control-click two or more scene objects to organize them in a named group. Use Move beside a group to move its objects together.">+ Group</button></div>
         <div id="me-objects" class="me-objects"></div><button id="me-remove-object" class="me-remove-object" hidden data-morph-help="Remove selected object|Remove this source object from the scene. Undo restores it and its edits.">Remove selected object</button>
@@ -732,8 +732,11 @@ export function createMorphivEditor(api, showTab) {
     if (!prompt) { notice('Describe the object you want to create.', true); $('prompt').focus(); return; }
     run(async () => {
       await ensureProject(prompt.replace(/\s+/g, ' ').slice(0, 80), prompt);
-      await load(await api.morphivGenerate({ ...request(), prompt }), true);
-      await refreshProjects(); notice('Generated object added to the scene.');
+      const next = await api.morphivGenerate({ ...request(), prompt });
+      await load(next, true);
+      await refreshProjects();
+      const generated = next.document.sources.find(source => source.provenance?.prompt === prompt && source.provenance?.requestedDimensionsM);
+      notice(generated ? 'Generated object fitted to the requested dimensions. Review its shape and materials.' : 'Generated object added to the scene.');
     }, 'Generating editable model with the configured 3D provider…');
   });
   on('import', () => run(async () => {

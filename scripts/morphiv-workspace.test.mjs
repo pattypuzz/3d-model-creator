@@ -14,10 +14,34 @@ import { exportMorphiv } from '../lib/morphivExport.mjs';
 import prototype from '../lib/assetPrototype.js';
 import enhancement from '../lib/plantEnhancement.js';
 import { inspectSource } from '../lib/morphivModel.mjs';
+import dimensions from '../lib/generationDimensions.js';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL('./morphiv-agent.mjs',import.meta.url));
+
+test('explicit generation dimensions fit a new source atomically while retaining its original bytes', async t => {
+  const target = dimensions.requestedDimensions('One garden stone, width: 65 cm, height: 9 cm, depth: 42 cm.');
+  assert.deepEqual(target, [.65,.09,.42]);
+  assert.equal(dimensions.requestedDimensions('65 × 9 × 42 cm'), null);
+  assert.equal(dimensions.requestedDimensions('width: 65 cm to 80 cm, height: 9 cm, depth: 42 cm'), null);
+  assert.equal(dimensions.requestedDimensions('width: 2 ft 6 in, height: 1 ft 4 in, depth: 10 in'), null);
+  assert.equal(dimensions.requestedDimensions('width: 65 cm ± 5 cm, height: 9 cm, depth: 42 cm'), null);
+  assert.equal(dimensions.requestedDimensions('width: 65 cm, width: 80 cm, height: 9 cm, depth: 42 cm'), null);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(),'morphiv-generation-fit-'));
+  t.after(() => fs.rm(directory,{recursive:true,force:true}));
+  const workspace = new MorphivWorkspace(path.join(directory,'projects'));
+  const initial = await workspace.create({name:'Dimension test'});
+  const bytes = await fixture();
+  const added = await workspace.add(initial.document.id, initial.document.revision, bytes, {name:'Stone',fitDimensions:target,provenance:{requestedDimensionsM:target.join(',')}});
+  assert.equal(added.document.sources[0].sha256,sha(bytes));
+  assert.equal(added.document.operations.at(-1).kind,'set-transform');
+  for (let axis=0;axis<3;axis++) assert.ok(Math.abs(added.preview.bounds.size[axis]-target[axis])<1e-6);
+  const reopened = await workspace.open(initial.document.id);
+  assert.deepEqual(reopened.preview.bounds,added.preview.bounds);
+  const undone = await workspace.moveHistory(initial.document.id,reopened.document.revision,-1);
+  assert.equal(undone.document.sources.length,0);
+});
 async function fixture() {
   const doc = new Document(), buffer = doc.createBuffer();
   const pos = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0,0,0, 1,0,0, 0,2,0, 0,0,1])).setBuffer(buffer);

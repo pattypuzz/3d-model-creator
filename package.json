@@ -10,12 +10,13 @@
   "type": "commonjs",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --mac",
-    "check": "node scripts/check.mjs"
+    "dist": "electron-builder --mac --publish never",
+    "check": "node scripts/check.mjs",
+    "check:platform": "node scripts/platform-capability-smoke.cjs"
   },
   "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
     "playwright-core": "1.51.1"
   },
   "build": {
@@ -39,7 +40,9 @@
         "filter": [
           "**/*"
         ]
-      }
+      },
+      "!lib/**/__pycache__/**",
+      "!lib/**/*.pyc"
     ],
     "asarUnpack": [
       "lib/plant-worker/**",
@@ -57,7 +60,10 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "minimumSystemVersion": "13.0",
+      "hardenedRuntime": true,
+      "notarize": false
     }
   },
   "dependencies": {

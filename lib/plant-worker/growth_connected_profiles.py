@@ -11,7 +11,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.kdtree import KDTree
 from mathutils.bvhtree import BVHTree
 from triangle_roundtrip import match_triangles
@@ -199,11 +199,14 @@ def choose_stems(stems, rooted, root_ids, parents, kind, anchor, height, fractio
 
 
 def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
-    """Nested source-grounded clump occupancy, not an age-to-fan-count model."""
-    # USDA describes radial clonal growth and dividable fans, but publishes
-    # no age-specific fan counts. These fractions are illustrative occupancy.
-    fractions = (.13, .34, .55, .70, .82, .92, 1.)
-    fraction = fractions[STAGES.index(key)]
+    """Rearrange actual grounded source cohorts into illustrative local fan planes."""
+    # USDA describes radial clonal growth and overlapping double-row leaves.
+    # The occupancy and local fan-plane layout are visual parameters only.
+    # The later equal-size examples include an alternative cohort occupancy.
+    fractions = (.13, .34, .55, .70, .82, .82, 1.)
+    fan_counts = (1, 3, 5, 7, 9, 9, 10)
+    stage_index = STAGES.index(key)
+    fraction = fractions[stage_index]
     ground_cap = .06 * height
     attachment_cap = .035 * height
     basal = [part for part in parts if part['label'] == 'stem'
@@ -262,15 +265,48 @@ def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
     if len(ranked) < 2:
         raise RuntimeError('Douglas iris source held: insufficient supported basal foliage.')
     counts = [max(2, round(value * len(ranked))) for value in fractions]
-    selected = ranked[:counts[STAGES.index(key)]]
+    count = counts[stage_index]
+    # An alternative established patch includes peripheral source cohorts and
+    # omits some central cohorts, rather than indefinitely recruiting leaves.
+    # This models one possible spatial arrangement, not observed turnover.
+    first = min(len(ranked)-count, max(1, count//6)) if key == 'year20' else 0
+    selected = ranked[first:first+count]
     chosen = {part['index'] for part in selected}
     keep = selected + [leaf for part in selected for leaf in assigned[part['index']]]
     inverse = obj.matrix_world.inverted()
-    for part in keep:
-        index = part['index']
-        offset = offsets[index] if index in chosen else dependent_offsets[index]
-        for vertex in part['verts']:
-            vertex.co = inverse @ (obj.matrix_world @ vertex.co + offset)
+    fan_count = min(fan_counts[stage_index], count)
+    fan_centers = []
+    fan_angles = []
+    for fan in range(fan_count):
+        angle = fan * math.pi * (3-math.sqrt(5))
+        # Leave more space near the original center in one alternate example.
+        radius = 0. if fan == 0 and key != 'year20' else height * (.075 + .20 * math.sqrt((fan+1)/fan_count))
+        fan_centers.append(anchor+Vector((radius*math.cos(angle), radius*math.sin(angle), 0.)))
+        fan_angles.append(angle + .38 + .23*math.sin(fan*1.7))
+    # A root group and all its dependents share the same rigid world-space
+    # transform. This preserves lower-end surface contacts, card UVs and the
+    # ground plane while arranging two overlapping rows of blades in a fan.
+    for ordinal, root in enumerate(selected):
+        index = root['index']
+        fan = ordinal % fan_count
+        row = ordinal // fan_count
+        fan_angle = fan_angles[fan]
+        direction = Vector((math.cos(fan_angle), math.sin(fan_angle), 0.))
+        side = -1. if row % 2 else 1.
+        target = fan_centers[fan] + direction * side * height * (.003 + .004*(row//2))
+        low = root['lo'] + offsets[index]
+        span = max(point.z for point in root['points'])-root['lo'].z
+        top = [point for point in root['points'] if point.z >= root['lo'].z+.82*span]
+        source_direction = sum(top, Vector())/len(top)-root['lo']
+        source_direction.z = 0.
+        source_angle = math.atan2(source_direction.y, source_direction.x)
+        target_angle = fan_angle + (math.pi if side < 0. else 0.) + .10*math.sin(index*1.9)
+        rotation = Matrix.Rotation(target_angle-source_angle, 3, 'Z')
+        for part in [root, *assigned[index]]:
+            offset = offsets[index] if part is root else dependent_offsets[part['index']]
+            for vertex in part['verts']:
+                point = obj.matrix_world @ vertex.co + offset
+                vertex.co = inverse @ (target + rotation @ (point-low))
     # The verification observes the actual moved mesh. A dependent must have
     # a ground witness or a measured lower-end contact on the retained surface.
     actual_surfaces = {index: surface_for(part_geometry(obj, roots[index])) for index in chosen}
@@ -294,6 +330,11 @@ def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
     component_counts = lambda subset: dict(collections.Counter(part['label'] for part in subset))
     detail = {
         'kind': 'douglas-iris', 'variant': 'radial-clump-occupancy',
+        'illustrativeBasalClusterCount': fan_count,
+        'retainedSourceBasalIDs': sorted(chosen),
+        'candidateBaseCenterRadiusPreResizeM': max((point-anchor).length for point in fan_centers),
+        'establishedArchitectureScenario': ('Alternative established fan occupancy' if key == 'year20' else 'Illustrative radial local fan occupancy'),
+        'establishedArchitectureBasis': 'Grounded source groups arranged in local fan planes; equal projected mature dimensions can contain alternative leaf cohorts. Counts and turnover are illustrative, with no dated measurement or survival claim.',
         'stemFraction': fraction, 'bloomGroupFraction': 0.,
         'sourceStemSegments': sum(part['label']=='stem' for part in parts),
         'sourceRootGroups': len(basal), 'sourceProductiveBasalGroups': len(ranked),
@@ -304,7 +345,7 @@ def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
         'sourceComponents': component_counts(parts), 'retainedComponents': component_counts(keep),
         'removedComponents': component_counts(discard),
         'organIdentity': 'Inferred source mesh groups; groups are not measured botanical fans.',
-        'attachmentHeuristic': 'Near-ground source groups with lower-end surface contact or direct ground witness.',
+        'attachmentHeuristic': 'Near-ground source groups with lower-end surface contact or direct ground witness; rigid local fan placement preserves each whole cohort and its contacts.',
         'sourceGroundAllowanceM': ground_cap,
         'maxSourceGroundCorrectionM': max((abs(offsets[part['index']].z) if part['index'] in chosen else abs(dependent_offsets[part['index']].z) for part in keep if part['index'] in chosen or part['index'] in direct_ground), default=0.),
         'configuredAttachmentDistanceCapM': attachment_cap,
@@ -320,12 +361,11 @@ def iris_clonal_stage(parts, obj, anchor, height, key, seed_grown):
         'catalogEnvelopePlateauIllustration': key in STAGES[2:],
         'growthScenario': 'seed-grown-iris' if seed_grown else 'illustrative-radial-clump',
         'scenarioSource': 'https://plants.sc.egov.usda.gov/DocumentLibrary/plantguide/pdf/pg_irdo.pdf#page=2',
-        'scenarioBasis': 'USDA describes radial clonal growth and dividable fans. Assuming persistent survival and radial clonal expansion or fan renewal, the illustrated occupancy progressively includes source basal groups. Age-specific establishment, growth rates, counts, and dimensions are unverified.',
+        'scenarioBasis': 'USDA describes radial clonal growth and overlapping double-row leaves. Grounded source cohorts are arranged in illustrative local fan planes; the late alternative recruits peripheral cohorts with a more open center. Age-specific establishment, counts, renewal and survival are unverified.',
         'scienceHold': 'No measured age-specific fan counts, validated age/size trajectory or exact asset identity. Changing occupancy depicts a possible developing clump, not calendar-age evidence.',
         'seasonProfile': 'vegetative',
     }
-    if len(set(counts)) < len(counts):
-        detail['visualHold'] = 'Source has too few productive basal groups for distinct occupancy at every stage; repeated geometry may occur.'
+    detail['visualHold'] = 'Rearranged local source fan planes require actual multi-angle appearance review; exact identity, age, renewal and survival remain unverified.'
     return keep, discard, detail
 
 

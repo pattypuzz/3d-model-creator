@@ -11,7 +11,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 from growth_component_profiles import file_hash
 from growth_maple_profile import source_components, world_triangles
@@ -44,17 +44,17 @@ def deterministic(index):
 # densities; this distinction remains explicit in the receipt.
 FAN_RECRUITMENT = {
     'atPlanting': (.18, 1), 'year1': (.36, 3), 'year3': (.57, 5),
-    'year5': (.72, 7), 'year10': (.84, 8), 'year20': (.93, 9),
+    'year5': (.72, 7), 'year10': (.84, 8), 'year20': (.84, 8),
     'mature': (1., 10),
 }
 
 
-def clump_centers(anchor, height, count):
+def clump_centers(anchor, height, count, open_center=False):
     """Stagger irregular basal growing points outward from a shared crown."""
-    centers = [anchor.copy()]
-    for index in range(1, count):
-        angle = index * math.pi * (3 - math.sqrt(5)) + .33 * deterministic(index)
-        radius = height * (.085 + .155 * math.sqrt(index / 9.))
+    centers = []
+    for index in range(count):
+        angle = index * math.pi * (3-math.sqrt(5)) + .33 * deterministic(index)
+        radius = 0. if index == 0 and not open_center else height * (.085 + .155 * math.sqrt((index+1)/count))
         centers.append(anchor + Vector((radius * math.cos(angle), radius * math.sin(angle), 0.)))
     return centers
 
@@ -105,9 +105,15 @@ def morph_clump(obj, anchor, height, key, season):
     inverse = matrix.inverted()
     leaves, stalks, upper = source_parts(obj, anchor, height)
     fraction, count = FAN_RECRUITMENT[key]
-    centers = clump_centers(anchor, height, count)
+    open_center = key == 'year20'
+    centers = clump_centers(anchor, height, count, open_center)
     ranked = sorted(leaves, key=lambda part: ((part['base']-anchor).length / height + .24 * deterministic(part['id']), part['id']))
-    selected = ranked[:round(fraction * len(ranked))]
+    retained_count = round(fraction * len(ranked))
+    # Same occupancy, different source blades and a more peripheral set of
+    # basal growing points illustrate one possible established clump. The
+    # source does not establish when this turnover would occur in a garden.
+    first = min(len(ranked)-retained_count, retained_count//6) if open_center else 0
+    selected = ranked[first:first+retained_count]
     flowering = season == 'source'
     if flowering and max(abs(part['low']-anchor.z) for part in stalks) > 5e-6:
         raise RuntimeError('Source rooted stalks cannot be safely grounded.')
@@ -119,29 +125,38 @@ def morph_clump(obj, anchor, height, key, season):
     basal_gaps = []
     max_protected_displacement = 0.
     base_radius = 0.
-    for part in selected:
-        cluster, target = cluster_for(part, centers, anchor)
+    for ordinal, part in enumerate(selected):
+        cluster = ordinal % count
+        row = ordinal // count
         clusters[cluster] += 1
         base = part['base']
         span = part['high']-part['low']
         seed = deterministic(part['id'] + 101)
+        fan_angle = cluster * math.pi * (3-math.sqrt(5)) + .34 * deterministic(cluster+77)
+        fan_direction = Vector((math.cos(fan_angle), math.sin(fan_angle), 0.))
+        side = -1. if row%2 else 1.
+        # Overlapping rows of leaf bases lie in the local fan plane. Small
+        # perpendicular variation prevents an unnaturally flat planar sheet.
+        alongside = Vector((-fan_direction.y, fan_direction.x, 0.))
+        target = centers[cluster] + side*fan_direction*height*min(.018, .002*(row//2+1))
+        target += alongside*height*.006*(seed-.5)
         top = sum((point for point in part['points'] if point.z >= part['high']-.08*span), Vector())
         top_count = sum(point.z >= part['high']-.08*span for point in part['points'])
-        direction = top/top_count-base
-        direction.z = 0.
-        if direction.length < 1e-6:
-            angle = 2*math.pi*seed
-            direction = Vector((math.cos(angle), math.sin(angle), 0.))
-        direction.normalize()
-        # Source card width, UVs and existing cross sections remain intact. A
-        # length-dependent, smoothly accelerating outward arc and gravity-like
-        # tip deflection create layered standing and arching foliage.
-        arc = span * (.14 + .42*seed)
-        upright = .70 + .30*deterministic(part['id'] + 577)
-        drop = span * (.05 + .34*seed)
+        source_direction = top/top_count-base
+        source_direction.z = 0.
+        source_angle = math.atan2(source_direction.y, source_direction.x)
+        target_angle = fan_angle + (math.pi if side < 0. else 0.) + .50*(seed-.5)
+        rotation = Matrix.Rotation(target_angle-source_angle, 3, 'Z')
+        direction = Vector((math.cos(target_angle), math.sin(target_angle), 0.))
+        # Preserve the original card width and atlas. Longer peripheral
+        # blades bow outward; shorter upright blades fill the fan interior.
+        outward = min(1., row/6)
+        arc = span * (.12 + .30*outward + .12*seed)
+        upright = .88 - .24*outward + .11*deterministic(part['id'] + 577)
+        drop = span * (.035 + .16*outward + .10*seed)
         for index, original in zip(part['indices'], part['points']):
             t = min(1., max(0., (original.z-part['low'])/span))
-            point = original + target-base + direction * (arc * t*t)
+            point = target + rotation @ (original-base) + direction * (arc * t*t)
             point.z = anchor.z + upright*(original.z-part['low']) - drop*t*t*t
             mesh.vertices[index].co = inverse @ point
         basal_gaps.append(abs(min((matrix @ mesh.vertices[index].co).z for index in part['indices'])-anchor.z))
@@ -182,6 +197,8 @@ def morph_clump(obj, anchor, height, key, season):
         'groundedFanCount': len(basal_gaps), 'groundedIndependentLeafBlades': len(selected),
         'selectedFanIDs': sorted(part['id'] for part in selected),
         'illustrativeBasalClusterCount': len(clusters),
+        'establishedArchitectureScenario': ('Alternative established periphery' if open_center else 'Illustrative layered fan clump'),
+        'establishedArchitectureBasis': 'Rhizomatous irises renew outward from older growing points. The retained source leaf cards illustrate fan placement and alternative occupancy, with no measured age, turnover rate, or survival claim.',
         'candidateBaseCenterRadiusPreResizeM': base_radius,
         'maxFanBaseGapPreResizeM': max(basal_gaps, default=0.),
         'originalGroundedFlowerStalks': len(stalks) if flowering else 0,
@@ -193,7 +210,7 @@ def morph_clump(obj, anchor, height, key, season):
         'retainedInferredFlowerGroups': len(stalks) if flowering else 0,
         'seasonScenario': 'Illustrative flowering source assembly' if flowering else 'Illustrative vegetative clump; season independent of landscape age',
         'sourceAttachmentStatus': 'Source upper groups and protected stalk attachment region remain in place in the flowering scenario; exact anatomy unverified.',
-        'method': 'Nested recruitment of exact atlas leaf cards, staggered ground-level local fan clusters, smooth outward leaf displacement and varied tip deflection; whole source flowering assembly is optional independent of age.',
+        'method': 'Recruitment and alternative established occupancy of exact atlas leaf cards, overlapping rows in ground-level local fan planes, outward arch and staggered tip deflection; whole source flowering assembly is optional independent of age.',
         'visualHold': 'Revised multi-fan architecture and arching leaves require independent actual visual review; scientific age, cultivar and survival remain unverified.',
     }
 

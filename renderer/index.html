@@ -432,15 +432,13 @@
         </div>
         <h2>API Keys</h2>
         <p class="muted">
-          Keys are entered here once and stored <strong>encrypted in your macOS Keychain</strong> via
-          Electron <code>safeStorage</code>. They live only on this Mac — never in env vars, never in
-          a file in the project, never sent anywhere except directly to each provider's API when you
-          run a generation. The app shows only a masked hint, never the full value.
+          Keys use your operating system’s secure storage when available. They are sent only to the
+          corresponding provider when you request its service. The app shows only a masked hint.
         </p>
 
         <div id="encWarning" class="enc-warning" hidden>
-          ⚠️ OS encryption (Keychain) is <strong>not available</strong> on this machine. Keys cannot
-          be stored securely, so saving is disabled. (This is rare on a normal macOS user account.)
+          Secure key storage is unavailable. Use your key for this app session. It stays in memory
+          until you quit and is never saved to disk.
         </div>
 
         <div id="keyList" class="key-list"><!-- rows injected by app.js --></div>

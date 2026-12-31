@@ -35,10 +35,10 @@ STAGES = ('atPlanting', 'year1', 'year3', 'year5', 'year10', 'year20', 'mature')
 # Stem and inferred bloom-group retention fractions are visual design assumptions.
 # Matched-season profiles recruit additional source cohorts across the stages;
 # source-season flowering uses all proven supports and vegetative season uses none.
-# These fractions are illustration parameters. Retain the same mature scaffold
-# after a plateau; its actual calendar age and persistence are unverified.
+# These fractions are illustration parameters. Established foliage examples
+# can vary terminal shoot occupancy while the catalog size remains constant.
 PROFILES = {
-    'hydrangea': ((.16, 1), (.34, 1), (.62, 1), (.86, 1), (1, 1), (1, 1), (1, 1)),
+    'hydrangea': ((.16, 1), (.34, 1), (.62, 1), (.78, 1), (1, 1), (1, 1), (1, 1)),
     'lavender': ((.20, 1), (.36, 1), (.55, 1), (.70, 1), (.83, 1), (.93, 1), (1, 1)),
     'pineapple-sage': ((.25, .10), (.60, .50), (.85, .80), (.96, .96), (1, 1), (1, 1), (1, 1)),
     'silver-bush-lupine': ((.25, 1), (.48, 1), (.78, 1), (.94, 1), (1, 1), (1, 1), (1, 1)),
@@ -466,6 +466,36 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height, season='source
         for index in tuple(chosen):
             while parents[index] is not None:
                 index=parents[index];chosen.add(index)
+    omitted_terminal_cohorts = []
+    established_scenario = None
+    if season == 'vegetative' and kind in ('hydrangea', 'silver-bush-lupine') and key in ('year10', 'year20', 'mature'):
+        # Keep the established root and parent scaffold, and vary only whole
+        # productive terminal shoots. Different canopy occupancy at the same
+        # projected size illustrates possible shoot renewal (hydrangea) or
+        # conditional branch retention (lupine). It is not a survival timeline.
+        established_scenario = 'Full supported established crown'
+        if key != 'mature':
+            parent_ids = {parent for index, parent in parents.items() if index in chosen and parent is not None}
+            terminal = [index for index in chosen-parent_ids-roots if any(
+                part['label']=='foliage' and part['distance']<=2*cap for part in cohorts[index])]
+            if len(terminal) >= 3:
+                # Two competing crown orientations leave different actual
+                # branch tips occupied. Whole connected shoots are omitted;
+                # retained foliage never loses its supporting branch.
+                axis = math.pi/8 if key == 'year10' else 5*math.pi/8
+                direction = Vector((math.cos(axis), math.sin(axis), 0.))
+                def terminal_order(index):
+                    crown = by_id[index]['center'] - anchor
+                    crown.z = 0.
+                    return (-abs(crown.dot(direction)), index)
+                ordered = sorted(terminal, key=terminal_order)
+                omit_count = max(1, round(.23 * len(ordered)))
+                omitted_terminal_cohorts = ordered[:omit_count]
+                chosen.difference_update(omitted_terminal_cohorts)
+                established_scenario = ('Alternative established shoot occupancy A' if key == 'year10'
+                                        else 'Alternative established shoot occupancy B')
+            else:
+                established_scenario = 'Source lacks enough supported terminal shoots for an alternate established crown'
     supported_flower={index for index in chosen if any(part['label']=='flower' and part['distance']<=2*cap for part in cohorts[index])}
     variant='rooted-source-cohorts'
     if season=='vegetative':
@@ -639,6 +669,10 @@ def rooted_stage_parts(obj, bm, parts, kind, key, anchor, height, season='source
         'unsupportedFlowerCardOmissions':flower_omissions,
         'sourceAttachmentRingCapM':cap,'maxDependentSourceSnapM':max((part['distance'] for part in keep if part['label']!='stem' and part['label']!='flower'),default=0.),
         'unsupportedTerminalStemOmissions':len(initial_chosen-chosen),
+        **({'establishedArchitectureScenario': established_scenario,
+            'establishedArchitectureBasis': ('Smooth hydrangea can replace or renew current-season shoots from a persistent crown; this is an illustrative occupancy alternative, not measured renewal at the labeled year.' if kind=='hydrangea' else 'A rounded woody shrub may have different supported branch occupancy under site and management differences. Each example is conditional on suitable establishment; individual survival and age are unknown.'),
+            'omittedEstablishedTerminalCohortIDs': sorted(omitted_terminal_cohorts),
+            'retainedSourceStemIDs': sorted(chosen)} if established_scenario is not None else {}),
         'estimate':True,'organIdentity':'Inferred source component groups; age, cultivar and anatomical identity unverified',
         **({'visualHold':'Revised layered rooted source crown requires independent actual visual review; cultivar, age and survival remain unverified.'} if kind=='lavender' else {}),
         **({'visualReviewNote':'Independent visual review of corrected source terminal trimming found the young vegetative shrub illustration acceptable; biological age and survival remain unverified.'} if kind=='silver-bush-lupine' and season=='vegetative' and key in ('atPlanting','year1') else {}),

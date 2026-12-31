@@ -16,8 +16,9 @@ export function isSeasonProfileVersion(version) {
   const split = version?.recipe === 'material-split' && version.evidence?.independentMaterials === true &&
     SPLIT_SOURCES.has(version.parentSha256) && version.evidence.sourceSha256 === version.parentSha256 &&
     version.evidence.candidateSha256 === version.sha256 && version.evidence.originalGeometryAndUVsPreserved === true &&
-    version.evidence.originalAlphaPreserved === true && version.evidence.originalMapBindingsPreserved === true;
-  return split || version?.sha256 === SOURCE_SHA || (version?.recipe === 'pbr-maps' &&
+    version.evidence.originalAlphaPreserved === true && (version.evidence.originalMapBindingsPreserved === true ||
+      (version.evidence.originalBaseColorBindingPreserved === true && version.evidence.roleOptics?.bark && version.evidence.roleOptics?.leaf));
+  return split || SPLIT_SOURCES.has(version?.sha256) || (version?.recipe === 'pbr-maps' &&
     version.parentSha256 === SOURCE_SHA && version.evidence?.sourceSha256 === SOURCE_SHA &&
     version.evidence?.candidateSha256 === version.sha256 && (version.evidence?.originalBaseColorAndGeometryPreserved === true ||
       (version.evidence?.originalGeometryAndUVsPreserved === true && version.evidence?.originalAlphaPreserved === true)));
@@ -68,20 +69,22 @@ export function prepareMapleSeason(model, version) {
     entry.foliage.name = 'Illustrative seasonal foliage';
     // Preview-only diffuse backlighting, confined to the verified leaf triangles.
     // Preserve alpha masking, original UVs, and bark material.
-    entry.foliage.customProgramCacheKey = () => 'maple-leaf-backlight-v2';
+    entry.foliage.customProgramCacheKey = () => 'maple-leaf-backlight-v3';
     entry.foliage.onBeforeCompile = shader => {
       shader.uniforms.leafBacklight = backlight;
       shader.fragmentShader = 'uniform float leafBacklight;\n' + shader.fragmentShader.replace(
         '#include <lights_fragment_end>', `#include <lights_fragment_end>
         #if NUM_DIR_LIGHTS > 0
-          float leafOpposite = max(dot(directionalLights[0].direction, -geometryViewDir), 0.0);
-          float leafIncidence = max(-dot(geometryNormal, directionalLights[0].direction), 0.0);
+          // A thin scattering sheet responds to illumination on the side
+          // opposite the visible face. Use the underlying surface normal so
+          // tiny normal-map slopes do not produce alternating opaque patches.
+          float leafIncidence = max(-dot(nonPerturbedNormal, directionalLights[0].direction), 0.0);
           // Illustrative RGB weighting of the 650/550/450 nm transmission shape
           // from an Acer palmatum specimen (Morimoto et al., 2022, Zenodo 5217752).
           // These are spectral samples, not calibrated RGB/mapped cultivar data.
           vec3 leafTransmission = vec3(0.06755, 0.17333, 0.02365);
-          float leafTexture = sqrt(clamp(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0));
-          reflectedLight.directDiffuse += leafTransmission * directionalLights[0].color * leafBacklight * leafOpposite * leafIncidence * leafTexture;
+          float leafTexture = mix(0.45, 1.0, sqrt(clamp(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0)));
+          reflectedLight.directDiffuse += leafTransmission * directionalLights[0].color * leafBacklight * leafIncidence * leafTexture * RECIPROCAL_PI;
         #endif`);
     };
     entry.originalColor = entry.material.color.clone();

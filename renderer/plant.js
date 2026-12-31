@@ -261,9 +261,12 @@ export function createPlantController(api, navigate){
       savedChoice=decision?.action||null;
       const comparison = candidate.evidence?.sourceSupportedDetail?.detailComparison;
       let detailMessage = 'Learned detail is estimated. Keep current if the appearance does not improve. ';
-      if (comparison?.status === 'pixel-identical-to-baseline') detailMessage = 'Learned detail is identical to the standard upscale. Use the original when extra resolution is unnecessary. ';
+      if (comparison?.status === 'pixel-identical-to-baseline') detailMessage = candidate.evidence?.reconstructionMode === 'standard-only'
+        ? 'Only standard upscaling was applied because too little solid foliage supports reliable learned detail. Fine edges remain preserved. '
+        : 'Learned detail is identical to the standard upscale. Use the original when extra resolution is unnecessary. ';
       else if (comparison?.status === 'measurable-detail-change-review-required') {
         detailMessage = `Compared with standard upscale, ${(comparison.changedForegroundFraction*100).toFixed(1)}% of plant pixels changed. Compare the leaf detail at full zoom before approval. `;
+        if (candidate.evidence?.reconstructionMode === 'pixel-grid') detailMessage += `An exact ${candidate.evidence.exactPixelGridFactor}× duplicated pixel grid was detected and reconstructed; fine detail is estimated. `;
       }
       const resolution = ['upscale','detail'].includes(candidate.recipe) && candidate.evidence?.dimensions && candidate.evidence?.sourceDimensions ? `Resolution ${candidate.evidence.sourceDimensions.join(' × ')} → ${candidate.evidence.dimensions.join(' × ')}. ${candidate.recipe==='detail'?detailMessage:'Local resampling preserves source opacity at the new scale. '}` : '';
       status('plant-evidence',isCandidate?`Compared ${baseline?'standard upscale at the same resolution':labelVersion(parent)} → ${labelVersion(candidate)}. ${resolution}${candidate.evidence?.preservedNonJsonChunksSha256?'Binary geometry and non-material data preserved. ':''}${state}`:'Original version verified.');

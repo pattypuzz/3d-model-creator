@@ -635,7 +635,7 @@ async function refreshKeyStatus() {
     name.appendChild(desc);
     const badge = document.createElement('span');
     badge.className = 'status ' + (s.set ? 'set' : 'unset');
-    badge.textContent = s.set ? 'set ✓' : 'not set';
+    badge.textContent = s.set ? (s.sessionOnly ? 'session only' : 'set ✓') : 'not set';
     head.append(name, badge);
 
     const masked = document.createElement('div');
@@ -648,11 +648,10 @@ async function refreshKeyStatus() {
     input.type = 'password';
     input.placeholder = s.set ? 'enter a new value to replace' : `paste your ${meta.name} key`;
     input.autocomplete = 'off';
-    input.disabled = !status.encryptionAvailable;
     const save = document.createElement('button');
     save.className = 'save';
-    save.textContent = 'Save';
-    save.disabled = !status.encryptionAvailable;
+    save.textContent = status.encryptionAvailable ? 'Save' : 'Use for session';
+    save.title = status.encryptionAvailable ? 'Store this key using secure OS storage.' : 'Keep this key only in app memory until the app quits.';
     const clear = document.createElement('button');
     clear.className = 'clear';
     clear.textContent = 'Clear';
@@ -663,7 +662,8 @@ async function refreshKeyStatus() {
       if (!val) return;
       save.disabled = true;
       try {
-        await api.setKey(meta.name, val);
+        if (status.encryptionAvailable) await api.setKey(meta.name, val);
+        else await api.setSessionKey(meta.name, val);
         input.value = '';
         await refreshKeyStatus();
       } catch (e) {

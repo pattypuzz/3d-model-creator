@@ -17,6 +17,8 @@ const { randomUUID, createHash } = require('node:crypto');
 const keyStore = require('./lib/keyStore.js');
 const { recoverableProvider } = require('./lib/falClient.js');
 const { createRodinProvider, recoverableGeneration } = require('./lib/morphivGeneration.js');
+const { publishGeneratedFile } = require('./lib/generatedModelSave.js');
+const { requestedDimensions } = require('./lib/generationDimensions.js');
 const { generateConcept } = require('./lib/concept.js');
 const { critiqueAll } = require('./lib/critique.js');
 const library = require('./lib/library.js');
@@ -295,6 +297,13 @@ ipcMain.handle('morphiv:add-asset', async (_event, { id, expectedRevision, asset
   return (await getMorphivWorkspace()).add(id, expectedRevision, bytes, { name: String(manifest.plantName || manifest.name || version.fileName).slice(0,512), provenance });
 });
 let morphivGenerationActive = false;
+async function confirmGenerationRecovery({ requestId, failure }) {
+  const options = { type:'warning', buttons:['Cancel','Retry download'], defaultId:0, cancelId:0,
+    message:'Retry the saved provider result?',
+    detail:`Request ${requestId} needs recovery. ${failure}\n\nRetry downloads the same paid request without submitting a new one.` };
+  const decision = mainWindow && !mainWindow.isDestroyed() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
+  return decision.response === 1;
+}
 ipcMain.handle('morphiv:generate', async (event, { id, expectedRevision, prompt }) => {
   if (morphivGenerationActive) throw new Error('A model is already being generated.');
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000) throw new Error('Enter a model description up to 4,000 characters.');
@@ -305,9 +314,11 @@ ipcMain.handle('morphiv:generate', async (event, { id, expectedRevision, prompt 
     const workspace = await getMorphivWorkspace();
     await workspace.current(id, expectedRevision);
     const description = prompt.trim();
+    const dimensions = requestedDimensions(description);
     return await recoverableGeneration({
       root: path.join(app.getPath('userData'), 'morphiv-generation-jobs'),
       projectId: id, revision: expectedRevision, prompt: description, provider: createRodinProvider(falKey),
+      confirmRecovery: confirmGenerationRecovery,
       progress: msg => { if (!event.sender.isDestroyed()) event.sender.send('progress', { channel: 'morphiv', msg }); },
       add: async (bytes, job) => {
         const state = await workspace.open(id);
@@ -315,7 +326,9 @@ ipcMain.handle('morphiv:generate', async (event, { id, expectedRevision, prompt 
         if (alreadyAdded) return state;
         return workspace.add(id, expectedRevision, bytes, {
           name: description.replace(/\s+/g, ' ').trim().slice(0,120),
-          provenance: { origin: 'ai-generation', provider: 'fal-rodin', prompt: description, review: 'generated-candidate-unreviewed', generationJobId: job.jobId, providerRequestId: job.requestId, originalSHA256: job.modelSHA256 },
+          fitDimensions: dimensions,
+          provenance: { origin: 'ai-generation', provider: 'fal-rodin', prompt: description, review: 'generated-candidate-unreviewed', generationJobId: job.jobId, providerRequestId: job.requestId, originalSHA256: job.modelSHA256,
+            ...(dimensions && { requestedDimensionsM: dimensions.join(','), dimensionalFit: 'explicit-requested-base-bounds' }) },
         });
       },
     });
@@ -475,6 +488,11 @@ ipcMain.handle('setKey', (_e, { name, value }) => {
   return keyStore.status();
 });
 
+ipcMain.handle('setSessionKey', (_e, { name, value }) => {
+  keyStore.setSessionKey(name, value);
+  return keyStore.status();
+});
+
 /** Remove a stored key. */
 ipcMain.handle('clearKey', (_e, { name }) => {
   keyStore.clearKey(name);
@@ -504,11 +522,12 @@ ipcMain.handle('generate3d', async (e, { model, imageDataUrl, prompt, keepRaw })
   try {
     return await recoverableGeneration({ root: path.join(app.getPath('userData'), 'legacy-generation-jobs'),
       projectId: `legacy-${modelKey}`, revision: randomUUID(), prompt: fingerprint, provider, progress: send,
-      add: rawBuf => saveGeneratedModel(rawBuf, text, modelKey, keepRaw, send) });
+      confirmRecovery: confirmGenerationRecovery,
+      add: (rawBuf, job) => saveGeneratedModel(rawBuf, image ? undefined : text, modelKey, keepRaw, send, job) });
   } finally { morphivGenerationActive = false; }
 });
 
-async function saveGeneratedModel(rawBuf, text, modelKey, keepRaw, send) {
+async function saveGeneratedModel(rawBuf, text, modelKey, keepRaw, send, job) {
   send(`Downloaded full-detail model (${(rawBuf.length / 1024).toFixed(0)} KB). Checking exact compression…`);
   let outBuf = rawBuf;
   let optimized = false;
@@ -528,16 +547,12 @@ async function saveGeneratedModel(rawBuf, text, modelKey, keepRaw, send) {
 
   const outDir = getOutputDir();
   const stem = slug(text ?? modelKey);
-  const fileName = `${stem}-${Date.now()}-${randomUUID().slice(0, 8)}.glb`;
-  const outPath = path.join(outDir, fileName);
-
-  await fsp.mkdir(outDir, { recursive: true });
-  await fsp.writeFile(outPath, outBuf, { flag: 'wx' });
+  const fileName = `${stem}-${job.jobId}.glb`;
+  const outPath = await publishGeneratedFile(outDir, fileName, Buffer.from(outBuf));
 
   let rawPath = null;
   if (keepRaw && optimized) {
-    rawPath = outPath.replace(/\.glb$/i, '.raw.glb');
-    await fsp.writeFile(rawPath, rawBuf, { flag: 'wx' });
+    rawPath = await publishGeneratedFile(outDir, fileName.replace(/\.glb$/i, '.raw.glb'), Buffer.from(rawBuf));
   }
   send(`Saved ${(outBuf.length / 1024).toFixed(0)} KB${optimized ? ' (exact compression)' : ' (full-detail original)'}.`);
 

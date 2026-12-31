@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld('gen3d', {
   // --- keys (Settings screen) ---
   getKeyStatus: () => ipcRenderer.invoke('getKeyStatus'),
   setKey: (name, value) => ipcRenderer.invoke('setKey', { name, value }),
+  setSessionKey: (name, value) => ipcRenderer.invoke('setSessionKey', { name, value }),
   clearKey: (name) => ipcRenderer.invoke('clearKey', { name }),
 
   // --- pipeline ---

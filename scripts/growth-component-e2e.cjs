@@ -31,7 +31,7 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
       await page.locator('#growth-asset').selectOption(asset.assetId);
       assert.ok(await page.locator('#growth-component').isChecked(),'Calibrated source should select structural growth by default');
       if(slug===maple[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops inferred rooted branch groups/);
-      if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops a foliage-season clump/);
+      if(slug===siberian[0]) assert.match(await page.locator('#growth-component-description').innerText(),/Develops an illustrative foliage-season clump/);
       if(cohort==='siberian-photo'){
         if(!photoManifest)throw new Error('Provide actual local photo manifest for appearance review.');
         await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},path.resolve(photoManifest));
@@ -102,8 +102,17 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
           assert.equal(detail.originalUpperGroupsUnmoved,0);
           assert.ok(detail.maxSerializedFanBaseGapBoundM<=5e-6);
           assert.equal(detail.serializedGeometryTrianglesVerified,job.stages[index].evidence.actual.triangles);
-          if(index)assert.ok(details[index-1].selectedFanIDs.every(id=>detail.selectedFanIDs.includes(id)),'Previously retained source leaves must remain in the nested clump');
+          if(index && index!==5)assert.ok(details[index-1].selectedFanIDs.every(id=>detail.selectedFanIDs.includes(id)),'Source leaf recruitment must be nested outside the alternate established example');
         }
+        assert.equal(details[4].groundedIndependentLeafBlades,details[5].groundedIndependentLeafBlades);
+        assert.notDeepEqual(details[4].selectedFanIDs,details[5].selectedFanIDs,'Established example should vary actual source leaf occupancy');
+      } else if(slug==='douglas-iris'){
+        const details=job.stages.map(({evidence})=>evidence.componentMorphology);
+        assert.equal(details[0].illustrativeBasalClusterCount,1);
+        assert.ok(details.at(-1).illustrativeBasalClusterCount>details[1].illustrativeBasalClusterCount);
+        assert.equal(details[4].retainedSourceBasalIDs.length,details[5].retainedSourceBasalIDs.length);
+        assert.notDeepEqual(details[4].retainedSourceBasalIDs,details[5].retainedSourceBasalIDs);
+        for(const detail of details)assert.ok(detail.maxSerializedBasalContactBoundM<=detail.serializedBasalContactToleranceM);
       } else {
         assert.ok(early.actual.triangles<early.source.triangles,'Profile did not remove components');
       }
@@ -120,9 +129,20 @@ if(!output||!shots)throw new Error('Provide isolated scratch and screenshot path
         await page.locator('#growth-flowering-reference:enabled').click();
         await page.locator('#growth-reference-label').filter({hasText:'Mature reference'}).waitFor();
       }
-      if(slug==='wild-hydrangea'){
-        for(const {evidence} of job.stages.slice(-2))assert.equal(evidence.architectureComparison.status,'verified-repeat');
-        assert.equal(job.stages[0].evidence.architectureComparison.status,'not-proven-repeat');
+      if(['wild-hydrangea','silver-bush-lupine'].includes(slug)){
+        const established=job.stages.slice(-3).map(({evidence})=>evidence);
+        for(const evidence of established.slice(0,2)){
+          assert.equal(evidence.architectureComparison.status,'not-proven-repeat');
+          assert.ok(evidence.componentMorphology.omittedEstablishedTerminalCohortIDs.length>0);
+          assert.equal(evidence.componentMorphology.retainedOrphanStemSegments,0);
+        }
+        assert.notDeepEqual(established[0].componentMorphology.retainedSourceStemIDs,established[1].componentMorphology.retainedSourceStemIDs);
+        assert.equal(established[2].componentMorphology.omittedEstablishedTerminalCohortIDs.length,0);
+        assert.equal(established[2].target.heightFt,established[1].target.heightFt);
+        assert.equal(established[2].target.spreadFt,established[1].target.spreadFt);
+        // An established full crown can match an earlier example at another
+        // catalog size. It is acceptable only with the existing scientific hold.
+        assert.ok(job.stages.at(-1).ownerVisualHold||established[2].componentMorphology.visualHold);
       }
       if(slug==='pineapple-guava'){
         const clearStems=job.stages.slice(0,-1).map(({evidence})=>evidence.componentMorphology.clearStemArchitecture.illustrativeClearStemFactor);

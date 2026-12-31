@@ -3,7 +3,8 @@ import { showIdentityReview } from './asset-identity.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { parse, disposeObject } from './plant.js';
-import { prepareMapleSeason } from './material-season-preview.js';
+import { isSeasonProfileVersion, prepareMapleSeason } from './material-season-preview.js';
+import { mapleMacroFrames, macroLightDirection } from './material-macro-preview.js';
 
 const $ = id => document.getElementById(id);
 const maps = [
@@ -52,7 +53,7 @@ function thumbnail(texture, channel) {
   } catch { return null; }
 }
 
-function inventory(host, model, parser) {
+function inventory(host, model, parser, version) {
   host.replaceChildren();
   if (!model) { host.textContent = 'No candidate selected.'; return; }
   const materials = new Set();
@@ -68,8 +69,14 @@ function inventory(host, model, parser) {
     section.append(title);
     const values = document.createElement('p');
     const describe = (name, value) => typeof value === 'number' ? `${name} ${value.toFixed(2)}` : '';
-    values.textContent = [describe('Roughness', material.roughness), describe('Metalness', material.metalness), describe('Opacity', material.opacity), material.transparent ? 'Blend' : material.alphaTest ? `Mask ${material.alphaTest.toFixed(2)}` : 'Opaque'].filter(Boolean).join(' · ');
+    values.textContent = [describe(material.roughnessMap ? 'Roughness factor' : 'Roughness', material.roughness), describe('Metalness', material.metalness), describe('Opacity', material.opacity), material.transparent ? 'Blend' : material.alphaTest ? `Mask ${material.alphaTest.toFixed(2)}` : 'Opaque'].filter(Boolean).join(' · ');
     section.append(values);
+    const optics = version?.evidence?.roleOptics?.[material.name.toLowerCase()];
+    if (optics?.afterEncoded) {
+      const estimate = document.createElement('p');
+      estimate.textContent = `Inferred map values · roughness median ${optics.afterEncoded.roughness.p50.toFixed(2)} · normal tilt P95 ${optics.afterEncoded.normalTiltDegrees.p95.toFixed(1)}°`;
+      section.append(estimate);
+    }
     const tiles = document.createElement('div');
     tiles.className = 'material-map-grid';
     for (const [name, property, channel] of maps) {
@@ -142,11 +149,17 @@ function createPane(host, model, center, size, span, comparisonAspect) {
     const direction = new THREE.Vector3(1.05, 0.48, 1.75).normalize();
     const distance = comparisonDistance(size, comparisonAspect(), direction, camera.fov);
     camera.position.copy(direction.multiplyScalar(Math.max(distance, camera.near * 2)));
-    controls.target.set(0, 0, 0); camera.zoom = 1; camera.updateProjectionMatrix(); controls.update(); draw();
+    controls.target.set(0, 0, 0); camera.up.set(0,1,0); camera.zoom = 1; camera.updateProjectionMatrix(); controls.update(); draw();
   }
-  function lighting(preset, azimuth, elevation, intensity) {
+  function focus(frame) {
+    controls.target.copy(frame.target);
+    camera.position.copy(frame.target).addScaledVector(frame.direction, frame.distance);
+    camera.up.set(0,1,0);
+    camera.zoom = 1; camera.updateProjectionMatrix(); controls.update(); draw();
+  }
+  function lighting(preset, azimuth, elevation, intensity, direction = null) {
     const a = THREE.MathUtils.degToRad(azimuth), e = THREE.MathUtils.degToRad(elevation);
-    sun.position.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(span * 4);
+    sun.position.copy(direction || new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e))).multiplyScalar(span * 4);
     sun.intensity = intensity; hemi.intensity = preset.sky; hemi.groundColor.setHex(preset.ground);
     if (!background) scene.background = new THREE.Color(preset.background);
     draw();
@@ -164,7 +177,7 @@ function createPane(host, model, center, size, span, comparisonAspect) {
   }
   const observer = new ResizeObserver(resize); observer.observe(host);
   controls.addEventListener('change', draw); reset(); resize();
-  return { camera, controls, draw, reset, lighting, setEnvironment, setBackdrop, dispose() {
+  return { camera, controls, draw, reset, focus, lighting, setEnvironment, setBackdrop, dispose() {
     observer.disconnect(); controls.dispose(); scene.environment = null; scene.background = null;
     environment?.dispose(); background?.dispose(); pmrem.dispose(); disposeObject(model);
     renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
@@ -174,6 +187,24 @@ function createPane(host, model, center, size, span, comparisonAspect) {
 export function createMaterialStudioController(api, navigate) {
   let active = false, request = 0, backdropRequest = 0, hdriRequest = 0;
   let assets = [], panes = [], seasonal = [], backdrop = null, hdri = null, mapInventory = [], busy = false, comparisonReady = false, splitAvailable = false;
+  let macroFrames = null;
+  const macroView = document.createElement('select');
+  macroView.id = 'material-macro-view';
+  macroView.setAttribute('aria-label', 'Surface view');
+  macroView.append(new Option('Whole model', 'whole'), new Option('Bark close-up', 'bark'), new Option('Leaf close-up', 'leaf'));
+  macroView.disabled = true; macroView.hidden = true;
+  $('material-reset-view').before(macroView);
+  const macroNote = document.createElement('p');
+  macroNote.id = 'material-macro-note'; macroNote.className = 'muted'; macroNote.hidden = true;
+  $('material-status').after(macroNote);
+  const relight = document.createElement('select');
+  relight.id = 'material-macro-relight';
+  const relightLabel = document.createElement('label');
+  relightLabel.htmlFor = relight.id; relightLabel.textContent = 'Close-up lighting';
+  relight.append(new Option('Use lighting above', 'custom'), new Option('Front light', 'front'), new Option('Raking light', 'raking'), new Option('Backlight', 'back'));
+  relight.disabled = true; relight.hidden = true; relightLabel.hidden = true;
+  $('material-intensity').after(relightLabel, relight);
+  $('material-split').title = 'Create two independently editable roles with inferred normal and roughness maps; preserve the original albedo, UVs and geometry';
   const status = text => { $('material-status').textContent = text; };
   const asset = () => assets.find(item => item.assetId === $('material-asset').value);
   const selectedVersion = () => glbs(asset()).find(version => version.versionId === $('material-candidate').value);
@@ -185,19 +216,48 @@ export function createMaterialStudioController(api, navigate) {
   function clearPanes() {
     comparisonReady = false;
     splitAvailable = false;
+    macroFrames = null; macroView.disabled = true; macroView.hidden = true; macroView.value = 'whole';
+    relight.disabled = true; relight.hidden = true; relightLabel.hidden = true; relight.value = 'custom'; macroNote.hidden = true;
     $('material-split').hidden = true;
     for (const entry of seasonal) entry?.dispose(); seasonal = [];
     for (const pane of panes) pane.dispose(); panes = [];
     for (const id of ['material-before', 'material-after', 'material-before-inventory', 'material-after-inventory']) $(id).replaceChildren();
   }
   function lights() {
-    for (const pane of panes) pane.lighting(preset(), Number($('material-sun-angle').value), Number($('material-sun-elevation').value), Number($('material-intensity').value));
+    const frame = macroFrames?.[macroView.value];
+    const direction = frame && relight.value !== 'custom' ? macroLightDirection(frame, relight.value) : null;
+    // A single controlled directional source with low common fill reveals
+    // highlights under raking light and transmission under backlight.
+    const lightingPreset = direction ? { ...preset(), sky: .45 } : preset();
+    for (const pane of panes) pane.lighting(lightingPreset, Number($('material-sun-angle').value), Number($('material-sun-elevation').value), Number($('material-intensity').value), direction);
   }
   function setPreset() {
+    relight.value = 'custom';
     $('material-sun-angle').value = preset().azimuth;
     $('material-sun-elevation').value = preset().elevation;
     $('material-intensity').value = preset().sun;
     lights();
+  }
+  function chooseMacro() {
+    const frame = macroFrames?.[macroView.value];
+    relight.disabled = !frame;
+    relight.hidden = !frame; relightLabel.hidden = !frame;
+    if (!frame) {
+      relight.value = 'custom'; macroNote.hidden = true;
+      panes[0]?.reset(); lights(); return;
+    }
+    macroNote.hidden = false;
+    macroNote.textContent = `${frame.role === 'bark' ? 'Bark' : 'Leaf'} · ${(frame.extent * 100).toFixed(1)} cm vertical view at an opaque source surface · matched cameras`;
+    macroNote.dataset.role = frame.role;
+    macroNote.dataset.extent = String(frame.extent);
+    macroNote.dataset.targetAlpha = String(frame.targetAlpha);
+    macroNote.dataset.triangle = String(frame.sourceTriangle);
+    macroNote.dataset.targetUV = JSON.stringify(frame.targetUV);
+    macroNote.dataset.target = JSON.stringify(frame.target.toArray());
+    macroNote.dataset.direction = JSON.stringify(frame.direction.toArray());
+    macroNote.dataset.distance = String(frame.distance);
+    if (relight.value === 'custom') relight.value = 'front';
+    panes[0]?.focus(frame); lights();
   }
   function sync() {
     let changing = false;
@@ -250,15 +310,20 @@ export function createMaterialStudioController(api, navigate) {
       const hosts = [$('material-before'), $('material-after')];
       const comparisonAspect = () => Math.min(...hosts.map(host =>
         host.clientWidth && host.clientHeight ? host.clientWidth / host.clientHeight : 1));
+      if (pair.every(isSeasonProfileVersion)) {
+        macroFrames = mapleMacroFrames(models[0], bounds, span);
+        macroView.disabled = !macroFrames;
+        macroView.hidden = !macroFrames;
+      }
       panes.push(createPane(hosts[0], models[0], center, size, span, comparisonAspect));
       panes.push(createPane(hosts[1], models[1], center, size, span, comparisonAspect));
-      inventory($('material-before-inventory'), models[0], parsed[0].parser); inventory($('material-after-inventory'), models[1], parsed[1].parser);
+      inventory($('material-before-inventory'), models[0], parsed[0].parser, pair[0]); inventory($('material-after-inventory'), models[1], parsed[1].parser, pair[1]);
       seasonal = models.map((model, index) => prepareMapleSeason(model, pair[index]));
       const supported = seasonal.every(Boolean);
       $('material-season').disabled = !supported;
       $('material-leaf-light').disabled = !supported;
       $('material-season').value = 'source';
-      $('material-season-note').textContent = supported ? 'Spring and autumn are illustrative foliage-only colors. Backlighting is an illustrative species-level green-biased transmission preview; native AR appearance remains unverified. Use Animation Studio for winter leaf shedding.' : 'Seasonal preview requires the calibrated maple source or a preserved derivative. Use Animation Studio for supported seasonal animations.';
+      $('material-season-note').textContent = supported ? 'Spring and autumn are illustrative foliage-only colors. Leaf backlighting approximates green-biased diffuse transmission on this desktop preview. Native AR appearance requires review. Use Animation Studio for winter leaf shedding.' : 'Seasonal preview requires the calibrated maple source or a preserved derivative. Use Animation Studio for supported seasonal animations.';
       const inspected = await api.plantPbrInventory(current.assetId, candidate.versionId);
       if (!active || token !== request) return;
       mapInventory = inspected.materials || [];
@@ -284,7 +349,8 @@ export function createMaterialStudioController(api, navigate) {
       comparisonReady = true; syncControls();
       for (const pane of panes) { pane.setBackdrop(backdrop, preset()); if (hdri) pane.setEnvironment(hdri); }
       sync(); panes[0].reset(); lights();
-      status(before.versionId === candidate.versionId ? 'Original shown on both sides. Select a candidate to compare changes.' : `${label(before)} → ${label(candidate)}. Both views share camera and lighting.`);
+      const opticalNote = candidate.evidence?.roleOptics ? ' Bark and leaf have separate inferred normal and roughness maps.' : '';
+      status(before.versionId === candidate.versionId ? 'Original shown on both sides. Select a candidate to compare changes.' : `${label(before)} → ${label(candidate)}. Both views share camera and lighting.${opticalNote}`);
     } catch (error) {
       if (!active || token !== request) return;
       models.slice(panes.length).forEach(disposeObject); clearPanes(); syncControls(); status(error.message);
@@ -406,7 +472,14 @@ export function createMaterialStudioController(api, navigate) {
     const recipe = {materialIndex:Number($('material-index').value),profile:$('material-profile').value,maps};
     candidateOperation((current,parent) => api.plantPbrCandidate(current.assetId,parent.versionId,recipe));
   };
-  $('material-split').onclick = () => candidateOperation((current,parent)=>api.plantPbrCandidate(current.assetId,parent.versionId,{operation:'split-bark-leaf'}));
+  $('material-split').onclick = () => candidateOperation(async (current,parent) => {
+    try { return await api.plantPbrCandidate(current.assetId,parent.versionId,{operation:'split-bark-leaf',refineOptics:true}); }
+    catch (error) {
+      if (!/requires the local Python worker|No module named ['"](?:PIL|numpy)['"]/i.test(error.message)) throw error;
+      if (!confirm('Local surface-map refinement is unavailable. Separate the bark and leaves while preserving the source maps?')) return null;
+      return api.plantPbrCandidate(current.assetId,parent.versionId,{operation:'split-bark-leaf'});
+    }
+  });
   $('material-adjust').onclick = () => candidateOperation((current,parent) => {
     const recipe={materialIndex:Number($('material-index').value)};
     for (const [field,id] of [['roughness','material-roughness'],['metallic','material-metalness'],['normalScale','material-normal-strength'],['alphaCutoff','material-alpha-cutoff']]) {
@@ -436,8 +509,11 @@ export function createMaterialStudioController(api, navigate) {
   };
 
   $('material-preset').onchange = setPreset;
-  for (const id of ['material-sun-angle', 'material-sun-elevation', 'material-intensity']) $(id).oninput = lights;
-  $('material-reset-view').onclick = () => panes[0]?.reset();
+  macroView.onchange = chooseMacro;
+  relight.onchange = lights;
+  for (const id of ['material-sun-angle', 'material-sun-elevation']) $(id).oninput = () => { relight.value = 'custom'; lights(); };
+  $('material-intensity').oninput = lights;
+  $('material-reset-view').onclick = () => { macroView.value = 'whole'; chooseMacro(); };
   $('material-clear-backdrop').onclick = clearBackdrop;
   $('material-clear-hdri').onclick = clearHdri;
   $('material-backdrop').onchange = async event => {

@@ -142,7 +142,7 @@ export function createGrowthController(api) {
     $('growth-component-description').textContent = asset()?.growthComponentProfile === 'japanese-laceleaf-maple'
       ? 'Develops inferred rooted branch groups and foliage from an open juvenile scaffold to the mature source. Plant age remains an estimate.'
       : ['siberian-iris','douglas-iris'].includes(asset()?.growthComponentProfile)
-        ? 'Develops an illustrative foliage-season clump; compare the original flowering source separately. Age and renewal remain unverified.'
+        ? 'Develops an illustrative foliage-season clump with local fan planes and alternative established occupancy. Compare the original flowering source separately. Age and renewal remain unverified.'
         : 'Changes identifiable stems, foliage and flower groups. Age and bloom states remain estimates.';
     const seedAvailable = asset()?.growthSeedScenarioEligible === true && $('growth-component').checked;
     $('growth-seed-label').hidden = !seedAvailable;
@@ -699,6 +699,9 @@ export function createGrowthController(api) {
     }
     append('Growth scenario', evidence.componentMorphology?.growthScenario === 'seed-grown-iris' ? 'Seed-grown iris · illustrative foliage-season development' : null);
     append('Seedling planting target', evidence.scenarioPlantingSize ? (evidence.scenarioPlantingSize.illustratedHeightFt * 12) + ' in height · USDA seedling scenario; spread estimated' : null);
+    append('Architecture scenario', evidence.componentMorphology?.establishedArchitectureScenario);
+    append('Architecture evidence limits', evidence.componentMorphology?.establishedArchitectureBasis);
+    append('Illustrative fan clusters', evidence.componentMorphology?.illustrativeBasalClusterCount);
     append('Scenario evidence', evidence.componentMorphology?.scenarioBasis, true);
     append('Stage source', evidence.ageSource?.sourceName);
     append('Assigned age source', evidence.ageSource ? evidence.ageSource.role + ' · age unverified' : null);
@@ -709,8 +712,8 @@ export function createGrowthController(api) {
     append('Scientific age', 'Unverified estimate');
     append('Season example', evidence.componentMorphology?.seasonProfile==='vegetative' ? 'Matched foliage season across the growth set. Flowering source is a separate appearance reference.' : evidence.componentMorphology?.seasonScenario || evidence.componentMorphology?.growthScenario);
     append('Source flowering groups (illustrative)', evidence.componentMorphology?.retainedInferredFlowerGroups);
-    append('Source leaf fans retained', evidence.componentMorphology?.retainedFanCount);
-    append('Grounded early leaf groups', evidence.componentMorphology?.groundedFanCount);
+    append('Source leaf and stalk groups retained', evidence.componentMorphology?.retainedFanCount);
+    append('Grounded source leaf and stalk groups', evidence.componentMorphology?.groundedFanCount);
     append('Growth evidence hold', evidence.componentMorphology?.scienceHold, true);
     append('Visual review hold', visualHoldFor(stage()));
     append('Visual review note', evidence.componentMorphology?.visualReviewNote, true);
