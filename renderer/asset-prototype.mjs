@@ -5,7 +5,7 @@ const MAX_BYTES = 512 * 1024 * 1024;
 const MAX_MANIFEST = 32 * 1024 * 1024;
 const MAX_CHUNKS = 100000;
 const MAX_REPRESENTATIONS = 512;
-const FORMATS = new Set(['glb','gltf','usd','usda','usdc','usdz','dae','fbx','obj','mtl','ply','stl','abc','blend',
+const FORMATS = new Set(['glb','gltf','usd','usda','usdc','usdz','dae','fbx','obj','mtl','ply','stl','abc','blend','reality',
   '3mf','step','iges','ifc','png','jpg','jpeg','webp','ktx2','exr','bin']);
 const CHUNK_KINDS=new Set(['header','chunk-header','json','bufferView','gap','opaque-chunk','opaque','archive-metadata','archive-payload']);
 const encoder = new TextEncoder();
@@ -176,7 +176,7 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     manifest: structuredClone(manifest),
     stats: () => ({...usage,cachedBytes}),
     select(request) {
-      const profiles={web:'glb',android:'glb',windows:'glb',macos:'glb','ios-ar':'usdz',cutout:'png'};
+      const profiles={web:'glb',android:'glb',windows:'glb',macos:'glb','ios-ar':'usdz','apple-native':'reality',cutout:'png'};
       check(request && request.state!==undefined, 'An exact state is required.');
       if (request.target!==undefined) check(Object.hasOwn(profiles,request.target) && (request.format===undefined || request.format===profiles[request.target]),'Conflicting or unsupported target profile.');
       const format=request.format ?? profiles[request.target];
