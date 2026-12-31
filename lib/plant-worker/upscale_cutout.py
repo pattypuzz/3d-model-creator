@@ -45,10 +45,13 @@ def upscale(source, output):
     if not np.any(alpha < 1) or not np.any(alpha > 0):
         raise ValueError('Choose a cutout with a visible plant and transparent background.')
 
-    # Monotone bilinear opacity avoids ringing/stray alpha around fine branches.
-    # Use matching, premultiplied linear-light RGB at translucent edges so fully
-    # transparent padding (black, white, or saturated) cannot contaminate them.
-    alpha_scaled = resize_channel(alpha, size, Image.Resampling.BILINEAR)
+    # Lanczos better preserves the sharpness of thin foliage. Limit its lobes
+    # to monotone bilinear support, clamping fully transparent/opaque regions
+    # so ringing cannot create stray alpha or holes in solid regions.
+    alpha_support = resize_channel(alpha, size, Image.Resampling.BILINEAR)
+    alpha_scaled = np.clip(resize_channel(alpha, size, Image.Resampling.LANCZOS), 0, 1)
+    alpha_scaled[alpha_support <= 0] = 0
+    alpha_scaled[alpha_support >= 1] = 1
     alpha_bytes = np.rint(alpha_scaled * 255).astype(np.uint8)
     opaque_interior = alpha_image.point(lambda value: 255 if value == 255 else 0).filter(ImageFilter.MinFilter(7))
     interior = np.asarray(opaque_interior.resize(size, Image.Resampling.NEAREST)) == 255
@@ -59,7 +62,10 @@ def upscale(source, output):
     for channel in range(3):
         premultiplied = srgb_to_linear(source_rgb[:, :, channel].astype(np.float32) / 255) * alpha
         linear = resize_channel(premultiplied, size, Image.Resampling.BILINEAR)
-        np.divide(linear, alpha_scaled, out=linear, where=alpha_scaled > 0)
+        
+        # Monotone, matching premultiplied RGB interpolation protects color at
+        # translucent edges from negative Lanczos lobes and hidden padding.
+        np.divide(linear, alpha_support, out=linear, where=alpha_support > 0)
         # Lanczos preserves more existing spatial detail within solid foliage and
         # bark. Eroded interior support keeps its lobes away from alpha edges.
         detail = resize_channel(premultiplied, size, Image.Resampling.LANCZOS)
@@ -89,7 +95,7 @@ def upscale(source, output):
         'method': 'Local alpha-aware resampling with bounded interior sharpening',
         'sourceDimensions': [width, height], 'dimensions': list(size), 'scale': size[0] / width,
         'alphaExact': False, 'scaledAlphaExact': True,
-        'alphaResampling': 'bilinear', 'edgeResampling': 'linear-light premultiplied bilinear',
+        'alphaResampling': 'Lanczos clamped to monotone bilinear support', 'edgeResampling': 'linear-light premultiplied bilinear',
         'sourceAlphaSha256': hashlib.sha256(alpha_image.tobytes()).hexdigest(),
         'candidateAlphaSha256': hashlib.sha256(alpha_bytes.tobytes()).hexdigest(),
         'sourceOpacityMean': float(alpha.mean()), 'candidateOpacityMean': float(alpha_bytes.mean() / 255),
