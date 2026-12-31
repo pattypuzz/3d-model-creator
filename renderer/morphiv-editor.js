@@ -957,9 +957,17 @@ export function createMorphivEditor(api, showTab) {
     tooltip.hidden = false;
     const rect = control.getBoundingClientRect();
     let left = rect.left - tooltip.offsetWidth - 12;
+    let top = rect.top;
     if (left < 8) left = rect.right + 12;
+    const toolbar = control.closest('.me-toolbar');
+    if (toolbar) {
+      const bounds = toolbar.getBoundingClientRect();
+      left = Math.max(bounds.left, Math.min(rect.left + (rect.width - tooltip.offsetWidth) / 2, bounds.right - tooltip.offsetWidth));
+      top = bounds.bottom + 8;
+      if (top + tooltip.offsetHeight > innerHeight - 8) top = bounds.top - tooltip.offsetHeight - 8;
+    }
     tooltip.style.left = `${Math.max(8, Math.min(left, innerWidth - tooltip.offsetWidth - 8))}px`;
-    tooltip.style.top = `${Math.max(8, Math.min(rect.top, innerHeight - tooltip.offsetHeight - 8))}px`;
+    tooltip.style.top = `${Math.max(8, Math.min(top, innerHeight - tooltip.offsetHeight - 8))}px`;
     const described = target.matches('button, input, textarea, select, summary') ? target : control.querySelector('input,textarea,button,select,summary') || control;
     if (tooltipDescribed && tooltipDescribed !== described) tooltipDescribed.removeAttribute('aria-describedby');
     tooltipDescribed = described; described.setAttribute('aria-describedby', tooltip.id);
