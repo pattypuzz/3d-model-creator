@@ -6,7 +6,7 @@ import semantic from '../lib/morphivSemantic.js';
 import { inspectSource, materializeDocument, prepareAnimationInventory } from '../lib/morphivModel.mjs';
 import { readModelFile, readMorphivArchive, writeMorphivArchive } from '../lib/morphivWorkspace.mjs';
 
-const { createDocument, appendOperation, reviseDescription } = semantic;
+const { createDocument, appendOperations, reviseDescription } = semantic;
 const [command, input, planPath, destination] = process.argv.slice(2);
 const usage = 'Usage: morphiv-agent.mjs inspect ARCHIVE | create REQUEST.json OUTPUT.morphiv | apply ARCHIVE PLAN.json OUTPUT.morphiv';
 const readJSON = async file => {
@@ -19,9 +19,8 @@ const assertRecord = (value, allowed, required) => {
 };
 async function applyPlan(document, operations, loadSource) {
   if (!Array.isArray(operations) || operations.length > 100) throw new Error('Provide up to 100 typed operations.');
-  let next = await prepareAnimationInventory(document, operations, loadSource);
-  for (const operation of operations) next = appendOperation(next, operation, next.revision);
-  return next;
+  const next = await prepareAnimationInventory(document, operations, loadSource);
+  return appendOperations(next, operations, next.revision);
 }
 
 async function create(requestFile, output) {
@@ -60,7 +59,7 @@ async function edit(archive, file, output) {
 try {
   if (command === 'inspect' && input && !planPath) {
     const { document, preview } = await readMorphivArchive(path.resolve(input));
-    console.log(JSON.stringify({ document, bounds: preview.bounds, components: preview.components, materials: preview.materials, animations: preview.animations, warnings: preview.warnings }, null, 2));
+    console.log(JSON.stringify({ document, bounds: preview.bounds, components: preview.components, materials: preview.materials, animations: preview.animations, sourceDeclarations: preview.sourceDeclarations, warnings: preview.warnings }, null, 2));
   } else if (command === 'create' && input && planPath && !destination) {
     console.log(JSON.stringify(await create(input, planPath), null, 2));
   } else if (command === 'apply' && input && planPath && destination) {

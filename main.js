@@ -336,6 +336,7 @@ ipcMain.handle('morphiv:generate', async (event, { id, expectedRevision, prompt 
 });
 ipcMain.handle('morphiv:apply', async (_event, { id, expectedRevision, operation }) => (await getMorphivWorkspace()).apply(id, expectedRevision, operation));
 ipcMain.handle('morphiv:apply-plan', async (_event, { id, expectedRevision, operations }) => (await getMorphivWorkspace()).applyPlan(id, expectedRevision, operations));
+ipcMain.handle('morphiv:translate-roots', async (_event, { id, expectedRevision, operations }) => (await getMorphivWorkspace()).applyRootTranslations(id, expectedRevision, operations));
 ipcMain.handle('morphiv:revise', async (_event, { id, expectedRevision, metadata }) => (await getMorphivWorkspace()).revise(id, expectedRevision, metadata));
 ipcMain.handle('morphiv:undo', async (_event, { id, expectedRevision }) => (await getMorphivWorkspace()).moveHistory(id, expectedRevision, -1));
 ipcMain.handle('morphiv:redo', async (_event, { id, expectedRevision }) => (await getMorphivWorkspace()).moveHistory(id, expectedRevision, 1));

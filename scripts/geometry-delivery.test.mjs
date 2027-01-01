@@ -10,6 +10,9 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { compileGeometryDelivery } from '../lib/geometryDelivery.mjs';
 import { exportMorphiv } from '../lib/morphivExport.mjs';
+import { MorphivWorkspace, readMorphivArchive } from '../lib/morphivWorkspace.mjs';
+import { openAssetPrototype } from '../renderer/asset-prototype.mjs';
+import { openMorphivArchive } from './morphiv-portable-reader.mjs';
 
 const require = createRequire(import.meta.url);
 const sharp = require('sharp');
@@ -78,6 +81,44 @@ function triangles(document) {
   }
   return keys.sort();
 }
+
+test('Model Editor selects physical packing only for supported compact input and both portable readers restore exact bytes', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'morphiv-physical-packing-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = await fixture();
+  const compact = await compileGeometryDelivery(source.bytes);
+  assert.equal(compact.receipt.accepted, true, compact.receipt.reason);
+  const workspace = new MorphivWorkspace(path.join(root, 'workspace'));
+  for (const [label, bytes, profile] of [
+    ['plain', source.bytes, 'hybrid-v1'],
+    ['compact', compact.candidateBytes, 'physical-hybrid-v1']
+  ]) {
+    const created = await workspace.create({ name: label });
+    const added = await workspace.add(created.document.id, created.document.revision, bytes, { name: label });
+    const archive = path.join(root, `${label}.morphiv`);
+    await workspace.save(added.document.id, added.document.revision, archive);
+    const manifestBytes = await fs.readFile(path.join(archive, 'manifest.json'));
+    const manifest = JSON.parse(manifestBytes);
+    assert.equal(manifest.chunking, profile);
+    const sourceId = added.document.sources[0].id;
+    const sourceRep = manifest.representations.find(rep => rep.id === `source-${sourceId}`);
+    const masterRep = manifest.representations.find(rep => rep.id === 'master');
+    if (label === 'compact') {
+      const imageHash = hash(source.image);
+      assert.ok(sourceRep.chunks.some(chunk => chunk.hash === imageHash));
+      assert.ok(masterRep.chunks.some(chunk => chunk.hash === imageHash));
+    }
+    const native = await readMorphivArchive(archive);
+    assert.deepEqual(native.sources.get(sourceId), bytes);
+    const browser = await openAssetPrototype(manifestBytes, blob => fs.readFile(path.join(archive, 'blobs', blob)));
+    const portable = await openMorphivArchive(relative => fs.readFile(path.join(archive, relative)));
+    for (const reader of [browser, portable]) {
+      assert.deepEqual(Buffer.from(await reader.restore(sourceRep.id)), bytes);
+      assert.deepEqual(Buffer.from(await reader.restore('master')), Buffer.from(native.preview.bytes));
+    }
+    assert.equal((await portable.verifyAll()).length, manifest.representations.length);
+  }
+});
 
 test('exact delivery decodes identical indexed attributes, animation, control and source image', async () => {
   const source = await fixture({ animated: true });

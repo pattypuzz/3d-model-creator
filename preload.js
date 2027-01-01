@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('gen3d', {
   morphivGenerate: request => ipcRenderer.invoke('morphiv:generate', request),
   morphivApply: request => ipcRenderer.invoke('morphiv:apply', request),
   morphivApplyPlan: request => ipcRenderer.invoke('morphiv:apply-plan', request),
+  morphivTranslateRoots: request => ipcRenderer.invoke('morphiv:translate-roots', request),
   morphivRevise: request => ipcRenderer.invoke('morphiv:revise', request),
   morphivUndo: request => ipcRenderer.invoke('morphiv:undo', request),
   morphivRedo: request => ipcRenderer.invoke('morphiv:redo', request),

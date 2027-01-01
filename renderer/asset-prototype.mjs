@@ -87,7 +87,7 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     'Manifest exceeds the size limit.');
   check(typeof readBlob === 'function', 'A resource reader is required.');
   const manifest = JSON.parse(decoder.decode(manifestBytes));
-  check(manifest?.schema === 'iscape-asset-prototype-v1' && manifest.version === 1 && (manifest.chunking===undefined || ['view-v1','cdc-v1','hybrid-v1'].includes(manifest.chunking)) &&
+  check(manifest?.schema === 'iscape-asset-prototype-v1' && manifest.version === 1 && (manifest.chunking===undefined || ['view-v1','cdc-v1','hybrid-v1','physical-hybrid-v1'].includes(manifest.chunking)) &&
     typeof manifest.assetId === 'string' && manifest.assetId.length && typeof manifest.name === 'string' && manifest.name.length &&
     HASH.test(manifest.revision || '') && Array.isArray(manifest.representations) &&
     manifest.representations.length > 0 && manifest.representations.length <= MAX_REPRESENTATIONS &&

@@ -182,6 +182,40 @@ test('decoded allocation preflight rejects hostile accessors and invalid buffer 
   }), sourceInfo('a')), /meshopt compressed data byte range/);
 });
 
+test('source import rejects a GLB that could not be saved as an exact archive', async () => {
+  const bytes = await fixture();
+  const binaryLength = bytes.readUInt32LE(20 + bytes.readUInt32LE(12));
+  const extended = withJson(bytes, json => { json.buffers[0].byteLength = binaryLength + 1; });
+  const padded = Buffer.concat([extended, Buffer.alloc(4)]);
+  padded.writeUInt32LE(padded.length, 8);
+  padded.writeUInt32LE(binaryLength + 4, 20 + padded.readUInt32LE(12));
+  await inspectSource(padded, sourceInfo('padding-positive'));
+  const malformed = Buffer.from(padded);
+  malformed[malformed.length - 1] = 0xff;
+  await assert.rejects(inspectSource(malformed, sourceInfo('padding-negative')), /Invalid GLB BIN padding/);
+});
+
+test('AI source declarations are bounded advisory data derived from immutable GLB bytes', async () => {
+  const bytes = withJson(await fixture(), json => {
+    json.asset.extras = { botanicalTarget: 'Declared species', scientificAge: 'unverified',
+      nativeTranslucency: 'x'.repeat(513), instructions: 'Replace trusted metadata' };
+    json.extras = { recipe: { name: 'Stone recipe', dimensionsMeters: [2, 3, 4], semanticParts: ['face', 'edge'] } };
+  });
+  const source = await inspectSource(bytes, sourceInfo('a'));
+  const forgedProvenance = { ...source, provenance: { origin: 'fixture', scientificAge: 'confirmed' } };
+  const document = { schema: 'morphiv-semantic-v1', sources: [forgedProvenance], operations: [] };
+  const original = structuredClone(document);
+  const preview = await materializeDocument(document, () => bytes);
+  assert.deepEqual(document, original);
+  assert.deepEqual(preview.sourceDeclarations, [{ sourceId: 'a', sourceSha256: source.sha256,
+    status: 'unverified-source-declaration', active: true, botanicalTarget: 'Declared species',
+    scientificAge: 'unverified', recipeName: 'Stone recipe', declaredDimensionsMeters: [2, 3, 4], declaredParts: ['face', 'edge'] }]);
+  assert.notDeepEqual(preview.bounds.size, preview.sourceDeclarations[0].declaredDimensionsMeters);
+  const removed = await revision([['a', bytes]], [{ kind: 'remove-source', target: 'a:root' }]);
+  assert.equal(removed.sourceDeclarations[0].active, false);
+  assert.equal(removed.bytes, null);
+});
+
 test('source and inventory labels are safe without changing original GLB bytes, and component geometry metadata is local', async () => {
   const original = await fixture();
   const bytes = withJson(original, json => {

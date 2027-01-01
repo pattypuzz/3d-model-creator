@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createPrototype, loadPrototype, restoreRepresentation, prototypeStats, selectAssembly, reviseAssembly } = require('../lib/assetPrototype');
+const { createPrototype, choosePackingProfile, validateArchiveGlb, loadPrototype, restoreRepresentation, prototypeStats, selectAssembly, reviseAssembly } = require('../lib/assetPrototype');
 
 function sha256(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex'); }
 
@@ -534,4 +534,150 @@ test('a corrupted source blob cannot publish an assembly revision manifest', t =
   fs.writeFileSync(file, bytes);
   assert.throws(() => reviseAssembly(source, 'garden', {edits: [{instanceId: 'plant-one', translationM: [1, 0, 0]}]}, target), /hash mismatch/);
   assert.equal(fs.existsSync(path.join(target, 'manifest.json')), false);
+});
+
+async function physicalMeshoptFixture() {
+  const { MeshoptEncoder, MeshoptDecoder } = await import('meshoptimizer');
+  await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
+  const count = 1024;
+  const stride = 12;
+  const geometry = Buffer.alloc(count * stride);
+  for (let i = 0; i < count; i++) {
+    geometry.writeFloatLE(i % 32, i * stride);
+    geometry.writeFloatLE(Math.floor(i / 32), i * stride + 4);
+  }
+  const encoded = Buffer.from(MeshoptEncoder.encodeGltfBuffer(geometry, count, stride, 'ATTRIBUTES', 0));
+  const decoded = Buffer.alloc(geometry.length);
+  MeshoptDecoder.decodeGltfBuffer(decoded, count, stride, encoded, 'ATTRIBUTES', 'NONE');
+  assert.deepEqual(decoded, geometry);
+  const image = await require('sharp')(deterministicBytes(128 * 128 * 4), {
+    raw: { width: 128, height: 128, channels: 4 }
+  }).png().toBuffer();
+  const makePhysical = payload => {
+    const imageOffset = Math.ceil((4 + payload.length + 5) / 4) * 4;
+    const length = imageOffset + image.length;
+    const bin = Buffer.alloc(Math.ceil(length / 4) * 4);
+    bin.fill(0x73, 0, length);
+    payload.copy(bin, 4);
+    image.copy(bin, imageOffset);
+    return { bin, length, imageOffset };
+  };
+  const standard = makePhysical(geometry);
+  const compact = makePhysical(encoded);
+  const makeDocument = (physical, compressed) => ({
+    asset: { version: '2.0' },
+    ...(compressed ? { extensionsUsed: ['EXT_meshopt_compression'], extensionsRequired: ['EXT_meshopt_compression'] } : {}),
+    buffers: [{ byteLength: physical.length }, ...(compressed ? [{
+      byteLength: geometry.length,
+      extensions: { EXT_meshopt_compression: { fallback: true } }
+    }] : [])],
+    bufferViews: [{
+      buffer: compressed ? 1 : 0, byteOffset: compressed ? 0 : 4, byteLength: geometry.length,
+      ...(compressed ? { extensions: { EXT_meshopt_compression: {
+        buffer: 0, byteOffset: 4, byteLength: encoded.length, byteStride: stride, mode: 'ATTRIBUTES', count
+      } } } : {})
+    }, { buffer: 0, byteOffset: physical.imageOffset, byteLength: image.length }],
+    accessors: [{ bufferView: 0, componentType: 5126, count, type: 'VEC3' }],
+    images: [{ bufferView: 1, mimeType: 'image/png' }]
+  });
+  return {
+    standard: glb(makeDocument(standard, false), standard.bin, true),
+    compact: glb(makeDocument(compact, true), compact.bin, true),
+    document: makeDocument(compact, true), bin: compact.bin, image, encoded
+  };
+}
+
+test('physical meshopt profile shares exact stored images with standard GLB and preserves legacy archives', async t => {
+  const root = temporary(t);
+  const { standard, compact, image, encoded } = await physicalMeshoptFixture();
+  const input = spec([model('compact', compact), model('standard', standard)]);
+  assert.equal(choosePackingProfile(input.representations), 'physical-hybrid-v1');
+  assert.doesNotThrow(() => validateArchiveGlb(standard));
+  assert.doesNotThrow(() => validateArchiveGlb(new Uint8Array(compact)));
+  assert.equal(choosePackingProfile([model('standard', standard), model('plain', fixture())]), 'hybrid-v1');
+  assert.equal(choosePackingProfile([{ format: 'png', bytes: image }]), 'hybrid-v1');
+  const imageHash = sha256(image);
+  let hybrid;
+  for (const profile of ['view-v1', 'cdc-v1', 'hybrid-v1']) {
+    const folder = path.join(root, profile);
+    const manifest = createPrototype(folder, input, { chunking: profile });
+    assert.ok(manifest.representations[0].chunks.some(chunk => chunk.kind === 'opaque-chunk'));
+    assert.ok(!manifest.representations[0].chunks.some(chunk => chunk.hash === imageHash));
+    for (const rep of input.representations) assert.deepEqual(restoreRepresentation(folder, rep.id), rep.bytes);
+    if (profile === 'hybrid-v1') hybrid = manifest;
+  }
+  const target = path.join(root, 'physical');
+  const manifest = createPrototype(target, input, { chunking: 'physical-hybrid-v1' });
+  assert.equal(manifest.chunking, 'physical-hybrid-v1');
+  assert.equal(manifest.contentRevision, hybrid.contentRevision);
+  assert.notEqual(manifest.revision, hybrid.revision);
+  for (const rep of manifest.representations) {
+    assert.equal(rep.chunks.filter(chunk => chunk.kind === 'bufferView' && chunk.hash === imageHash).length, 1);
+  }
+  assert.ok(manifest.representations[0].chunks.some(chunk => chunk.kind === 'bufferView' && chunk.hash === sha256(encoded)));
+  assert.deepEqual(manifest.representations[1].chunks, hybrid.representations[1].chunks);
+  assert.ok(prototypeStats(target).totalBytes < prototypeStats(path.join(root, 'hybrid-v1')).totalBytes - image.length / 2);
+  for (const rep of input.representations) assert.deepEqual(restoreRepresentation(target, rep.id), rep.bytes);
+});
+
+test('physical meshopt profile falls back for ambiguous valid ranges and rejects malformed bounds', async t => {
+  const root = temporary(t);
+  const { document, bin, image } = await physicalMeshoptFixture();
+  const rep = mutate => {
+    const copy = structuredClone(document);
+    mutate(copy);
+    return model('meshopt', glb(copy, bin));
+  };
+  const safeOpaqueCases = [
+    doc => doc.bufferViews.push({ buffer: 0, byteOffset: 8, byteLength: 8 }),
+    doc => {
+      const first = doc.bufferViews[0];
+      doc.buffers[1].byteLength += 12;
+      doc.bufferViews.push({ ...first, byteOffset: 12 });
+    },
+    doc => doc.extensionsUsed.push('KHR_texture_transform')
+  ];
+  for (const [index, mutate] of safeOpaqueCases.entries()) {
+    const input = rep(mutate);
+    assert.equal(choosePackingProfile([input]), 'hybrid-v1');
+    const folder = path.join(root, 'opaque-' + index);
+    const manifest = createPrototype(folder, spec([input]), { chunking: 'physical-hybrid-v1' });
+    assert.equal(manifest.representations[0].chunks.at(-1).kind, 'opaque-chunk');
+    assert.deepEqual(restoreRepresentation(folder, input.id), input.bytes);
+  }
+  const alias = rep(doc => {
+    doc.images.push({ bufferView: 2, mimeType: 'image/png' });
+    doc.bufferViews.push({ ...doc.bufferViews[1] });
+  });
+  assert.equal(choosePackingProfile([alias]), 'physical-hybrid-v1');
+  const aliasFolder = path.join(root, 'exact-alias');
+  const manifest = createPrototype(aliasFolder, spec([alias]), { chunking: 'physical-hybrid-v1' });
+  assert.equal(manifest.representations[0].chunks.filter(chunk => chunk.hash === sha256(image)).length, 1);
+  assert.deepEqual(restoreRepresentation(aliasFolder, alias.id), alias.bytes);
+  const malformed = [
+    [doc => { doc.bufferViews[0].extensions.EXT_meshopt_compression.byteOffset = doc.buffers[0].byteLength; }, /source range/],
+    [doc => { doc.bufferViews[0].byteOffset = 4; }, /bufferView range/],
+    [doc => { doc.bufferViews[0].extensions.EXT_meshopt_compression.buffer = 1; }, /source range/],
+    [doc => { doc.bufferViews[0].extensions.EXT_meshopt_compression.byteOffset = null; }, /source range/],
+    [doc => { doc.bufferViews[0].extensions.EXT_meshopt_compression.count--; }, /decode shape/],
+    [doc => { doc.bufferViews[0].extensions.EXT_meshopt_compression.mode = 'OTHER'; }, /mode or filter/],
+    [doc => {
+      const view = doc.bufferViews[0];
+      view.byteStride = 256;
+      Object.assign(view.extensions.EXT_meshopt_compression, {byteStride:256,count:view.byteLength / 256});
+    }, /decode shape/],
+    [doc => {
+      const view = doc.bufferViews[0];
+      view.byteStride = 2;
+      Object.assign(view.extensions.EXT_meshopt_compression, {byteStride:2,count:view.byteLength / 2,mode:'INDICES'});
+    }, /decode shape/],
+    [doc => { delete doc.bufferViews[0].extensions; }, /source range/],
+    [doc => { doc.buffers[0].extensions = { EXT_meshopt_compression: { fallback: true } }; }, /Physical GLB buffer/]
+  ];
+  for (const [index, [mutate, error]] of malformed.entries()) {
+    const input = rep(mutate);
+    assert.throws(() => choosePackingProfile([input]), error);
+    assert.throws(() => validateArchiveGlb(input.bytes), error);
+    assert.throws(() => createPrototype(path.join(root, 'invalid-' + index), spec([input]), { chunking: 'physical-hybrid-v1' }), error);
+  }
 });
