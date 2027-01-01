@@ -231,10 +231,11 @@ test('animation edits are atomic, undoable, archived exactly, and exported as st
   await assert.rejects(exportMorphiv(snapshot, directory, 'usdz'), /Static AR export requires triangle meshes/);
 });
 
-const legacyArchive = process.env.MORPHIV_LEGACY_HINGE_ARCHIVE;
-test('the original archived Blender hinge opens byte-exact and the CLI edits its existing clip', { skip: !legacyArchive }, async t => {
+const legacyArchive = process.env.MORPHIV_LEGACY_HINGE_ARCHIVE ?? fileURLToPath(new URL('./fixtures/morphiv-replay/legacy-hinge.morphiv', import.meta.url));
+test('the original archived Blender hinge opens byte-exact and the CLI edits its existing clip', async t => {
   const directory = await temporary(t);
   const before = await readMorphivArchive(legacyArchive);
+  assert.equal(before.compatibility.replayVerified,true);
   assert.equal(before.document.revision, '22d36286cc7e3d08f3f577ae6771422002920a2de9ce3c3e284c94ae39470f7a');
   assert.equal(sha(before.preview.bytes), '4634a8ca1f0944f3cb9cd079dc1621801210da8f740158512dd83e404f5681ca');
   assert.equal(Object.hasOwn(before.document.sources[0], 'animations'), false);

@@ -91,7 +91,7 @@ test('Model Editor selects physical packing only for supported compact input and
   const workspace = new MorphivWorkspace(path.join(root, 'workspace'));
   for (const [label, bytes, profile] of [
     ['plain', source.bytes, 'hybrid-v1'],
-    ['compact', compact.candidateBytes, 'physical-hybrid-v1']
+    ['compact', compact.candidateBytes, 'physical-hybrid-v2']
   ]) {
     const created = await workspace.create({ name: label });
     const added = await workspace.add(created.document.id, created.document.revision, bytes, { name: label });
@@ -117,6 +117,28 @@ test('Model Editor selects physical packing only for supported compact input and
       assert.deepEqual(Buffer.from(await reader.restore('master')), Buffer.from(native.preview.bytes));
     }
     assert.equal((await portable.verifyAll()).length, manifest.representations.length);
+    const canonical = value => {
+      if (Array.isArray(value)) return '['+value.map(canonical).join(',')+']';
+      if (value && typeof value === 'object') return '{'+Object.keys(value).sort().map(key =>
+        JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}';
+      return JSON.stringify(value);
+    };
+    const invalid = structuredClone(manifest);
+    invalid.representations[0].hold = '  ';
+    const {schema,version,assetId,name,representations} = invalid;
+    invalid.contentRevision = hash(canonical({
+      schema,version,assetId,name,representations:representations.map(({chunks,...rep})=>rep),assemblies:[]
+    }));
+    delete invalid.revision;
+    invalid.revision = hash(canonical(invalid));
+    for (const bad of [Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),manifestBytes]),
+      Buffer.from(canonical(invalid)+'\n')]) {
+      await fs.writeFile(path.join(archive,'manifest.json'),bad);
+      await assert.rejects(readMorphivArchive(archive));
+      await assert.rejects(openAssetPrototype(bad,blob => fs.readFile(path.join(archive,'blobs',blob))));
+      await assert.rejects(openMorphivArchive(relative => fs.readFile(path.join(archive,relative))));
+    }
+    await fs.writeFile(path.join(archive,'manifest.json'),manifestBytes);
   }
 });
 
@@ -256,4 +278,108 @@ test('invalid binary returns original and unknown profile is rejected', async ()
   assert.equal(result.receipt.accepted, false);
   assert.deepEqual(result.bytes, source);
   await assert.rejects(compileGeometryDelivery(source, { profile: 'unknown' }), /Unknown geometry delivery profile/);
+});
+
+function decodedGLBLayout(bytes) {
+  const jsonLength = bytes.readUInt32LE(12);
+  return { json: JSON.parse(bytes.toString('utf8', 20, 20 + jsonLength)), binaryOffset: 28 + jsonLength };
+}
+
+test('final assembled meshopt readback measures new and retained compressed views and all accessors', async () => {
+  const source = await fixture({ animated: true });
+  const first = await compileGeometryDelivery(source.bytes);
+  assert.equal(first.receipt.accepted, true, first.receipt.reason);
+  const firstLayout = decodedGLBLayout(first.candidateBytes);
+  assert.equal(first.receipt.finalReadback.accessors, firstLayout.json.accessors.length);
+  assert.ok(first.receipt.geometry.length > 0);
+  for (const row of first.receipt.geometry) {
+    assert.equal(row.exact, true);
+    assert.deepEqual(first.receipt.finalReadback.meshoptViews.find(view => view.bufferView === row.bufferView),
+      { bufferView: row.bufferView, decodedHash: row.decodedHash });
+  }
+  const second = await compileGeometryDelivery(first.candidateBytes, { profile: 'webp-lossless' });
+  assert.equal(second.receipt.accepted, true, second.receipt.reason);
+  assert.equal(second.receipt.geometry.length, 0, 'meshopt views are retained rather than re-encoded');
+  assert.deepEqual(second.receipt.finalReadback.meshoptViews, first.receipt.finalReadback.meshoptViews);
+  assert.equal(second.receipt.finalReadback.accessors, firstLayout.json.accessors.length);
+});
+
+test('a planted final meshopt byte corruption falls back to the intact source', async t => {
+  const source = await fixture({ animated: true });
+  const baseline = await compileGeometryDelivery(source.bytes);
+  assert.equal(baseline.receipt.accepted, true, baseline.receipt.reason);
+  const { json, binaryOffset } = decodedGLBLayout(baseline.candidateBytes);
+  await MeshoptDecoder.ready;
+  let mutation;
+  // Find a real encoded byte whose alteration still decodes but changes the
+  // logical geometry hash. The corruption is applied only to the final GLB
+  // BIN copy, after encoding and repacking have completed.
+  for (const row of baseline.receipt.geometry) {
+    const extension = json.bufferViews[row.bufferView].extensions.EXT_meshopt_compression;
+    const original = baseline.candidateBytes.subarray(binaryOffset + (extension.byteOffset ?? 0),
+      binaryOffset + (extension.byteOffset ?? 0) + extension.byteLength);
+    for (let offset = 0; offset < original.length && !mutation; offset++) {
+      const altered = Buffer.from(original);
+      altered[offset] ^= 1;
+      const decoded = Buffer.alloc(row.sourceBytes);
+      try { MeshoptDecoder.decodeGltfBuffer(decoded, row.count, row.byteStride, altered, row.mode, 'NONE'); }
+      catch { continue; }
+      if (hash(decoded) !== row.decodedHash) {
+        mutation = { bufferView: row.bufferView, offset, originalByte: original[offset] };
+      }
+    }
+    if (mutation) break;
+  }
+  assert.ok(mutation, 'fixture must have a decodable corrupt-byte variant');
+  const copy = Buffer.prototype.copy;
+  let planted = false;
+  t.mock.method(Buffer.prototype, 'copy', function (target, targetStart, ...args) {
+    const count = copy.call(this, target, targetStart, ...args);
+    if (!planted && Buffer.isBuffer(target) && target.length >= 28 &&
+        target.readUInt32LE(0) === 0x46546c67 && targetStart === 28 + target.readUInt32LE(12)) {
+      const layout = decodedGLBLayout(target);
+      const extension = layout.json.bufferViews[mutation.bufferView].extensions.EXT_meshopt_compression;
+      const position = layout.binaryOffset + (extension.byteOffset ?? 0) + mutation.offset;
+      assert.equal(target[position], mutation.originalByte, 'corrupt the actual assembled encoded byte');
+      target[position] ^= 1;
+      planted = true;
+    }
+    return count;
+  });
+  const delivery = await compileGeometryDelivery(source.bytes);
+  assert.equal(planted, true);
+  assert.equal(delivery.receipt.accepted, false);
+  assert.match(delivery.receipt.reason, /Intact source fallback: Final meshopt bufferView .* (decoded hash mismatch|could not be decoded)/);
+  assert.equal(delivery.receipt.finalReadback, null);
+  assert.deepEqual(delivery.bytes, source.bytes);
+  assert.deepEqual(delivery.candidateBytes, source.bytes);
+  assert.equal(delivery.receipt.candidateSha256, hash(source.bytes));
+  assert.equal(delivery.receipt.candidateBytes, source.bytes.length);
+});
+
+test('corrupting the final accessor JSON falls back to the intact source', async t => {
+  const source = await fixture();
+  const copy = Buffer.prototype.copy;
+  let planted = false;
+  t.mock.method(Buffer.prototype, 'copy', function (target, targetStart, ...args) {
+    const count = copy.call(this, target, targetStart, ...args);
+    if (!planted && Buffer.isBuffer(target) && target.length >= 28 &&
+        target.readUInt32LE(0) === 0x46546c67 && targetStart === 20) {
+      const json = target.toString('utf8', 20, 20 + count);
+      const accessors = json.indexOf('"accessors":');
+      const field = json.indexOf('"count":', accessors);
+      assert.ok(accessors >= 0 && field > accessors, 'fixture must contain an accessor count');
+      const position = 20 + field + '"count":'.length;
+      target[position] = target[position] === 0x31 ? 0x32 : 0x31;
+      planted = true;
+    }
+    return count;
+  });
+  const delivery = await compileGeometryDelivery(source.bytes);
+  assert.equal(planted, true);
+  assert.equal(delivery.receipt.accepted, false);
+  assert.match(delivery.receipt.reason, /Final GLB JSON and accessor definitions differ from assembly/);
+  assert.equal(delivery.receipt.finalReadback, null);
+  assert.deepEqual(delivery.candidateBytes, source.bytes);
+  assert.deepEqual(delivery.bytes, source.bytes);
 });

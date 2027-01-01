@@ -1,6 +1,8 @@
 // Platform-neutral reader for the experimental asset manifest.
 // Works in secure browser contexts, workers and Node's Web API runtime.
 const HASH = /^[a-f0-9]{64}$/;
+const validHash = value => typeof value === 'string' && HASH.test(value);
+const validLabel = value => typeof value === 'string' && value.length > 0 && value.length <= 4096;
 const MAX_BYTES = 512 * 1024 * 1024;
 const MAX_MANIFEST = 32 * 1024 * 1024;
 const MAX_CHUNKS = 100000;
@@ -9,7 +11,7 @@ const FORMATS = new Set(['glb','gltf','usd','usda','usdc','usdz','dae','fbx','ob
   '3mf','step','iges','ifc','png','jpg','jpeg','webp','ktx2','exr','bin','json']);
 const CHUNK_KINDS=new Set(['header','chunk-header','json','bufferView','gap','opaque-chunk','opaque','archive-metadata','archive-payload']);
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', {fatal: true});
+const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -87,9 +89,9 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     'Manifest exceeds the size limit.');
   check(typeof readBlob === 'function', 'A resource reader is required.');
   const manifest = JSON.parse(decoder.decode(manifestBytes));
-  check(manifest?.schema === 'iscape-asset-prototype-v1' && manifest.version === 1 && (manifest.chunking===undefined || ['view-v1','cdc-v1','hybrid-v1','physical-hybrid-v1'].includes(manifest.chunking)) &&
-    typeof manifest.assetId === 'string' && manifest.assetId.length && typeof manifest.name === 'string' && manifest.name.length &&
-    HASH.test(manifest.revision || '') && Array.isArray(manifest.representations) &&
+  check(manifest?.schema === 'iscape-asset-prototype-v1' && manifest.version === 1 && (manifest.chunking===undefined || ['view-v1','cdc-v1','hybrid-v1','physical-hybrid-v1', 'physical-hybrid-v2'].includes(manifest.chunking)) &&
+    validLabel(manifest.assetId) && validLabel(manifest.name) &&
+    validHash(manifest.revision) && Array.isArray(manifest.representations) &&
     manifest.representations.length > 0 && manifest.representations.length <= MAX_REPRESENTATIONS &&
     manifest.blobs && !Array.isArray(manifest.blobs) && typeof manifest.blobs === 'object',
   'Invalid asset manifest.');
@@ -100,25 +102,26 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
   const ids = new Set();
   const referenced = new Set();
   const links = [];
-  const validLabel = value => typeof value === 'string' && value.length > 0 && value.length <= 4096;
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const nonblank = value => validLabel(value) && value.trim().length > 0;
   for (const [hash, blob] of Object.entries(manifest.blobs)) {
-    check(HASH.test(hash) && byteCount(blob?.rawBytes) && blob.rawBytes > 0 && byteCount(blob?.encodedBytes) && blob.encodedBytes > 0 &&
-      HASH.test(blob?.encodedSha256 || '') && ['identity', 'gzip', 'brotli'].includes(blob?.codec) &&
+    check(validHash(hash) && byteCount(blob?.rawBytes) && blob.rawBytes > 0 && byteCount(blob?.encodedBytes) && blob.encodedBytes > 0 &&
+      validHash(blob?.encodedSha256) && ['identity', 'gzip', 'brotli'].includes(blob?.codec) &&
       (blob.codec === 'identity' ? blob.rawBytes === blob.encodedBytes && hash === blob.encodedSha256 : blob.encodedBytes < blob.rawBytes),
     'Invalid resource record.');
   }
   for (const rep of manifest.representations) {
     check(validLabel(rep.id) && !ids.has(rep.id) && validLabel(rep.role) &&
       (validLabel(rep.state) || rep.state && typeof rep.state === 'object' && !Array.isArray(rep.state)) &&
-      (validLabel(rep.hold) || rep.hold && validLabel(rep.hold.status) && validLabel(rep.hold.reason)) && FORMATS.has(rep.format) && rep.validation === (rep.format === 'glb' ? 'glb-layout' : 'opaque-byte-integrity') &&
-      Array.isArray(rep.dependencies) && rep.dependencies.length <= MAX_REPRESENTATIONS && rep.evidence && ['source','quality','semanticProvenance','animationProvenance'].every(key => Object.hasOwn(rep.evidence,key)) &&
-      rep.byteProvenance === 'exact-input' && byteCount(rep.rawBytes) && HASH.test(rep.sha256 || '') &&
+      (nonblank(rep.hold) || record(rep.hold) && nonblank(rep.hold.status) && nonblank(rep.hold.reason)) && FORMATS.has(rep.format) && rep.validation === (rep.format === 'glb' ? 'glb-layout' : 'opaque-byte-integrity') &&
+      Array.isArray(rep.dependencies) && rep.dependencies.length <= MAX_REPRESENTATIONS && record(rep.evidence) && ['source','quality','semanticProvenance','animationProvenance'].every(key => Object.hasOwn(rep.evidence,key)) &&
+      rep.byteProvenance === 'exact-input' && byteCount(rep.rawBytes) && validHash(rep.sha256) &&
       Array.isArray(rep.chunks) && rep.chunks.length > 0 && rep.chunks.length <= MAX_CHUNKS,
     'Invalid representation.');
     ids.add(rep.id);
     const uris = new Set();
     for (const link of rep.dependencies) {
-      check(typeof link?.uri === 'string' && validLabel(link.representationId) && link.representationId !== rep.id, 'Invalid dependency link.');
+      check(record(link) && validLabel(link.uri) && validLabel(link.representationId) && link.representationId !== rep.id, 'Invalid dependency link.');
       const uri = decodeURIComponent(link.uri);
       check(!uri.startsWith('/') && !/[\\:\u0000-\u001f?#]/.test(uri) &&
         uri.split('/').every(part => part && part !== '.' && part !== '..') && !uris.has(uri), 'Unsafe dependency link.');
@@ -126,7 +129,7 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     }
     let total = 0;
     for (const chunk of rep.chunks) {
-      check(HASH.test(chunk?.hash || '') && CHUNK_KINDS.has(chunk.kind) && Object.hasOwn(manifest.blobs, chunk.hash), 'Unknown resource.');
+      check(record(chunk) && validHash(chunk.hash) && CHUNK_KINDS.has(chunk.kind) && Object.hasOwn(manifest.blobs, chunk.hash), 'Unknown resource.');
       referenced.add(chunk.hash);
       total += manifest.blobs[chunk.hash].rawBytes;
       check(total <= rep.rawBytes, 'Invalid representation length.');
@@ -134,30 +137,35 @@ export async function openAssetPrototype(manifestBytes, readBlob) {
     check(total === rep.rawBytes, 'Representation is incomplete.');
   }
   check(links.every(id => ids.has(id)) && referenced.size === Object.keys(manifest.blobs).length, 'Missing dependency or unreferenced resource.');
-  const assemblies=manifest.assemblies ?? [];
+  const assemblies=manifest.assemblies === undefined ? [] : manifest.assemblies;
   check(Array.isArray(assemblies) && assemblies.length<=MAX_REPRESENTATIONS,'Invalid assemblies.');
   const assemblyIds=new Set();
   const vector=(value,count)=>Array.isArray(value) && value.length===count && value.every(Number.isFinite);
+  const assemblyKeys = new Set(['id','name','units','instances','constraints','evidence']);
+  const instanceKeys = new Set(['id','representationId','translationM','rotationQuaternion','scale','role','evidence']);
   for (const assembly of assemblies) {
-    check(validLabel(assembly?.id) && !assemblyIds.has(assembly.id) && assembly.units==='m' &&
+    check(record(assembly) && Object.keys(assembly).every(key => assemblyKeys.has(key)) &&
+      (assembly.name === undefined || validLabel(assembly.name)) && validLabel(assembly.id) && !assemblyIds.has(assembly.id) && assembly.units==='m' &&
       Array.isArray(assembly.instances) && assembly.instances.length>0 && assembly.instances.length<=MAX_CHUNKS &&
-      Array.isArray(assembly.constraints),'Invalid or duplicate assembly.');
+      Array.isArray(assembly.constraints) && assembly.constraints.length<=MAX_CHUNKS,'Invalid or duplicate assembly.');
     assemblyIds.add(assembly.id);
     const instanceIds=new Set();
     for (const instance of assembly.instances) {
-      check(validLabel(instance?.id) && !instanceIds.has(instance.id) && ids.has(instance.representationId) &&
+      check(record(instance) && Object.keys(instance).every(key => instanceKeys.has(key)) &&
+        (instance.role === undefined || validLabel(instance.role)) && validLabel(instance.id) && !instanceIds.has(instance.id) && ids.has(instance.representationId) &&
         vector(instance.translationM,3) && vector(instance.rotationQuaternion,4) &&
-        Math.abs(Math.hypot(...instance.rotationQuaternion)-1)<1e-6 &&
+        Math.abs(Math.hypot(...instance.rotationQuaternion)-1)<=1e-6 &&
         vector(instance.scale,3) && instance.scale.every(value=>value>0),'Invalid assembly instance.');
       instanceIds.add(instance.id);
     }
-    check(assembly.constraints.every(constraint=>constraint?.status==='unverified' && constraint.evidence!==undefined),
+    check(assembly.constraints.every(constraint=>record(constraint) && constraint.status==='unverified' &&
+      (nonblank(constraint.evidence) || record(constraint.evidence) && Object.keys(constraint.evidence).length > 0)),
       'Unsupported assembly constraint certification.');
   }
   if(manifest.contentRevision!==undefined) {
     const content={schema:manifest.schema,version:manifest.version,assetId:manifest.assetId,name:manifest.name,
       representations:manifest.representations.map(({chunks,...rep})=>rep),assemblies};
-    check(HASH.test(manifest.contentRevision) && await digest(encoder.encode(canonical(content)))===manifest.contentRevision,
+    check(validHash(manifest.contentRevision) && await digest(encoder.encode(canonical(content)))===manifest.contentRevision,
       'Content revision integrity check failed.');
   }
 

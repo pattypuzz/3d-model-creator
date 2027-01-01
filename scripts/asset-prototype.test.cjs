@@ -591,7 +591,7 @@ test('physical meshopt profile shares exact stored images with standard GLB and 
   const root = temporary(t);
   const { standard, compact, image, encoded } = await physicalMeshoptFixture();
   const input = spec([model('compact', compact), model('standard', standard)]);
-  assert.equal(choosePackingProfile(input.representations), 'physical-hybrid-v1');
+  assert.equal(choosePackingProfile(input.representations), 'physical-hybrid-v2');
   assert.doesNotThrow(() => validateArchiveGlb(standard));
   assert.doesNotThrow(() => validateArchiveGlb(new Uint8Array(compact)));
   assert.equal(choosePackingProfile([model('standard', standard), model('plain', fixture())]), 'hybrid-v1');
@@ -635,7 +635,7 @@ test('physical meshopt profile falls back for ambiguous valid ranges and rejects
       doc.buffers[1].byteLength += 12;
       doc.bufferViews.push({ ...first, byteOffset: 12 });
     },
-    doc => doc.extensionsUsed.push('KHR_texture_transform')
+    doc => { doc.bufferViews[1].extensions = { VENDOR_custom_view: {} }; }
   ];
   for (const [index, mutate] of safeOpaqueCases.entries()) {
     const input = rep(mutate);
@@ -649,7 +649,7 @@ test('physical meshopt profile falls back for ambiguous valid ranges and rejects
     doc.images.push({ bufferView: 2, mimeType: 'image/png' });
     doc.bufferViews.push({ ...doc.bufferViews[1] });
   });
-  assert.equal(choosePackingProfile([alias]), 'physical-hybrid-v1');
+  assert.equal(choosePackingProfile([alias]), 'physical-hybrid-v2');
   const aliasFolder = path.join(root, 'exact-alias');
   const manifest = createPrototype(aliasFolder, spec([alias]), { chunking: 'physical-hybrid-v1' });
   assert.equal(manifest.representations[0].chunks.filter(chunk => chunk.hash === sha256(image)).length, 1);
@@ -676,8 +676,87 @@ test('physical meshopt profile falls back for ambiguous valid ranges and rejects
   ];
   for (const [index, [mutate, error]] of malformed.entries()) {
     const input = rep(mutate);
-    assert.throws(() => choosePackingProfile([input]), error);
     assert.throws(() => validateArchiveGlb(input.bytes), error);
     assert.throws(() => createPrototype(path.join(root, 'invalid-' + index), spec([input]), { chunking: 'physical-hybrid-v1' }), error);
+    const folder = path.join(root, 'v2-' + index);
+    if ([0,1,2,8].includes(index)) {
+      assert.throws(() => choosePackingProfile([input]), error);
+      assert.throws(() => createPrototype(folder, spec([input]), { chunking: 'physical-hybrid-v2' }), error);
+    } else {
+      assert.equal(choosePackingProfile([input]), 'hybrid-v1');
+      const preserved = createPrototype(folder, spec([input]), { chunking: 'physical-hybrid-v2' });
+      assert.equal(preserved.representations[0].chunks.at(-1).kind, 'opaque-chunk');
+      assert.deepEqual(restoreRepresentation(folder,input.id),input.bytes);
+    }
+  }
+});
+
+
+test('physical v2 shares valid material-extension image bytes while v1 retains its original opaque layout', async t => {
+  const root = temporary(t);
+  const {document, bin, standard, image} = await physicalMeshoptFixture();
+  document.extensionsUsed.push('KHR_texture_transform');
+  document.textures = [{source:0}];
+  document.materials = [{pbrMetallicRoughness:{baseColorTexture:{
+    index:0,extensions:{KHR_texture_transform:{offset:[0.1,0.2]}}
+  }}}];
+  const compact = glb(document,bin);
+  const input = spec([model('compact',compact),model('standard',standard)]);
+  const before = createPrototype(path.join(root,'v1'),input,{chunking:'physical-hybrid-v1'});
+  const after = createPrototype(path.join(root,'v2'),input,{chunking:choosePackingProfile(input.representations)});
+  const imageHash = sha256(image);
+  assert.ok(before.representations[0].chunks.some(chunk => chunk.kind === 'opaque-chunk'));
+  assert.equal(after.chunking,'physical-hybrid-v2');
+  assert.ok(after.representations.every(rep => rep.chunks.some(chunk => chunk.kind === 'bufferView' && chunk.hash === imageHash)));
+  assert.equal(before.contentRevision,after.contentRevision);
+  for (const profile of ['v1','v2']) for (const rep of input.representations) {
+    assert.deepEqual(restoreRepresentation(path.join(root,profile),rep.id),rep.bytes);
+  }
+  assert.ok(prototypeStats(path.join(root,'v2')).totalBytes < prototypeStats(path.join(root,'v1')).totalBytes - image.length / 2);
+});
+
+test('browser and native generic readers reject identical malformed canonical manifests', async t => {
+  const root = temporary(t);
+  const {openAssetPrototype} = await import('../renderer/asset-prototype.mjs');
+  const folder = path.join(root,'archive');
+  const input = {...spec([model('a',fixture()),model('b',fixture())]), assemblies:[{
+    id:'assembly',units:'m',instances:[{id:'instance',representationId:'a',translationM:[0,0,0]}],
+    constraints:[{status:'unverified',evidence:'mock evidence'}]
+  }]};
+  const good = createPrototype(folder,input);
+  const manifestFile = path.join(folder,'manifest.json');
+  const original = fs.readFileSync(manifestFile);
+  const readBlob = hash => fs.promises.readFile(path.join(folder,'blobs',hash));
+  assert.equal((await openAssetPrototype(original,readBlob)).manifest.revision,good.revision);
+  const cases = [
+    manifest => { manifest.assetId = 'a'.repeat(4097); },
+    manifest => { manifest.name = 'n'.repeat(4097); },
+    manifest => { manifest.representations[0].dependencies = [{uri:'x'.repeat(4097),representationId:'b'}]; },
+    manifest => { manifest.representations[0].sha256 = [manifest.representations[0].sha256]; },
+    manifest => { manifest.representations[0].chunks[0].hash = [manifest.representations[0].chunks[0].hash]; },
+    manifest => { manifest.representations[0].hold = '  '; },
+    manifest => { manifest.representations[0].hold = {status:'held',reason:'  '}; },
+    manifest => { manifest.assemblies[0].unknown = true; },
+    manifest => { manifest.assemblies[0].instances[0].unknown = true; },
+    manifest => { manifest.assemblies[0].constraints[0].evidence = {}; },
+    manifest => { manifest.assemblies[0].constraints[0].evidence = '  '; }
+  ];
+  const rejected = async bytes => {
+    fs.writeFileSync(manifestFile,bytes);
+    assert.throws(() => loadPrototype(folder));
+    await assert.rejects(openAssetPrototype(bytes,readBlob));
+  };
+  await rejected(Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),original]));
+  for (const mutate of cases) {
+    const manifest = structuredClone(good);
+    mutate(manifest);
+    delete manifest.revision;
+    // Rehash both identities so invalid metadata, not an obsolete digest, is rejected.
+    const {schema,version,assetId,name,representations,assemblies} = manifest;
+    manifest.contentRevision = sha256(canonicalFixture({
+      schema,version,assetId,name,representations:representations.map(({chunks,...rep})=>rep),assemblies
+    }));
+    manifest.revision = sha256(canonicalFixture(manifest));
+    await rejected(Buffer.from(canonicalFixture(manifest)+'\n'));
   }
 });

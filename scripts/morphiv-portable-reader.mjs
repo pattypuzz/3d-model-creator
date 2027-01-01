@@ -101,7 +101,7 @@ async function readManifest(load) {
   const bytes = await readBounded(await load('manifest.json', MAX_MANIFEST), MAX_MANIFEST);
   const manifest = await parseCanonical(bytes, true, 'Manifest');
   check(manifest.schema === 'iscape-asset-prototype-v1' && manifest.version === 1 && id(manifest.assetId) && label(manifest.name) &&
-    (manifest.chunking === undefined || ['view-v1', 'cdc-v1', 'hybrid-v1', 'physical-hybrid-v1'].includes(manifest.chunking)) &&
+    (manifest.chunking === undefined || ['view-v1', 'cdc-v1', 'hybrid-v1', 'physical-hybrid-v1', 'physical-hybrid-v2'].includes(manifest.chunking)) &&
     Array.isArray(manifest.representations) && manifest.representations.length >= 3 && manifest.representations.length <= MAX_SOURCES + 2 &&
     record(manifest.blobs) && manifest.assemblies === undefined, 'Unsupported Morphiv semantic archive manifest');
   const blobEntries = Object.entries(manifest.blobs);

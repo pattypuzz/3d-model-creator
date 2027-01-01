@@ -14,12 +14,30 @@ import { exportMorphiv } from '../lib/morphivExport.mjs';
 import prototype from '../lib/assetPrototype.js';
 import semantic from '../lib/morphivSemantic.js';
 import enhancement from '../lib/plantEnhancement.js';
-import { inspectSource } from '../lib/morphivModel.mjs';
+import { currentMaterializerIdentity, inspectSource } from '../lib/morphivModel.mjs';
 import dimensions from '../lib/generationDimensions.js';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL('./morphiv-agent.mjs',import.meta.url));
+
+test('frozen signed Electron archive replays bend and sculpt under system Node byte-exactly', async () => {
+  const archive = fileURLToPath(new URL('./fixtures/morphiv-replay/legacy-electron-limestone.morphiv',import.meta.url));
+  const manifest = prototype.loadPrototype(archive);
+  assert.equal(manifest.revision,'482abc2e635f3e6b6a0f64329e5f5c45e76b5521ce71a3804711b016ffded0b8');
+  assert.equal(manifest.representations.find(rep => rep.id === 'master').evidence.materializer, undefined);
+  const { document, preview, compatibility } = await readMorphivArchive(archive);
+  assert.equal(document.revision,'6619af13c1c17914a6363cda244a1c27f86b2d4f9c899b162ef6b15ae2eee31f');
+  assert.ok(document.operations.some(op => op.kind === 'bend'));
+  assert.ok(document.operations.some(op => op.kind === 'sculpt'));
+  assert.equal(sha(preview.bytes),'979548f5c60fe5dc3a31a4962d1ae551763f992693a14731bd16ad86de93d7a9');
+  assert.equal(compatibility.status,'verified-replay');
+  assert.equal(compatibility.declaredMaterializer,null);
+  assert.equal(compatibility.archivedMaster.generator,'glTF-Transform v4.4.0');
+  const inspected = JSON.parse((await run(process.execPath,[cli,'inspect',archive])).stdout);
+  assert.deepEqual(inspected.document,document);
+  assert.deepEqual(inspected.compatibility,compatibility);
+});
 
 test('explicit generation dimensions fit a new source atomically while retaining its original bytes', async t => {
   const target = dimensions.requestedDimensions('One garden stone, width: 65 cm, height: 9 cm, depth: 42 cm.');
@@ -87,6 +105,7 @@ test('source-bound scene edits, undo/redo, atomic AI plans, reopen and immutable
     {kind:'rename',target:`${sourceId}:n0`,name:'Stone column'},
   ]);
   assert.equal(changed.preview.bounds.size[1],4);
+  assert.deepEqual(changed.preview.components.find(item=>item.id===`${sourceId}:n0`).worldAxisScale,[2,2,2]);
   assert.equal(changed.preview.materials[0].roughness,0.25);
   assert.equal(changed.preview.components.find(item=>item.id===`${sourceId}:n0`).name,'Stone column');
   assert.equal(changed.document.operations.length,3);
@@ -123,6 +142,12 @@ test('archive contains canonical AI-readable document, exact source and actual e
   const imported = await readMorphivArchive(destination);
   assert.equal(imported.document.revision,edited.document.revision);
   assert.deepEqual(imported.preview.bytes,Buffer.from(edited.preview.bytes));
+  const materializer = currentMaterializerIdentity();
+  assert.deepEqual(prototype.loadPrototype(destination).representations.find(rep => rep.id === 'master').evidence.materializer,materializer);
+  assert.deepEqual(imported.compatibility.declaredMaterializer,materializer);
+  assert.equal(imported.compatibility.replayVerified,true);
+  assert.equal(imported.compatibility.archivedMaster.generator,'glTF-Transform v4.4.0');
+  assert.deepEqual(materializer.libraries,{'@gltf-transform/core':'4.4.0','@gltf-transform/extensions':'4.4.0','@gltf-transform/functions':'4.4.0',meshoptimizer:'1.2.0',three:'0.160.0'});
   await assert.rejects(workspace.save(id,edited.document.revision,destination),/exist/i);
   const other = new MorphivWorkspace(path.join(directory,'new-projects'));
   const adopted = await other.importArchive(destination);
@@ -132,10 +157,12 @@ test('archive contains canonical AI-readable document, exact source and actual e
   const newer = await workspace.apply(id,edited.document.revision,{kind:'set-transform',target:`${sourceId}:root`,translation:[3,0,0]});
   const nextArchive = path.join(directory,'agent-edited.morphiv');
   await workspace.save(id,newer.document.revision,nextArchive);
+  await assert.rejects(writeMorphivArchive(path.join(directory,'stale-preview.morphiv'),newer.document,() => source,edited.preview),/Materialize the current semantic revision/);
   const fork = await other.importArchive(nextArchive);
   assert.notEqual(fork.document.id,id);
   assert.equal(fork.document.sources[0].id,sourceId);
   assert.deepEqual(fork.preview.bytes,newer.preview.bytes);
+  assert.equal(fork.preview.semanticRevision,fork.document.revision);
   assert.equal((await other.open(id)).document.revision,edited.document.revision);
   const invalidDestination = path.join(directory,'failed.morphiv');
   await assert.rejects(writeMorphivArchive(invalidDestination,edited.document,() => source,{bytes:Buffer.from('not a GLB')}));
@@ -284,6 +311,54 @@ test('archive rejects conflicting semantic metadata even with valid canonical ha
   assert.equal(restored.document.revision,edited.document.revision);
   assert.equal(restored.sources.size,2);
   assert.deepEqual(restored.preview.bytes,Buffer.from(edited.preview.bytes));
+
+  const invalidIdentity = makeArchive('malformed-materializer',(_, __, master) => { master.evidence.materializer = {}; });
+  await assert.rejects(readMorphivArchive(invalidIdentity,{allowReadOnly:true}),/Invalid archive materializer identity/);
+  const foreignGenerator = makeArchive('wrong-generator',(_, __, master) => { master.evidence.materializer.generator = 'Different generator'; });
+  await assert.rejects(readMorphivArchive(foreignGenerator,{allowReadOnly:true}),/generator binding mismatch/);
+
+  const otherRuntime = makeArchive('foreign-runtime-exact',(_, __, master) => { master.evidence.materializer.runtime.node = '99.0.0'; });
+  const compatible = await readMorphivArchive(otherRuntime);
+  assert.equal(compatible.compatibility.replayVerified,true);
+  assert.notDeepEqual(compatible.compatibility.declaredMaterializer,compatible.compatibility.currentMaterializer);
+  assert.deepEqual(compatible.preview.bytes,Buffer.from(edited.preview.bytes));
+
+  const unknownEngine = makeArchive('unknown-engine',(_, __, master) => { master.evidence.materializer.engine = 'morphiv-materializer-v99'; });
+  const readOnly = await readMorphivArchive(unknownEngine,{allowReadOnly:true});
+  assert.equal(readOnly.compatibility.status,'read-only');
+  assert.equal(readOnly.compatibility.reason,'unsupported-materializer');
+  assert.equal(readOnly.compatibility.replayVerified,false);
+  assert.equal(readOnly.preview,null);
+  assert.deepEqual(readOnly.archivedMaster,Buffer.from(edited.preview.bytes));
+  assert.equal(readOnly.sources.size,2);
+  await assert.rejects(readMorphivArchive(unknownEngine),/replay could not be verified/);
+  await assert.rejects(workspace.importArchive(unknownEngine),/replay could not be verified/);
+  const readOnlyInspection = JSON.parse((await run(process.execPath,[cli,'inspect',unknownEngine])).stdout);
+  assert.equal(readOnlyInspection.compatibility.status,'read-only');
+  assert.equal(Object.hasOwn(readOnlyInspection,'bounds'),false);
+  const rejectedPlan = path.join(directory,'read-only-plan.json');
+  const rejectedOutput = path.join(directory,'read-only-edit.morphiv');
+  await fs.writeFile(rejectedPlan,JSON.stringify({expectedRevision:edited.document.revision,operations:[]}));
+  await assert.rejects(run(process.execPath,[cli,'apply',unknownEngine,rejectedPlan,rejectedOutput]),/replay could not be verified/);
+  await assert.rejects(fs.lstat(rejectedOutput),{code:'ENOENT'});
+
+  // Valid GLB bytes and canonical manifest hashes cannot substitute for replay.
+  const fraudulentMaster = makeArchive('same-engine-master-mismatch',(_, __, master) => { master.bytes = source; });
+  await assert.rejects(readMorphivArchive(fraudulentMaster,{allowReadOnly:true}),/replay does not match its declared/);
+  const foreignMismatch = makeArchive('foreign-runtime-master-mismatch',(_, __, master) => {
+    master.evidence.materializer.runtime.node = '99.0.0';
+    master.bytes = source;
+  });
+  const mismatch = await readMorphivArchive(foreignMismatch,{allowReadOnly:true});
+  assert.equal(mismatch.compatibility.reason,'replay-mismatch');
+  assert.equal(mismatch.preview,null);
+  assert.deepEqual(mismatch.archivedMaster,source);
+  await assert.rejects(readMorphivArchive(foreignMismatch),/replay could not be verified/);
+  const invalidSourceForForeignEngine = makeArchive('foreign-engine-source-binding',(_, __, master, archivedSource) => {
+    master.evidence.materializer.engine = 'morphiv-materializer-v99';
+    archivedSource.evidence.sourceId = 'conflicting-id';
+  });
+  await assert.rejects(readMorphivArchive(invalidSourceForForeignEngine,{allowReadOnly:true}),/source binding mismatch/);
 });
 
 test('root translation batches accept distinct active roots and publish one atomic undo step', async t => {

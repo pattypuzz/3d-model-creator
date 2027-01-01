@@ -58,8 +58,11 @@ async function edit(archive, file, output) {
 
 try {
   if (command === 'inspect' && input && !planPath) {
-    const { document, preview } = await readMorphivArchive(path.resolve(input));
-    console.log(JSON.stringify({ document, bounds: preview.bounds, components: preview.components, materials: preview.materials, animations: preview.animations, sourceDeclarations: preview.sourceDeclarations, warnings: preview.warnings }, null, 2));
+    const { document, preview, compatibility } = await readMorphivArchive(path.resolve(input), { allowReadOnly: true });
+    const inspection = { document, compatibility };
+    if (preview) Object.assign(inspection, { bounds: preview.bounds, components: preview.components, materials: preview.materials,
+      animations: preview.animations, sourceDeclarations: preview.sourceDeclarations, warnings: preview.warnings });
+    console.log(JSON.stringify(inspection, null, 2));
   } else if (command === 'create' && input && planPath && !destination) {
     console.log(JSON.stringify(await create(input, planPath), null, 2));
   } else if (command === 'apply' && input && planPath && destination) {

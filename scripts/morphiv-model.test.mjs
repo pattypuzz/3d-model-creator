@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Document, NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, KHRMaterialsClearcoat } from '@gltf-transform/extensions';
+import sharp from 'sharp';
 import { inspectSource, materializeDocument } from '../lib/morphivModel.mjs';
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
@@ -13,12 +14,18 @@ const locate = (doc, id) => doc.getRoot().listNodes().find(node => node.getExtra
 const attr = (node, semantic) => node.getMesh().listPrimitives()[0].getAttribute(semantic);
 const arrays = accessor => Array.from(accessor.getArray());
 
-async function fixture({ animated = false, reserved = false } = {}) {
+async function fixture({ animated = false, reserved = false, textured = false } = {}) {
   const document = new Document();
   const buffer = document.createBuffer();
   const accessor = (type, array) => document.createAccessor().setType(type).setArray(array).setBuffer(buffer);
   const material = document.createMaterial('Original bark').setBaseColorFactor([0.7, 0.6, 0.5, 1])
     .setRoughnessFactor(0.8).setMetallicFactor(0.2).setExtras({ note: 'kept' });
+  if (textured) {
+    const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer();
+    const texture = document.createTexture('Pigment').setImage(png).setMimeType('image/png');
+    const clearcoat = document.createExtension(KHRMaterialsClearcoat).createClearcoat().setClearcoatTexture(texture);
+    material.setBaseColorFactor([1,1,1,1]).setBaseColorTexture(texture).setNormalTexture(texture).setExtension('KHR_materials_clearcoat',clearcoat);
+  }
   const primitive = document.createPrimitive()
     .setAttribute('POSITION', accessor('VEC3', Float32Array.from([0, 0, 0, 1, 0, 0, 1, 2, 0, 0, 2, 0])))
     .setAttribute('NORMAL', accessor('VEC3', Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1])))
@@ -99,6 +106,16 @@ test('multi-source hierarchy, identity extras, transforms, height, and material 
   close(materialA.getRoughnessFactor(), 0.4);
   vec(materialB.getBaseColorFactor(), [0.7, 0.6, 0.5, 1]);
   assert.equal(materialB.getName(), 'Original bark');
+});
+
+test('material inventory separates white color factors from actual embedded texture channels', async () => {
+  const bytes = await fixture({ textured: true });
+  const result = await revision([['a',bytes]]);
+  assert.deepEqual(result.materials[0].color,[1,1,1,1]);
+  assert.deepEqual(result.materials[0].textureChannels,['baseColor','normal','clearcoat']);
+  const original = await io.readBinary(bytes);
+  const restored = await io.readBinary(result.bytes);
+  assert.deepEqual(restored.getRoot().listMaterials()[0].getBaseColorTexture().getImage(),original.getRoot().listMaterials()[0].getBaseColorTexture().getImage());
 });
 
 test('bend, sculpt and UV edits alter real geometry only on the targeted shared mesh instance', async () => {

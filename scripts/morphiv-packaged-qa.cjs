@@ -640,6 +640,32 @@ async function makeBoulder(file, io, Document, secondary = false) {
     assert.equal(desktopRoundTrip.doc.sources[0].sha256, sha(editedBytes));
     record('desktop GLB reimports as editable source', { revision: desktopRoundTrip.doc.revision });
 
+    // Reopen bytes frozen from the earlier signed Electron writer. A newly
+    // created archive in this same package cannot detect a replay regression.
+    const legacyReplayArchive = process.env.MORPHIV_QA_FROZEN_ARCHIVE || path.join(__dirname,'fixtures/morphiv-replay/legacy-electron-limestone.morphiv');
+    const legacyArchiveRevision = '482abc2e635f3e6b6a0f64329e5f5c45e76b5521ce71a3804711b016ffded0b8';
+    const legacySemanticRevision = '6619af13c1c17914a6363cda244a1c27f86b2d4f9c899b162ef6b15ae2eee31f';
+    const legacyMasterHash = '979548f5c60fe5dc3a31a4962d1ae551763f992693a14731bd16ad86de93d7a9';
+    assert.equal(loadPrototype(legacyReplayArchive).revision,legacyArchiveRevision);
+    await pick(legacyReplayArchive);
+    await click('open-archive');
+    await waitStatus(/Saved model opened/);
+    const legacyOpened = await current();
+    assert.equal(legacyOpened.doc.revision,legacySemanticRevision);
+    assert.ok(legacyOpened.doc.operations.some(operation => operation.kind === 'bend'));
+    assert.ok(legacyOpened.doc.operations.some(operation => operation.kind === 'sculpt'));
+    const legacyPreview = await page.evaluate(async id => {
+      const { preview } = await window.gen3d.morphivOpen(id);
+      return { bytes: Array.from(preview.bytes), materializer: preview.materializer, semanticRevision: preview.semanticRevision };
+    },legacyOpened.doc.id);
+    assert.equal(legacyPreview.semanticRevision,legacySemanticRevision);
+    assert.equal(sha(Buffer.from(legacyPreview.bytes)),legacyMasterHash);
+    assert.equal(legacyPreview.materializer.runtime.electron,await app.evaluate(() => process.versions.electron));
+    record('frozen prior signed Electron bend and sculpt archive replays exactly', {
+      archiveRevision: legacyArchiveRevision, semanticRevision: legacySemanticRevision, masterSHA256: legacyMasterHash,
+      materializer: legacyPreview.materializer,
+    });
+
     if (realFile) {
       await click('new');
       await waitStatus(/New editable model/);
