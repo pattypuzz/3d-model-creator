@@ -4,7 +4,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createPrototype, choosePackingProfile, validateArchiveGlb, loadPrototype, restoreRepresentation, prototypeStats, selectAssembly, reviseAssembly } = require('../lib/assetPrototype');
+const zlib = require('node:zlib');
+const { gzipSync } = zlib;
+const { createPrototype, choosePackingProfile, validateArchiveGlb, loadPrototype, openPrototypeSnapshot, restoreRepresentation, prototypeStats, selectAssembly, reviseAssembly } = require('../lib/assetPrototype');
 
 function sha256(bytes) { return crypto.createHash('sha256').update(bytes).digest('hex'); }
 
@@ -131,6 +133,177 @@ test('encoded tampering, manifest tampering and symlink paths fail closed', t =>
   fs.renameSync(original, external);
   fs.symlinkSync(external, original);
   assert.throws(() => restoreRepresentation(linked.directory, 'a'));
+});
+
+test('snapshot pins one deeply immutable manifest and retains only verified pending shared bytes', t => {
+  const root = temporary(t);
+  const directory = path.join(root, 'snapshot');
+  const shared = Buffer.alloc(512, 0x3a), unique = Buffer.alloc(512, 0x9c);
+  const opaque = (id, bytes) => ({id, state:id, format:'bin', bytes});
+  const original = createPrototype(directory, spec([opaque('one',shared),opaque('unique',unique),opaque('two',shared)]));
+  assert.equal(original.blobs[sha256(shared)].codec,'gzip');
+  const opened = openPrototypeSnapshot(directory,{cacheLimitBytes:shared.length});
+  assert.equal(opened.manifest.revision,original.revision);
+  assert.ok(Object.isFrozen(opened.manifest));
+  assert.ok(Object.isFrozen(opened.manifest.representations[0].chunks[0]));
+
+  // Publish a different valid canonical manifest in this test-owned directory.
+  // The old snapshot retains its original revision and representation index.
+  const file = path.join(directory,'manifest.json');
+  const replacement = JSON.parse(fs.readFileSync(file,'utf8'));
+  replacement.name = 'New manifest revision';
+  const {schema,version,assetId,name,representations} = replacement;
+  replacement.contentRevision = sha256(canonicalFixture({schema,version,assetId,name,
+    representations:representations.map(({chunks,...rep})=>rep),assemblies:[]}));
+  delete replacement.revision;
+  replacement.revision = sha256(canonicalFixture(replacement));
+  fs.writeFileSync(file,canonicalFixture(replacement)+'\n');
+  const fresh = openPrototypeSnapshot(directory);
+  assert.equal(fresh.manifest.revision,replacement.revision);
+  fresh.close();
+  assert.equal(opened.manifest.revision,original.revision);
+  assert.equal(opened.representation('one').sha256,sha256(shared));
+  fs.writeFileSync(file,canonicalFixture({...replacement,name:'Unverified replacement'})+'\n');
+  assert.throws(()=>openPrototypeSnapshot(directory),/Prototype revision mismatch/);
+  fs.writeFileSync(file,canonicalFixture(replacement)+'\n');
+
+  const first = opened.restore('one');
+  assert.deepEqual(first,shared);
+  first[0]^=1; // Caller output is a private copy rather than a shared blob.
+  assert.deepEqual(opened.restore('one'),shared);
+  assert.equal(opened.stats().cachedBytes,shared.length,'Actual retained backing bytes for the short gzip blob');
+  assert.deepEqual(opened.restore('unique'),unique);
+  assert.equal(opened.stats().peakCachedBytes,shared.length);
+
+  const blobFile = path.join(directory,'blobs',sha256(shared));
+  const encoded = fs.readFileSync(blobFile);
+  encoded[0]^=1;
+  fs.writeFileSync(blobFile,encoded);
+  // The pending second representation can use previously verified old bytes.
+  assert.deepEqual(opened.restore('two'),shared);
+  assert.equal(opened.stats().cachedBytes,0);
+  assert.equal(opened.stats().lastUseEvictions,1);
+  assert.equal(opened.stats().cacheHits,2);
+  assert.equal(opened.stats().blobReads,2);
+  assert.throws(()=>restoreRepresentation(directory,'two'),/Encoded blob hash mismatch/);
+  // No cached copy is retained after all planned uses. A subsequent request
+  // must validate the disk bytes and revoke this open when they are corrupt.
+  assert.throws(()=>opened.restore('one'),/Encoded blob hash mismatch/);
+  assert.equal(opened.stats().status,'revoked');
+  assert.throws(()=>opened.restore('unique'),/closed or revoked/);
+});
+
+test('snapshot LRU evicts and releases shared chunks and optional budgets fail before new work', t => {
+  const root = temporary(t);
+  const directory = path.join(root,'bounded');
+  const a = Buffer.alloc(128,1), b = Buffer.alloc(128,2);
+  const opaque = (id,bytes)=>({id,state:id,format:'bin',bytes});
+  createPrototype(directory,spec([opaque('a1',a),opaque('b1',b),opaque('a2',a),opaque('b2',b)]));
+  const opened = openPrototypeSnapshot(directory,{cacheLimitBytes:128,maxRestoredBytes:512,maxDecodedBytes:512});
+  for (const [id,bytes] of [['a1',a],['b1',b],['a2',a],['b2',b]]) assert.deepEqual(opened.restore(id),bytes);
+  assert.equal(opened.stats().peakCachedBytes,128);
+  assert.equal(opened.stats().cachedBytes,0);
+  assert.equal(opened.stats().cacheEvictions,1);
+  assert.equal(opened.stats().lastUseEvictions,1);
+  assert.equal(opened.stats().blobReads,3);
+  assert.equal(opened.stats().cacheHits,1);
+  assert.equal(opened.stats().decodedBytes,384);
+  assert.equal(opened.stats().restoredBytes,512);
+  assert.throws(()=>opened.restore('a1'),/restored-byte budget exceeded/);
+  assert.equal(opened.stats().blobReads,3);
+  const decoded = openPrototypeSnapshot(directory,{maxDecodedBytes:127});
+  assert.throws(()=>decoded.restore('a1'),/decoded-byte budget exceeded/);
+  assert.equal(decoded.stats().blobReads,0);
+  const generic = openPrototypeSnapshot(directory);
+  // Generic repeated reads have no new aggregate semantic-editor budget.
+  for(let i=0;i<8;i++) assert.deepEqual(generic.restore('a1'),a);
+  generic.close();
+  assert.equal(generic.stats().cachedBytes,0);
+  assert.equal(generic.stats().status,'closed');
+  assert.throws(()=>generic.restore('a2'),/closed or revoked/);
+});
+
+test('snapshot retains a private exact-sized backing buffer for a short decoded view', t => {
+  const root = temporary(t);
+  const directory = path.join(root,'aliased-decoder');
+  const bytes = Buffer.alloc(512,0x27);
+  const manifest = createPrototype(directory,spec(['first','second'].map(id=>({id,state:id,format:'bin',bytes}))));
+  assert.equal(manifest.blobs[sha256(bytes)].codec,'gzip');
+  const gunzip = zlib.gunzipSync;
+  let oversizedView;
+  const mocked = t.mock.method(zlib,'gunzipSync',(encoded,options)=>{
+    const raw = gunzip(encoded,options);
+    const backing = Buffer.alloc(raw.length+8192);
+    raw.copy(backing,32);
+    oversizedView = backing.subarray(32,32+raw.length);
+    return oversizedView;
+  });
+  const opened = openPrototypeSnapshot(directory,{cacheLimitBytes:bytes.length});
+  assert.deepEqual(opened.restore('first'),bytes);
+  assert.ok(oversizedView.buffer.byteLength>bytes.length);
+  assert.notEqual(oversizedView.byteOffset,0);
+  assert.equal(opened.stats().cachedBytes,bytes.length);
+  oversizedView[0]^=1;
+  assert.deepEqual(opened.restore('second'),bytes);
+  assert.equal(mocked.mock.callCount(),1);
+  assert.equal(opened.stats().peakCachedBytes,bytes.length);
+  assert.equal(opened.stats().cachedBytes,0);
+  opened.close();
+});
+
+test('snapshot detects uncached disk mutation and a re-signed oversized gzip payload', t => {
+  const root = temporary(t);
+  const bytes = Buffer.alloc(512,0x99);
+  const create = name => {
+    const directory = path.join(root,name);
+    const manifest = createPrototype(directory,spec([{id:'source',state:'source',format:'bin',bytes}]));
+    return {directory,manifest};
+  };
+  const corrupt = create('corrupt');
+  const open = openPrototypeSnapshot(corrupt.directory);
+  const key = corrupt.manifest.representations[0].chunks[0].hash;
+  const file = path.join(corrupt.directory,'blobs',key);
+  const encoded = fs.readFileSync(file);
+  encoded[0]^=1;
+  fs.writeFileSync(file,encoded);
+  assert.throws(()=>open.restore('source'),/Encoded blob hash mismatch/);
+  assert.equal(open.stats().status,'revoked');
+
+  const oversized = create('gzip');
+  const compressed = gzipSync(Buffer.alloc(bytes.length+1));
+  assert.ok(compressed.length<bytes.length);
+  fs.writeFileSync(path.join(oversized.directory,'blobs',key),compressed);
+  Object.assign(oversized.manifest.blobs[key],{codec:'gzip',encodedBytes:compressed.length,encodedSha256:sha256(compressed)});
+  delete oversized.manifest.revision;
+  oversized.manifest.revision = sha256(canonicalFixture(oversized.manifest));
+  fs.writeFileSync(path.join(oversized.directory,'manifest.json'),canonicalFixture(oversized.manifest)+'\n');
+  const decoded = openPrototypeSnapshot(oversized.directory);
+  assert.throws(()=>decoded.restore('source'),/larger than|output length|size limit|buffer too large/i);
+  assert.equal(decoded.stats().status,'revoked');
+
+  const replaced = create('directory-replaced');
+  const pinned = openPrototypeSnapshot(replaced.directory);
+  const blobDirectory = path.join(replaced.directory,'blobs');
+  const oldDirectory = path.join(root,'original-blobs');
+  fs.renameSync(blobDirectory,oldDirectory);
+  fs.mkdirSync(blobDirectory);
+  fs.copyFileSync(path.join(oldDirectory,key),path.join(blobDirectory,key));
+  assert.throws(()=>pinned.restore('source'),/snapshot directory changed/);
+  assert.equal(pinned.stats().status,'revoked');
+});
+
+test('snapshot restores every representation of the prior signed Electron fixture exactly', () => {
+  const directory = path.join(__dirname,'fixtures/morphiv-replay/legacy-electron-limestone.morphiv');
+  const opened = openPrototypeSnapshot(directory);
+  assert.equal(opened.manifest.revision,'482abc2e635f3e6b6a0f64329e5f5c45e76b5521ce71a3804711b016ffded0b8');
+  for(const rep of opened.manifest.representations) {
+    const restored = opened.restore(rep.id);
+    assert.equal(sha256(restored),rep.sha256);
+    assert.deepEqual(restored,restoreRepresentation(directory,rep.id));
+  }
+  assert.equal(opened.representation('master').sha256,'979548f5c60fe5dc3a31a4962d1ae551763f992693a14731bd16ad86de93d7a9');
+  assert.equal(opened.stats().cachedBytes,0);
+  opened.close();
 });
 
 
@@ -709,10 +882,30 @@ test('physical v2 shares valid material-extension image bytes while v1 retains i
   assert.equal(after.chunking,'physical-hybrid-v2');
   assert.ok(after.representations.every(rep => rep.chunks.some(chunk => chunk.kind === 'bufferView' && chunk.hash === imageHash)));
   assert.equal(before.contentRevision,after.contentRevision);
-  for (const profile of ['v1','v2']) for (const rep of input.representations) {
-    assert.deepEqual(restoreRepresentation(path.join(root,profile),rep.id),rep.bytes);
+  for (const profile of ['v1','v2']) {
+    const directory = path.join(root,profile);
+    const snapshot = openPrototypeSnapshot(directory);
+    for (const rep of input.representations) {
+      assert.deepEqual(restoreRepresentation(directory,rep.id),rep.bytes);
+      assert.deepEqual(snapshot.restore(rep.id),rep.bytes);
+    }
+    assert.equal(snapshot.stats().cachedBytes,0);
+    snapshot.close();
   }
   assert.ok(prototypeStats(path.join(root,'v2')).totalBytes < prototypeStats(path.join(root,'v1')).totalBytes - image.length / 2);
+
+  // Every declared blob and representation digest remains valid in this
+  // re-signed manifest; a false physical chunk kind must still fail replay.
+  const alteredDirectory = path.join(root,'altered-v2');
+  const altered = createPrototype(alteredDirectory,input,{chunking:'physical-hybrid-v2'});
+  altered.representations[0].chunks[0].kind='opaque';
+  delete altered.revision;
+  altered.revision = sha256(canonicalFixture(altered));
+  fs.writeFileSync(path.join(alteredDirectory,'manifest.json'),canonicalFixture(altered)+'\n');
+  const invalid = openPrototypeSnapshot(alteredDirectory);
+  assert.throws(()=>invalid.restore('compact'),/chunk layout mismatch/);
+  assert.throws(()=>restoreRepresentation(alteredDirectory,'compact'),/chunk layout mismatch/);
+  assert.equal(invalid.stats().status,'revoked');
 });
 
 test('browser and native generic readers reject identical malformed canonical manifests', async t => {

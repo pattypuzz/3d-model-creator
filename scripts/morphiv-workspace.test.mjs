@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -37,6 +38,27 @@ test('frozen signed Electron archive replays bend and sculpt under system Node b
   const inspected = JSON.parse((await run(process.execPath,[cli,'inspect',archive])).stdout);
   assert.deepEqual(inspected.document,document);
   assert.deepEqual(inspected.compatibility,compatibility);
+});
+
+test('semantic archive open pins the manifest throughout asynchronous source inspection', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(),'morphiv-archive-snapshot-'));
+  t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+  const fixture = fileURLToPath(new URL('./fixtures/morphiv-replay/legacy-electron-limestone.morphiv',import.meta.url));
+  const archive = path.join(directory,'frozen-copy.morphiv');
+  await fs.cp(fixture,archive,{recursive:true,errorOnExist:true,force:false});
+  const manifestFile = path.join(archive,'manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestFile,'utf8'));
+  const opening = readMorphivArchive(archive);
+  // The synchronous snapshot, semantic and first source restores have run.
+  // Source inventory verification now yields before the master is restored.
+  // Replacing this temporary manifest cannot change the already pinned open.
+  manifest.name = 'Conflicting on-disk manifest';
+  writeFileSync(manifestFile,JSON.stringify(manifest)+'\n');
+  const opened = await opening;
+  assert.equal(opened.compatibility.replayVerified,true);
+  assert.equal(opened.document.revision,'6619af13c1c17914a6363cda244a1c27f86b2d4f9c899b162ef6b15ae2eee31f');
+  assert.equal(sha(opened.preview.bytes),'979548f5c60fe5dc3a31a4962d1ae551763f992693a14731bd16ad86de93d7a9');
+  await assert.rejects(readMorphivArchive(archive),/Prototype revision mismatch/);
 });
 
 test('explicit generation dimensions fit a new source atomically while retaining its original bytes', async t => {

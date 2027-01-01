@@ -71,6 +71,8 @@ restoration. Compression is optional and the default gzip profile is intended fo
 A directory is used for HTTP resource reuse and to avoid dependence on platform-specific archive
 tools. The source assets remain immutable.
 
+The desktop Model Editor opens one validated, immutable manifest snapshot to restore its semantic document, sources and archived master. Each uncached blob is verified against the pinned encoded and decoded hashes and lengths. The snapshot retains only verified raw blobs referenced by another pending chunk, using a private exact-sized backing buffer and a bounded 64 MiB least-recently-used cache, and releases them after their last planned use. Every reconstructed representation still receives an exact whole-file hash and native profile-specific chunk layout check. Replacing the on-disk manifest does not change the pinned revision, and a corrupt uncached blob revokes the open. A previously verified shared blob can satisfy pending references even if its backing file later changes. A fresh snapshot reads and validates the current archive. The standalone `restoreRepresentation` API retains its existing behavior and package format. Model Editor snapshot work is bounded by its existing semantic JSON, total source, and master size limits. Its retained cache is released before semantic recipe replay.
+
 ## Benchmark
 
 ```sh
