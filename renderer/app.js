@@ -74,10 +74,15 @@ async function refreshPlantEngines() {
   const target = $('plant-engine-status');
   try {
     const status = await api.plantCapabilities();
-    target.textContent = [`FLUX.2 Klein 4B: ${status.image ? 'installed' : 'setup needed'}`, `BiRefNet: ${status.matte ? 'installed' : 'setup needed'}`, `Blender: ${status.blender ? 'installed' : 'setup needed'}`].join(' · ');
+    const engines = [['FLUX.2 Klein 4B', status.image], ['BiRefNet', status.matte], ['Blender', status.blender],
+      ['Image Python', status.imagePython], ['SwinIR detail', status.detail], ['WebP encoder', status.cwebp],
+      ['USD checker', status.usdchecker], ['Swift tools', status.swiftTools], ['MLX photo fit', status.mlx]];
+    target.textContent = engines.map(([name, available]) => `${name}: ${available ? (['Blender', 'WebP encoder', 'USD checker', 'Swift tools'].includes(name) ? 'installed' : 'configured') : 'setup needed'}`).join(' · ');
+    $('plant-runtime-location').textContent = status.root;
   } catch (error) { target.textContent = error.message; }
 }
 $('plant-engine-refresh').onclick = refreshPlantEngines;
+$('plant-runtime-folder').onclick = () => api.openRuntimeFolder().catch(error => { $('plant-engine-status').textContent = error.message; });
 
 // ---------------------------------------------------------------- progress stream
 api.onProgress(({ msg }) => log(msg));
@@ -615,7 +620,7 @@ async function refreshKeyStatus() {
     $('keyList').textContent = 'Could not read key status: ' + (e?.message || e);
     return;
   }
-  $('encWarning').hidden = status.encryptionAvailable;
+  $('encWarning').hidden = status.encryptionAvailable !== false;
 
   const byName = Object.fromEntries(status.keys.map((k) => [k.name, k]));
   $('keyList').innerHTML = '';
@@ -650,27 +655,33 @@ async function refreshKeyStatus() {
     input.autocomplete = 'off';
     const save = document.createElement('button');
     save.className = 'save';
-    save.textContent = status.encryptionAvailable ? 'Save' : 'Use for session';
-    save.title = status.encryptionAvailable ? 'Store this key using secure OS storage.' : 'Keep this key only in app memory until the app quits.';
+    save.textContent = 'Save securely';
+    save.title = 'Store this key using secure OS storage. macOS may ask for permission.';
+    const session = document.createElement('button');
+    session.className = 'ghost';
+    session.textContent = 'Use for session';
+    session.title = 'Keep this key only in app memory until the app quits.';
     const clear = document.createElement('button');
     clear.className = 'clear';
     clear.textContent = 'Clear';
     clear.disabled = !s.set;
 
-    save.addEventListener('click', async () => {
+    async function saveKey(sessionOnly) {
       const val = input.value.trim();
       if (!val) return;
-      save.disabled = true;
+      save.disabled = session.disabled = true;
       try {
-        if (status.encryptionAvailable) await api.setKey(meta.name, val);
-        else await api.setSessionKey(meta.name, val);
+        if (sessionOnly) await api.setSessionKey(meta.name, val);
+        else await api.setKey(meta.name, val);
         input.value = '';
         await refreshKeyStatus();
       } catch (e) {
         masked.textContent = 'Error: ' + (e?.message || e);
-        save.disabled = false;
+        save.disabled = session.disabled = false;
       }
-    });
+    }
+    save.addEventListener('click', () => saveKey(false));
+    session.addEventListener('click', () => saveKey(true));
     clear.addEventListener('click', async () => {
       try {
         await api.clearKey(meta.name);
@@ -680,7 +691,7 @@ async function refreshKeyStatus() {
       }
     });
 
-    controls.append(input, save, clear);
+    controls.append(input, save, session, clear);
     row.append(head, masked, controls);
     $('keyList').append(row);
   }

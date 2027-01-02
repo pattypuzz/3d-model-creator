@@ -532,10 +532,12 @@ hr {
 }
 .key-row .controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .key-row .controls input {
   flex: 1;
+  min-width: 160px;
 }
 .key-row .controls button {
   flex: 0 0 auto;

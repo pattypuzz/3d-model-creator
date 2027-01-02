@@ -12,11 +12,11 @@ This is a standalone tool. It is its own project and does not touch any other re
 ## Quick start
 
 ```bash
-# Node 20 is required to build.
-eval "$(fnm env --shell bash)"; fnm use 20
+# Node 22.12 or newer is required by the pinned Electron package.
+eval "$(fnm env --shell bash)"; fnm use 22
 
-cd "/Users/patrickpozzuto-m1/Developer/3D Model Creator"
-npm install          # one-time; Electron is a large download
+cd "/path/to/3d-model-creator"
+npm ci               # install the exact locked dependencies
 
 npm start            # launch the app window
 ```
@@ -24,8 +24,8 @@ npm start            # launch the app window
 Then in the app:
 
 1. Go to **Settings** and paste at least your **FAL** key (from the fal.ai dashboard). Optionally add
-   **GEMINI**, **OPENAI**, and/or **ANTHROPIC** keys for concept images and critique. Click **Save** on
-   each — they are stored encrypted in your macOS Keychain.
+   **GEMINI**, **OPENAI**, and/or **ANTHROPIC** keys for concept images and critique. Click **Save securely**
+   to encrypt a key through macOS Keychain, or **Use for session** to keep it in memory until you quit.
 2. Go to **Generate**. Pick a model, then either drop/choose an image or type a prompt (prompt works
    with the Rodin model). Click **Generate 3D**. The result previews live and is saved to your output
    folder.
@@ -35,26 +35,41 @@ Then in the app:
 
 ---
 
-## Build a distributable `.app` / `.dmg`
+## Build a Mac package
 
 ```bash
 npm run dist
 ```
 
-`electron-builder` produces a `.dmg` (and the `.app` inside it) in `dist/`. The build is **unsigned**,
-so the first time you open it macOS Gatekeeper will block it. To open an unsigned app:
+This produces a local QA `.app` and `.dmg` in `dist/`. The QA build is not
+configured for Apple notarization and is intended for controlled developer testing.
 
-> **Right-click the app → Open → Open** (in the warning dialog). You only need to do this once; after
-> that it opens normally. (Alternatively: System Settings → Privacy & Security → "Open Anyway".)
+For authorized outside-App-Store distribution, first ensure a valid Developer ID
+Application signing identity is installed and an authorized `notarytool` Keychain
+profile is available. Select the exact authorized signing identity with `CSC_NAME`.
+The release command refuses to build without them.
 
-To ship it signed/notarized you'd add an Apple Developer ID to the `electron-builder` config — not
-required for personal use.
+```bash
+export CSC_NAME="YOUR_DEVELOPER_ID_APPLICATION_IDENTITY"
+export APPLE_KEYCHAIN_PROFILE=YOUR_NOTARY_PROFILE
+npm run dist:release -- --preflight
+npm run dist:release
+```
+
+The second command builds both Mac architectures, signs with Developer ID and
+hardened runtime, notarizes the app and signed disk image, staples each ticket,
+and checks the result with Gatekeeper. The preflight checks local prerequisites
+without contacting Apple. Use the uniquely named `dist/developer-id-*` output
+from a successful release run. Before release, also verify an actual quarantined
+install with default Gatekeeper settings on each supported architecture and a Mac
+without developer tools. See Apple's [notarization guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+and [Developer ID certificate guidance](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/).
 
 ### Update check
 
 On launch the app quietly checks GitHub
 ([`pattypuzz/3d-model-creator`](https://github.com/pattypuzz/3d-model-creator)) for a newer release. If
-one exists, a banner appears with a **Download** link (and a Dismiss). Because the app is unsigned it
+one exists, a banner appears with a **Download** link (and a Dismiss). It
 does **not** self-install — you download the new `.dmg` and replace the app yourself. The check fails
 silently when offline, when there are no releases yet, or when rate-limited — it never blocks launch.
 
@@ -63,15 +78,15 @@ silently when offline, when there are no releases yet, or when rate-limited — 
 ## How keys work (local-only, encrypted)
 
 - You enter each key **once** in the in-app **Settings** screen (password fields).
-- Each key is encrypted with Electron `safeStorage` (which uses the **macOS Keychain**) and the
+- When you choose Save securely, each key is encrypted with Electron `safeStorage` (which uses the **macOS Keychain**) and the
   ciphertext is written to `keys.enc` inside the app's private `userData` directory
   (`~/Library/Application Support/3D Model Creator/keys.enc`) — **not** in this project folder.
 - A key is **decrypted into memory only at the moment an API call is made**, then discarded. A
   plaintext key is **never** written to disk and **never** logged.
-- Settings shows each key as **set ✓ / not set** with a **masked** hint (e.g. `fal••••1234`) — never
-  the full value.
-- If macOS encryption is somehow unavailable, the app **refuses to store keys** and shows a warning
-  rather than silently saving plaintext.
+- Settings shows which keys are saved, along with masked hints for keys currently held in memory.
+  Opening Settings does not query the Keychain or decrypt saved keys.
+- If secure storage is unavailable, select **Use for session** to keep a key in memory until the app
+  quits. Secure saves fail without writing plaintext.
 - **The renderer (the web page) never sees a key.** All networking and all key handling happen in the
   Electron main process; the page talks to it only through a narrow, explicit `preload` bridge.
 
@@ -208,17 +223,62 @@ asset.
 
 ### Local engines
 
-- Set `ISCAPE_PLANT_MFLUX_HOME` to the isolated MFLUX project with
-  `.venv/bin/mflux-generate-flux2-edit`, its Python, offline Hugging Face
-  cache and `weights/flux2-klein-4b-q4`. FLUX.2 Klein 4B weights are Apache 2.0.
-- Set `ISCAPE_PLANT_MATTING_HOME` to the isolated BiRefNet-matting folder
+The app opens with its bundled Electron, JavaScript and Sharp dependencies.
+Local image processing, AI models, conversion, and some native diagnostics use
+additional optional workers. In **Settings → Plant enhancement → Local engine
+setup**, select **Open runtime folder** to open the predictable user-local directory
+`~/Library/Application Support/3D Model Creator/Runtimes`. This location also works
+when launched from Finder with the standard macOS PATH. Refresh local engines
+after setup. The status checks paths and Python module presence, and the workers
+perform their existing model hashes, data checks and hardware checks when run.
+
+- **Blender**: install Blender 4.5 LTS from [Blender](https://www.blender.org/download/lts/4-5/)
+  into `/Applications` or the runtime folder. USDZ uses the existing local
+  converter and the system `/usr/bin/usdchecker`. The plant export route also accepts a Homebrew checker, while the other native workflows require the system tool. The Blender-bundled interpreter can run the
+  standard Python animation worker. Blender redistribution is governed by its
+  [GPL licensing](https://www.blender.org/about/license/); the app expects a separately installed copy.
+- **Image Python**: install a supported Python interpreter from [Python.org](https://www.python.org/downloads/macos/).
+  Create a dedicated virtual environment and install Pillow and NumPy.
+  In Terminal, after opening the runtime folder from Settings, run:
+
+  ```bash
+  cd "$HOME/Library/Application Support/3D Model Creator/Runtimes"
+  python3 -m venv image/.venv
+  image/.venv/bin/python -m pip install pillow numpy
+  ```
+
+  This enables standard cutout processing and PBR image workers. These are
+  isolated environments; their dependencies are not installed into system Python.
+- **WebP geometry delivery**: install Google's `cwebp` command from the [WebP tools distribution](https://developers.google.com/speed/webp/docs/precompiled)
+  or Homebrew's `webp` package. On Finder launch the app finds it under
+  `/opt/homebrew/bin`, `/usr/local/bin`, or `Runtimes/bin/cwebp`. The latter
+  requires a runnable encoder with any libraries it needs. Existing exact RGBA
+  verification retains the source if lossless conversion cannot be proved.
+- **SwinIR detail**: create a separate `swinir/.venv` Python environment with
+  Pillow, NumPy, SciPy, PyTorch, and Spandrel. The learned worker requires Apple
+  Metal support. Obtain the [official classical 2× model](https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DF2K_s64w8_SwinIR-M_x2.pth)
+  in `Runtimes/swinir/001_classicalSR_DF2K_s64w8_SwinIR-M_x2.pth`. The existing
+  worker verifies SHA-256 `2032ebf8f401dd3ce2fae5f3852117cb72101ec6ed8358faa64c2a3fa09ed4ac`
+  before use. Keep learned restoration optional.
+- **FLUX.2 Klein 4B**: create or install the isolated, licensed MFLUX runtime in
+  `Runtimes/mflux` with `.venv/bin/mflux-generate-flux2-edit`, `.venv/bin/mflux-generate-flux2`,
+  Python, offline Hugging Face cache and `weights/flux2-klein-4b-q4`.
+  FLUX.2 Klein 4B weights are Apache 2.0.
+- **BiRefNet**: place its isolated Python environment in `Runtimes/matting`
   with `.venv/bin/python` (ONNX Runtime, NumPy, Pillow) and
   `birefnet-matting.onnx`. The worker verifies the pinned MIT weight hash.
   The regeneration receipt identifies whether semantic matting was available.
-- Install Blender locally or set `ISCAPE_PLANT_BLENDER` to its executable.
-  AR conversion uses the bundled iScape catalog converter and `usdchecker`.
-- Optional source overrides are documented in the worker code. The app does not
-  upload plant references or call paid APIs for these enhancement operations.
+- **MLX photo fitting**: provision `Runtimes/mlx/.venv` with the existing MLX,
+  Pillow and NumPy runtime. Feature-level source eligibility still applies.
+- **Object Capture and Metal analysis**: install Xcode or the macOS Command Line
+  Tools. Actual RealityKit hardware support is verified by the Object Capture worker.
+
+Existing developer runtime locations and explicit `ISCAPE_PLANT_BLENDER`,
+`ISCAPE_PLANT_MFLUX_HOME`, `ISCAPE_PLANT_MATTING_HOME`, `ISCAPE_PLANT_PYTHON`,
+`ISCAPE_PLANT_SUPERRES_PYTHON`, `ISCAPE_PLANT_SUPERRES_MODEL`, `ISCAPE_MLX_PYTHON`,
+and `ISCAPE_CWEBP` overrides are supported. The app does not automatically
+install or download dependencies or model weights. It does not upload plant
+references or call paid APIs for these enhancement operations.
 
 For desktop workflow QA, run
 `node scripts/plant-workflow-e2e.cjs OUTPUT_DIRECTORY SCREENSHOT_DIRECTORY`
@@ -262,13 +322,13 @@ To support a timed stage, include `observation.documentation` with a stable spec
 
 #### Local packaged app QA
 
-For an isolated arm64 QA package, use `CSC_IDENTITY_AUTO_DISCOVERY=false ./node_modules/.bin/electron-builder --dir --mac --arm64`. Copy the resulting app bundle to a dedicated new directory under `~/Developer/_out/` before signing. Electron-builder 25.1.8 otherwise leaves an incomplete linker signature on this local unsigned package. Seal and verify the copied bundle with:
+For an isolated arm64 QA package, use `CSC_IDENTITY_AUTO_DISCOVERY=false ./node_modules/.bin/electron-builder --dir --mac --arm64`. Copy the resulting app bundle to a dedicated new directory under `~/Developer/_out/` before signing. Seal and verify the explicitly isolated local QA bundle with:
 
 ```sh
 node scripts/sign-local-qa-package.cjs "/absolute/path/to/Developer/_out/QA_DIRECTORY/3D Model Creator.app"
 ```
 
-The helper accepts only a packaged app under the local scratch directory. It applies an ad-hoc signature for local testing, with no signing identity or application installation. To exercise the packaged Growth Studio photo workflow, set `ISCAPE_GROWTH_TEST_EXECUTABLE` to that bundle's `Contents/MacOS/3D Model Creator` executable and run `scripts/growth-photo-e2e.cjs` with its ordinary output, screenshot and local reference-manifest arguments.
+The helper accepts only a packaged app under the local scratch directory. It applies an ad-hoc signature for local testing, with no signing identity or application installation. The clean-profile QA harness runs `scripts/clean-install-smoke.cjs` with an isolated home and Finder-like PATH. It uses Chromium’s test-only mock keychain to prevent its cookie subsystem from requesting the host keychain, enters no API keys, and verifies that the app has never requested secure storage for the empty profile. Normal launches retain the native OS keychain, including Chromium’s own keychain integration. To exercise the packaged Growth Studio photo workflow, set `ISCAPE_GROWTH_TEST_EXECUTABLE` to that bundle's `Contents/MacOS/3D Model Creator` executable and run `scripts/growth-photo-e2e.cjs` with its ordinary output, screenshot and local reference-manifest arguments.
 
 #### Apple Vision reference silhouette (developer diagnostic)
 

@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('gen3d', {
   plantImport: (metadata) => ipcRenderer.invoke('plant:import', metadata),
   plantList: () => ipcRenderer.invoke('plant:list'),
   plantCapabilities: () => ipcRenderer.invoke('plant:capabilities'),
+  openRuntimeFolder: () => ipcRenderer.invoke('plant:open-runtime-folder'),
   plantCreateCutout: request => ipcRenderer.invoke('plant:create-cutout', request),
   plantCreateCancel: () => ipcRenderer.invoke('plant:create-cancel'),
   catalogList: (options) => ipcRenderer.invoke('catalog:list', options),

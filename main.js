@@ -211,6 +211,12 @@ ipcMain.handle('plant:list', async () => {
   return assets;
 });
 ipcMain.handle('plant:capabilities', () => capabilities());
+ipcMain.handle('plant:open-runtime-folder', async () => {
+  const directory = require('./lib/localRuntimes').runtimeRoot();
+  await fsp.mkdir(directory, { recursive: true });
+  const error = await shell.openPath(directory);
+  if (error) throw new Error('Could not open the local runtime folder.');
+});
 let createCutoutController;
 ipcMain.handle('plant:create-cutout', async (_event, request) => {
   if (createCutoutController) throw new Error('A new cutout is already being generated.');
@@ -480,7 +486,7 @@ ipcMain.handle('plant:decision', (_event, { assetId, versionId, action, plantOnl
   getPlantWorkspace().decide(assetId, versionId, action, plantOnlyBaseConfirmed, reviewedBackgrounds));
 
 
-/** Which keys are set + masked hints (never the raw value) + whether OS encryption is available. */
+/** Which keys are set, session hints, and the last explicitly checked secure storage status. */
 ipcMain.handle('getKeyStatus', () => keyStore.status());
 
 /** Save a key (encrypted). Throws (rejects) if encryption is unavailable. */

@@ -1,0 +1,8 @@
+# Third-party software notices
+
+3D Model Creator uses Electron and Node.js packages. Electron's notices remain in the app Resources directory and package-level notices remain with their respective dependencies. This folder supplements the notice files omitted from two published dependency packages in the tested arm64 bundle.
+
+- robot3 0.4.1, BSD-2-Clause. The npm registry identifies the [exact source commit](https://github.com/matthewp/robot/tree/987fc5af90686aaffd52f49d6f8b493a7a057d19). The [upstream license](https://github.com/matthewp/robot/blob/987fc5af90686aaffd52f49d6f8b493a7a057d19/LICENSE) is reproduced in [robot3-0.4.1-LICENSE.txt](robot3-0.4.1-LICENSE.txt).
+- @img/sharp-libvips-darwin-arm64 1.3.5 declares LGPL-3.0-or-later. The [exact upstream package build](https://github.com/lovell/sharp-libvips/tree/v1.3.5), [vendor component notices](https://github.com/lovell/sharp-libvips/blob/v1.3.5/THIRD-PARTY-NOTICES.md), and [build-script license](https://github.com/lovell/sharp-libvips/blob/v1.3.5/LICENSE) identify the native libraries and their licensing. The vendor notices and build-script license are copied here alongside the [LGPL-3.0](LGPL-3.0.txt) and [GPL-3.0](GPL-3.0.txt) texts from GNU. See the locked package's versions.json for exact installed component versions.
+
+This notice supplement covers the named versions only. A redistribution review must verify notices and source/replacement requirements for every native library on the actual target architecture, as well as any separately installed model, runtime, texture or asset license. This folder does not establish full distribution clearance.

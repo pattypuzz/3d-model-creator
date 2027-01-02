@@ -11,6 +11,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --mac --publish never",
+    "dist:release": "node scripts/dist-release.cjs",
     "check": "node scripts/check.mjs",
     "check:platform": "node scripts/platform-capability-smoke.cjs"
   },
@@ -21,6 +22,7 @@
   },
   "build": {
     "appId": "com.local.threed-model-creator",
+    "afterPack": "scripts/verify-packed-runtime.cjs",
     "productName": "3D Model Creator",
     "directories": {
       "output": "dist",
@@ -31,6 +33,7 @@
       "preload.js",
       "lib/**/*",
       "renderer/**/*",
+      "docs/third-party/**/*",
       "scripts/metal-overdraw/prepare.py",
       "scripts/metal-overdraw/Probe.swift",
       "scripts/growth-photo-fit/*.py",
